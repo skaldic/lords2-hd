@@ -45,6 +45,7 @@ static int g_frameH = GAME_H; // taller with the zoomed-out battle view
 static int g_extra;          // columns the county map shows left of the game's x = 0
 #define PANEL_X 478          // where the side panel starts, in the game's coordinates
 static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
+static BOOL g_battleLight;   // [Display] BattleLight: battlefields lit by the sun over ground shaped by their geography (bl_*)
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
 #define BATTLE_MORE_COLS ((battle_map_w() - PANEL_X + 31) / 32)
 #define BATTLE_MORE_ROWS 15
@@ -209,6 +210,7 @@ static void read_settings(void)
 	g_integerScale = GetPrivateProfileIntA("Display", "IntegerScale", 0, g_iniPath) != 0;
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
+	g_battleLight = GetPrivateProfileIntA("Display", "BattleLight", 0, g_iniPath) != 0;
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -6098,6 +6100,256 @@ static void wz_pan_frame(int dc, int dr)
 	mark_dirty();
 }
 
+// ---------------------------------------------------------------------------------------------
+// Battle light (the 2.5D view, stage 1; [Display] BattleLight=1, off by default). Field battlefields are
+// flat in the game's data (every cell's height byte is 0), so the ground's shape comes from its
+// geography: it rolls up from the rivers and lakes, with a firm bank at the water, woods stand as a
+// canopy, bridges follow the banks they join. A sun for the campaign's season lights that shape, with soft cast
+// shadows, and the light multiplies the finished battle picture. Presentation only: nothing in the
+// game changes, so battles and multiplayer play as before. The zoomed-out battle view only (where the
+// picture is 1:1 with the game's pixels below the top bar).
+// The map is rebuilt on the game thread (h_battle_draw) whenever the field's tiles or the season change,
+// into the one of two buffers the presenter isn't using, then published.
+#define BL_R 8                       // light samples a cell (one per 4 x 4 game pixels, 8 x 8 HD pixels)
+#define BL_N (80 * BL_R)
+static DWORD *g_blBuf[2];            // per sample: light per channel, 128 = as drawn (0x00RRGGBB)
+static DWORD *volatile g_blMap;      // the presenter's; NULL: none yet
+static DWORD g_blSig;                // the field and season the map was built for
+static int g_blBuilt;
+
+static void bl_blur(float *a, float *t, int n)   // 3 x 3 box, edges clamped
+{
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		int x0 = max(0, x - 1), x1 = min(n - 1, x + 1);
+		t[y * n + x] = (a[y * n + x0] + a[y * n + x] + a[y * n + x1]) / 3;
+	}
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		int y0 = max(0, y - 1), y1 = min(n - 1, y + 1);
+		a[y * n + x] = (t[y0 * n + x] + t[y * n + x] + t[y1 * n + x]) / 3;
+	}
+}
+// Two-pass chamfer distance (in samples) to the nearest cell where `in` is set.
+static void bl_dist(const BYTE *in, float *d, int n)
+{
+	const float D1 = 1.0f, D2 = 1.4142f, BIG = 1e6f;
+	for (int i = 0; i < n * n; i++) d[i] = in[i] ? 0 : BIG;
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		float v = d[y * n + x];
+		if (x > 0) v = min(v, d[y * n + x - 1] + D1);
+		if (y > 0) {
+			v = min(v, d[(y - 1) * n + x] + D1);
+			if (x > 0) v = min(v, d[(y - 1) * n + x - 1] + D2);
+			if (x < n - 1) v = min(v, d[(y - 1) * n + x + 1] + D2);
+		}
+		d[y * n + x] = v;
+	}
+	for (int y = n - 1; y >= 0; y--) for (int x = n - 1; x >= 0; x--) {
+		float v = d[y * n + x];
+		if (x < n - 1) v = min(v, d[y * n + x + 1] + D1);
+		if (y < n - 1) {
+			v = min(v, d[(y + 1) * n + x] + D1);
+			if (x < n - 1) v = min(v, d[(y + 1) * n + x + 1] + D2);
+			if (x > 0) v = min(v, d[(y + 1) * n + x - 1] + D2);
+		}
+		d[y * n + x] = v;
+	}
+}
+static float bl_hash(int x, int y, DWORD seed)   // -1 .. 1
+{
+	DWORD h = (DWORD)x * 374761393u + (DWORD)y * 668265263u + seed * 2246822519u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return ((h ^ (h >> 16)) & 0xffff) / 32767.5f - 1;
+}
+// Smooth noise over the field, one random value every `cell` samples, eased between them.
+static float bl_noise(float x, float y, float cell, DWORD seed)
+{
+	x /= cell; y /= cell;
+	int ix = (int)floorf(x), iy = (int)floorf(y);
+	float fx = x - ix, fy = y - iy;
+	fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+	float a = bl_hash(ix, iy, seed), b = bl_hash(ix + 1, iy, seed), c = bl_hash(ix, iy + 1, seed), d = bl_hash(ix + 1, iy + 1, seed);
+	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+static void bl_build(int season)
+{
+	const int n = BL_N, nn = BL_N * BL_N;
+	const BYTE *cells = (const BYTE *)0x005440e0;   // 80 x 80 cells of 8 bytes; +3 the ground's frame (t32_bat1)
+	// the field's HD tiles (the set bound to the ground's sheet): which pixels are water, how dark
+	const BYTE *sheet = *(BYTE **)0x004e5d78, *data = NULL;
+	for (int i = 0; i < MAX_SPRITE_SETS; i++) if (sheet && g_spriteSets[i].buf == sheet) { data = g_spriteSets[i].data; break; }
+	float *wat = malloc(nn * sizeof(float)), *lum = malloc(nn * sizeof(float)), *hgt = malloc(nn * sizeof(float));
+	float *dst = malloc(nn * sizeof(float)), *tmp = malloc(nn * sizeof(float)), *lit = malloc(nn * sizeof(float));
+	BYTE *msk = malloc(nn), *brg = malloc(nn);
+	int slot = g_blBuilt & 1;
+	if (!g_blBuf[slot]) g_blBuf[slot] = malloc(nn * sizeof(DWORD));
+	DWORD *out = g_blBuf[slot];
+	if (!wat || !lum || !hgt || !dst || !tmp || !lit || !msk || !brg || !out) goto done;
+	double t0 = perf_now();
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int f = cells[((sy / BL_R) * 80 + sx / BL_R) * 8 + 3], i = sy * n + sx, w = 0, l = 0;
+		brg[i] = f >= 0x8c && f <= 0x9f;
+		const BYTE *fr = NULL;
+		if (data && f < *(const int *)data && ((const int *)data)[1 + f]) {
+			fr = data + ((const int *)data)[1 + f];
+			if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) fr = NULL;
+		}
+		if (fr) {   // the 8 x 8 HD pixels of this sample
+			const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
+			int ox = (sx % BL_R) * 8, oy = (sy % BL_R) * 8;
+			for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+				DWORD p = hd[(oy + y) * 64 + ox + x];
+				int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+				w += b > r + 30 && g > r + 20;   // the water tiles' teal
+				l += (77 * r + 150 * g + 29 * b) >> 8;
+			}
+			wat[i] = w / 64.0f; lum[i] = l / 64.0f / 255;
+		}
+		else { wat[i] = f >= 0xa0 && f <= 0xa7; lum[i] = 0.2f; }   // (no HD tiles: the water frames)
+	}
+	for (int i = 0; i < nn; i++) msk[i] = wat[i] >= 0.5f && !brg[i];
+	bl_dist(msk, dst, n);
+	// the woods: dark, in or beside a wood's cells (grass is about 0.20, the woods about 0.07)
+	memcpy(tmp, lum, nn * sizeof(float));
+	bl_blur(tmp, lit, n);
+	DWORD seed = 7;
+	for (int i = 0; i < 6400; i++) seed = seed * 31 + cells[i * 8 + 3];
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx;
+		float dc = dst[i] / BL_R;                                      // cells from the water
+		float h = 34.0f * (1 - expf(-dc / 0.8f)) + 150.0f * (1 - expf(-dc / 9.0f));
+		h += 50.0f * bl_noise((float)sx, (float)sy, 7.0f * BL_R, seed) * min(1.0f, dc / 5);
+		hgt[i] = msk[i] ? -6.0f : h;
+	}
+	bl_blur(hgt, lit, n);
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx, cx = sx / BL_R, cy = sy / BL_R, wood = 0;
+		for (int dy = -1; dy <= 1 && !wood; dy++) for (int dx = -1; dx <= 1; dx++) {
+			int x = cx + dx, y = cy + dy;
+			if (x >= 0 && x < 80 && y >= 0 && y < 80) { int f = cells[(y * 80 + x) * 8 + 3]; if (f >= 0x40 && f <= 0x7b) { wood = 1; break; } }
+		}
+		tmp[i] = wood && !msk[i] && lum[i] < 0.13f ? 1.0f : 0.0f;
+		if (msk[i]) hgt[i] = -6.0f;
+	}
+	bl_blur(tmp, lit, n);
+	for (int i = 0; i < nn; i++) hgt[i] += tmp[i] * (34.0f + 9.0f * bl_hash(i % n, i / n, seed));
+	// the sun: direction the light comes from (x right, y down, up), its colour and the sky's
+	static const float kSun[4][9] = {
+		{ -0.50f, -0.50f, 0.65f, 1.00f, 0.98f, 0.90f, 0.56f, 0.64f, 0.74f },   // spring
+		{ -0.55f, -0.45f, 0.70f, 1.00f, 0.96f, 0.86f, 0.55f, 0.62f, 0.75f },   // summer
+		{ -0.70f, -0.30f, 0.45f, 1.00f, 0.84f, 0.62f, 0.50f, 0.52f, 0.62f },   // autumn
+		{ -0.60f, -0.55f, 0.35f, 0.90f, 0.92f, 1.00f, 0.60f, 0.66f, 0.78f },   // winter
+	};
+	const float *S = kSun[season >= 1 && season <= 4 ? season - 1 : 1];
+	float ll = sqrtf(S[0] * S[0] + S[1] * S[1] + S[2] * S[2]), Lx = S[0] / ll, Ly = S[1] / ll, Lz = S[2] / ll;
+	float hl = sqrtf(Lx * Lx + Ly * Ly), stx = Lx / hl, sty = Ly / hl, rise = Lz / hl * 8;   // (8 HD pixels a sample)
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {   // cast shadows: toward the sun
+		int i = sy * n + sx;
+		float v = 1, h0 = hgt[i];
+		for (int k = 1; k <= 40; k++) {
+			int x = (int)(sx + stx * k + 0.5f), y = (int)(sy + sty * k + 0.5f);
+			x = max(0, min(n - 1, x)); y = max(0, min(n - 1, y));
+			float o = 1 - (hgt[y * n + x] - (h0 + rise * k)) / 6;
+			if (o < v) v = max(0.0f, o);
+		}
+		lit[i] = v;
+	}
+	bl_blur(lit, tmp, n);
+	for (int i = 0; i < nn; i++) brg[i] = !msk[i];
+	bl_dist(brg, dst, n);                                              // in the water: samples to the land
+	float ref[3];
+	for (int c = 0; c < 3; c++) ref[c] = 0.70f * S[6 + c] + Lz * S[3 + c] * 0.85f;   // flat ground in sun: as drawn
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx, xm = max(0, sx - 1), xp = min(n - 1, sx + 1), ym = max(0, sy - 1), yp = min(n - 1, sy + 1);
+		float gx = (hgt[sy * n + xp] - hgt[sy * n + xm]) / (2 * 8) * 1.6f, gy = (hgt[yp * n + sx] - hgt[ym * n + sx]) / (2 * 8) * 1.6f;
+		float nl = sqrtf(gx * gx + gy * gy + 1), nx = -gx / nl, ny = -gy / nl, nz = 1 / nl;
+		float lam = max(0.0f, nx * Lx + ny * Ly + nz * Lz) * lit[i], amb = 0.55f + 0.15f * nz;
+		float water = msk[i] ? 0.94f - 0.12f * min(1.0f, dst[i] / (3.0f * BL_R)) : 1.0f;
+		DWORD m = 0;
+		for (int c = 0; c < 3; c++) {
+			float v = (amb * S[6 + c] + lam * S[3 + c] * 0.85f) / ref[c] * water;
+			int q = (int)(v * 128 + 0.5f);
+			m = (m << 8) | (DWORD)max(0, min(255, q));
+		}
+		out[i] = m;
+	}
+	MemoryBarrier();
+	g_blMap = out;
+	g_blBuilt++;
+	logf_("battle light: built for season %d in %.0f ms (%s)", season, perf_now() - t0, data ? "HD tiles" : "no HD tiles: water by frame");
+done:
+	free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(msk); free(brg);
+}
+// On the game thread, each battlefield draw: a new field (or season) gets its map.
+static void bl_check(void)
+{
+	if (!g_battleLight || !battle_zoom_on()) return;
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	int season = *(const int *)0x0057c934;
+	DWORD sig = 2166136261u ^ (DWORD)season;
+	for (int i = 0; i < 6400; i++) sig = (sig ^ cells[i * 8 + 3]) * 16777619u;
+	if (sig == g_blSig && g_blMap) return;
+	g_blSig = sig;
+	bl_build(season);
+}
+// The light over the finished picture: rows of the field, s = the picture's pixels a game pixel.
+static struct { const DWORD *map; DWORD *px; int w, s, top, rows, cols; float tx0, tdx, ty0, tdy; } g_bla;
+static void bl_rows_job(int band, int me)
+{
+	(void)me;
+	int y0 = g_bla.top + band * BT_BAND, y1 = min(g_bla.rows, y0 + BT_BAND);
+	int mrow[BL_N * 3];   // one row of light, lerped between two sample rows
+	for (int y = y0; y < y1; y++) {
+		float ty = g_bla.ty0 + g_bla.tdy * y;
+		int iy = (int)floorf(ty), wy = (int)((ty - iy) * 256);
+		int ra = max(0, min(BL_N - 1, iy)), rb = max(0, min(BL_N - 1, iy + 1));
+		const DWORD *a = g_bla.map + ra * BL_N, *b = g_bla.map + rb * BL_N;
+		for (int x = 0; x < BL_N; x++)
+			for (int c = 0; c < 3; c++) {
+				int sh = 16 - 8 * c, va = (a[x] >> sh) & 255, vb = (b[x] >> sh) & 255;
+				mrow[x * 3 + c] = va * 256 + (vb - va) * wy;   // 8.8
+			}
+		DWORD *p = g_bla.px + (size_t)y * g_bla.w;
+		// x in samples as 16.16 fixed point (offset by 2 samples so it stays positive at the left edge)
+		int fx = (int)((g_bla.tx0 + 2) * 65536), fd = (int)(g_bla.tdx * 65536);
+		for (int x = 0; x < g_bla.cols; x++, fx += fd) {
+			int ix = (fx >> 16) - 2, wx = (fx >> 8) & 255;
+			int ca = (ix < 0 ? 0 : ix > BL_N - 1 ? BL_N - 1 : ix) * 3, cb = (ix + 1 < 0 ? 0 : ix + 1 > BL_N - 1 ? BL_N - 1 : ix + 1) * 3;
+			DWORD v = p[x];
+			int mr = mrow[ca] + (((mrow[cb] - mrow[ca]) * wx) >> 8);           // 8.8, 128.0 = as drawn
+			int mg = mrow[ca + 1] + (((mrow[cb + 1] - mrow[ca + 1]) * wx) >> 8);
+			int mb = mrow[ca + 2] + (((mrow[cb + 2] - mrow[ca + 2]) * wx) >> 8);
+			int r = (int)(((v >> 16) & 255) * mr) >> 15, g = (int)(((v >> 8) & 255) * mg) >> 15, b = (int)((v & 255) * mb) >> 15;
+			p[x] = (DWORD)(r > 255 ? 255 : r) << 16 | (DWORD)(g > 255 ? 255 : g) << 8 | (DWORD)(b > 255 ? 255 : b);
+		}
+	}
+}
+static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	const DWORD *map = g_blMap;
+	LONG view = g_primaryView;
+	if (!g_battleLight || !map || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen) return;
+	int vc = view % 256, vr = view / 256, fw = battle_map_w();
+	int left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // the view's first cell, in the game's x, y
+	// picture x -> game x: x / s + PANEL_X - fw; picture y -> game y: y / s - 24 (the field is 1:1 below the bar)
+	// game -> sample: (vc + (gx - left) / 32) * BL_R - 0.5 (samples are centred)
+	g_bla.map = map; g_bla.px = px; g_bla.w = w; g_bla.s = s;
+	g_bla.top = 48 * s; g_bla.rows = h; g_bla.cols = min(w, mapW * s);
+	g_bla.tdx = (float)BL_R / (32.0f * s);
+	g_bla.tx0 = (vc + ((0.5f / s + PANEL_X - fw) - left) / 32.0f) * BL_R - 0.5f;
+	g_bla.tdy = g_bla.tdx;
+	g_bla.ty0 = (vr + ((0.5f / s - 24) - top) / 32.0f) * BL_R - 0.5f;
+	if (g_bla.cols <= 0 || h <= g_bla.top) return;
+	double t0 = perf_now();
+	pool_run((h - g_bla.top + BT_BAND - 1) / BT_BAND, bl_rows_job);
+	if (g_timing) {   // Timing=1: what the light costs a picture
+		static int n; static double sum, worst, tl;
+		double ms = perf_now() - t0, now = perf_now();
+		n++; sum += ms; if (ms > worst) worst = ms;
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: battle light %.2f ms a picture average, %.2f worst (%d pictures, %dx%d)", sum / n, worst, n, g_bla.cols, h - g_bla.top); n = 0; sum = worst = 0; tl = now; }
+	}
+}
+
 static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 {
 	static DWORD *pic, *pic2, *picB, *pic2B, *picC, *pic2C, *ssOut;
@@ -6248,6 +6500,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
 		static int lastCol = -9999, lastRow = -9999;
@@ -9893,6 +10146,7 @@ static void __cdecl h_battle_draw(int col, int row)
 	}
 	if (col > 0x41 - g_battleK) BATTLE_COL = col = 0x41 - g_battleK;
 	if (row > 0x42 - g_battleR) BATTLE_ROW = row = 0x42 - g_battleR;
+	bl_check();   // [Display] BattleLight: a new field's light map
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
 	double a = perf_now();
 	g_btDefer = battle_zoom_on() && g_btLayer && g_btShadow && g_btValid; // the stamps batched (bt_queue)
@@ -11398,9 +11652,17 @@ static void battle_start(void)
 		row[80] = 0;
 		blogf("  %2d %s", y, row);
 	}
-	for (int k = 0; k < 3; k++) {
-		static const int off[3] = { 0, 1, 7 };
-		static const char *name[3] = { "byte+0", "flags+1", "kind+7" };
+	// The ground's tile sheets (FUN_004bcbdc): byte+2 & 0x1c 0 draws frame byte+3 of the sheet at
+	// 0x004e5d78, 4 of the one at 0x004e6560.
+	for (int k = 0; k < 2; k++) {
+		const BYTE *sb = *(BYTE **)(k ? 0x004e6560 : 0x004e5d78);
+		const char *sn = "?";
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (sb && g_spriteSets[i].buf == sb) { sn = g_spriteSets[i].name; break; }
+		blogf("ground sheet %d (byte+2 & 0x1c = %d): %s", k, k * 4, sn);
+	}
+	for (int k = 0; k < 5; k++) {
+		static const int off[5] = { 0, 1, 7, 2, 3 };
+		static const char *name[5] = { "byte+0", "flags+1", "kind+7", "byte+2", "frame+3" };
 		blogf("map %s (hex):", name[k]);
 		for (int y = 0; y < 80; y++) {
 			char hex[161];
