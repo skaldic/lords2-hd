@@ -6500,6 +6500,7 @@ static float *g_tlHgtBuf[2];
 static DWORD *g_tlAtlasBuf[2];
 static float g_tlSquash = 0.72f, g_tlLift = 0.9f;
 static volatile BOOL g_tlShown;   // the last battle picture shown was tilted: clicks go back through the heights
+static SRWLOCK g_tlHitLock = SRWLOCK_INIT;   // the presenter's sprite list and mask, as clicks read them (tl_field_point)
 static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot)
 {
 	if (!g_tilt) return;
@@ -6646,11 +6647,13 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
 	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
 	if (W <= 0 || H <= 0) return;
+	AcquireSRWLockExclusive(&g_tlHitLock);
 	if (W * H > g_tlg.maskCap) {
 		free(g_tlg.mask);
 		g_tlg.mask = malloc((size_t)W * H * sizeof(WORD));
 		g_tlg.maskCap = g_tlg.mask ? W * H : 0;
-		if (!g_tlg.mask) return;
+		g_tlg.ns = 0;
+		if (!g_tlg.mask) { ReleaseSRWLockExclusive(&g_tlHitLock); return; }
 	}
 	AcquireSRWLockShared(&g_tlLock);
 	g_tlMine.n = g_tlPub.n; g_tlMine.used = g_tlPub.used;
@@ -6679,6 +6682,7 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 	g_tlg.href = tl_href(F, vc, vr, (mapW + 31) / 32, (h / s - 48 + 31) / 32);
 	SetRectEmpty(&g_tlg.menu);
 	if (g_bt.menu) SetRect(&g_tlg.menu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s);
+	ReleaseSRWLockExclusive(&g_tlHitLock);
 	g_tlg.pic = px;
 }
 static const char kTlShader[] =
@@ -6911,6 +6915,27 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 	float ax = vc * 32.0f - left + PANEL_X - fw, ay = vr * 32.0f - top - 24;
 	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = tl_href(F, vc, vr, (fw + 31) / 32, (fh + 31) / 32);
 	float wx = *fx + 0.5f + ax, Y = *fy + 48 + 0.5f, prev = 0, hit = P + 400;
+	// on a troop drawn upright: that troop's own pixel (the nearest one there, as drawn), not the ground behind it
+	int got = -1;
+	AcquireSRWLockShared(&g_tlHitLock);
+	if (g_tlg.mask && g_tlg.s > 0 && g_tlg.mw == fw) {
+		float s = (float)g_tlg.s, best = -1e9f, P1 = (float)(fh + 48);
+		for (int i = 0; i < g_tlg.ns; i++) {
+			const float *q = g_tlg.spr + i * 8;
+			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) - footY;
+			float px = *fx + 0.5f, py = Y - dy;   // the flat point under the shown one, if it is this troop's
+			if (px < q[0] / s || px >= (q[0] + q[2]) / s || py < q[1] / s || py >= (q[1] + q[3]) / s || q[5] <= best) continue;
+			int mx = (int)px, my = (int)floorf(py) - 48;
+			if (my < 0 || my >= g_tlg.mh || mx < 0 || mx >= g_tlg.mw || g_tlg.mask[my * g_tlg.mw + mx] != i + 1) continue;
+			best = q[5]; got = my;
+		}
+	}
+	ReleaseSRWLockShared(&g_tlHitLock);
+	if (got >= 0) {
+		if (g_clickLog) logf_("battle tilt: the point %d,%d shown is on a troop at %d,%d on the field", *fx, *fy, *fx, got);
+		*fy = min(fh - 1, got);
+		return;
+	}
 	for (int py = (int)P + 400; py >= -2700; py--) {
 		float y = P + (py + 0.5f - P) * K - Lf * (tl_h(F, wx, py + 0.5f + ay) - href);
 		if (y <= Y) { hit = py == (int)P + 400 ? py + 0.5f : py + 0.5f + (Y - y) / max(1e-3f, prev - y); break; }
