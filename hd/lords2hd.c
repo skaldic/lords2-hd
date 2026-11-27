@@ -2314,6 +2314,7 @@ static BOOL gnd_alloc(void)
 	return TRUE;
 }
 
+static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -2385,6 +2386,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	const DWORD *hd = (const DWORD *)(idx + w * h);
 	if (battle_zoom_on() && g_btLayer && !g_ownScroll) { // (the settings scroll is not the battle's: its ground keeps its HD art)
 		rows_dirty(g_btDirty, y, y + h);
+		fs_record(buf, setName, idx, x, y, w, h);   // [Debug] Battle25D: the troops' shadows
 		if (g_btDefer) { bt_queue(idx, hd, x, y, w, h); return; } // during a battlefield redraw: batched (bt_flush)
 		for (int r = 0; r < h; r++) {
 			int fy = y + r;
@@ -6350,6 +6352,262 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 }
 
+// Figure shadows (the 2.5D view, with the battle light: [Debug] Battle25D=1). Each soldier, horse and siege
+// engine casts a soft shadow on the ground, away from the battle light's sun (kSun in bl_build), so the troops
+// stand on the lit ground instead of looking stamped on it. The shadow is the sprite's own mask laid down from
+// its feet (its lowest row): a pixel h rows above the feet falls h * the shadow's length further along the
+// ground, away from the sun. Presentation only, the zoomed-out battle only, as the light.
+// The game thread keeps the unit sprites it stamped (fs_record, from stamp_sprite) with their masks while
+// the frame still shows them: a sprite whose pixels were drawn over (the ground under a unit that moved
+// redrawn) is dropped when the frame goes to the screen (fs_publish, from copy_rect), and the list goes
+// along with the frame (the game's copies to the screen wait while the presenter composes: g_composeLock),
+// so the presenter shades the frame it shows with the troops in it (and checks each against that frame).
+#define FS_MAX 2048
+#define FS_POOL (1 << 20)
+typedef struct { const void *set; int x, y, w, h, foot, off; } fs_rec;   // game x, y of the sprite; mask at pool + off
+typedef struct { int n, used; fs_rec r[FS_MAX]; BYTE pool[FS_POOL]; } fs_list;
+static fs_list g_fsLive, g_fsPub, g_fsMine;   // the game thread's; as of the frame on screen; the presenter's copy
+static SRWLOCK g_fsLock = SRWLOCK_INIT;
+static BOOL g_fsDirty;   // the live list changed since it was last published
+static BOOL fs_unit_set(const char *name)   // the troops' files: a2b_swor .. a2_horse (not a2_miss: arrows), engines
+{
+	return (!_strnicmp(name, "a2", 2) && _strnicmp(name, "a2_miss", 7)) || !_strnicmp(name, "engine", 6) || !_strnicmp(name, "catarm", 6);
+}
+// Does a frame (game x = 0 at frame0; x from -left0 on) still show the sprite: 60% of its opaque pixels in the frame.
+static BOOL fs_shown(const fs_rec *e, const BYTE *m, const BYTE *frame0, int pitch, int left0)
+{
+	int all = 0, hit = 0;
+	for (int r = max(0, -e->y); r < e->h && e->y + r < g_frameH; r++) {
+		const BYTE *row = frame0 + (e->y + r) * pitch;
+		for (int c = max(0, -left0 - e->x); c < e->w && e->x + c < GAME_W; c++) {
+			BYTE v = m[r * e->w + c];
+			if (!v) continue;
+			all++; hit += row[e->x + c] == v;
+		}
+	}
+	return all && hit * 10 >= all * 6;
+}
+static double g_fsGameMs; static int g_fsCopies, g_fsMinN = 1 << 30, g_fsMaxN;   // Timing=1: the game thread's share
+static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h)
+{
+	if (!g_battleLight || w <= 0 || h <= 0 || !fs_unit_set(name)) return;
+	double t0 = g_timing ? perf_now() : 0;
+	fs_list *L = &g_fsLive;
+	int foot = -1;
+	for (int r = h - 1; r >= 0 && foot < 0; r--) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; break; }
+	if (foot < 0) return;
+	// stamped again where it was: kept once; its next frame of animation, or a step on: the one before
+	// replaced (the units stand a cell, 32 pixels, apart)
+	for (int i = 0; i < L->n; i++) {
+		fs_rec *e = &L->r[i];
+		if (!e->w || e->set != set || abs(e->x - x) >= 16 || abs(e->y - y) >= 16) continue;
+		if (e->x == x && e->y == y && e->w == w && e->h == h && !memcmp(L->pool + e->off, idx, w * h)) return;
+		e->w = 0;
+	}
+	if (L->n >= FS_MAX || L->used + w * h > FS_POOL) return;
+	memcpy(L->pool + L->used, idx, w * h);
+	L->r[L->n++] = (fs_rec){ set, x, y, w, h, foot, L->used };
+	L->used += w * h;
+	g_fsDirty = TRUE;
+	if (g_timing) g_fsGameMs += perf_now() - t0;
+}
+// When a finished frame goes to the screen (cx, cy, cw, ch: the part copied, in the game's coordinates): the
+// sprites it no longer shows there dropped, the rest published. A sprite not wholly in the part copied is
+// left as it is (the screen shows the frame before there).
+static void fs_publish(int cx, int cy, int cw, int ch)
+{
+	if (!g_battleLight) return;
+	fs_list *L = &g_fsLive;
+	if (!battle_zoom_on() || !g_back) {
+		if (L->n || g_fsPub.n) { L->n = L->used = 0; AcquireSRWLockExclusive(&g_fsLock); g_fsPub.n = g_fsPub.used = 0; ReleaseSRWLockExclusive(&g_fsLock); }
+		return;
+	}
+	double t0 = g_timing ? perf_now() : 0;
+	int pitch = g_back->pitch, n = 0, used = 0, left = -g_back->org;
+	for (int i = 0; i < L->n; i++) {
+		fs_rec e = L->r[i];
+		if (!e.w) continue;
+		int x0 = max(e.x, left), x1 = min(e.x + e.w, GAME_W), y0 = max(e.y, 0), y1 = min(e.y + e.h, g_frameH);
+		BOOL gone = x1 <= x0 || y1 <= y0;   // (scrolled off the frame)
+		if (!gone && x0 >= cx && x1 <= cx + cw && y0 >= cy && y1 <= cy + ch)
+			gone = !fs_shown(&e, L->pool + e.off, g_back->bits + g_back->org, pitch, -left);
+		if (gone) { g_fsDirty = TRUE; continue; }
+		if (used != e.off) memmove(L->pool + used, L->pool + e.off, e.w * e.h);
+		e.off = used; used += e.w * e.h;
+		L->r[n++] = e;
+	}
+	L->n = n; L->used = used;
+	if (g_fsDirty) {
+		g_fsDirty = FALSE;
+		AcquireSRWLockExclusive(&g_fsLock);
+		g_fsPub.n = n; g_fsPub.used = used;
+		memcpy(g_fsPub.r, L->r, n * sizeof(fs_rec));
+		memcpy(g_fsPub.pool, L->pool, used);
+		ReleaseSRWLockExclusive(&g_fsLock);
+	}
+	if (g_timing) {   // Timing=1: what the list costs the game (recording and publishing), every 5 s
+		static double tl;
+		double now = perf_now();
+		g_fsGameMs += now - t0; g_fsCopies++;
+		g_fsMinN = min(g_fsMinN, n); g_fsMaxN = max(g_fsMaxN, n);
+		if (!tl) tl = now;
+		if (now - tl >= 5000) {
+			logf_("timing: figure shadows on the game thread %.2f ms a second (%d copies to the screen, %d-%d sprites kept)",
+				g_fsGameMs * 1000 / (now - tl), g_fsCopies, g_fsMinN, g_fsMaxN);
+			g_fsGameMs = 0; g_fsCopies = 0; g_fsMinN = 1 << 30; g_fsMaxN = 0; tl = now;
+		}
+	}
+}
+// The presenter's pass, over the picture before the light (s = the picture's pixels a game pixel). In game
+// pixels over the field: which pixels the troops cover (own) and where their shadows fall (mask), band by band
+// on all threads; then each picture row darkened by the mask under a 3 x 3 tent, except where a figure stands.
+static struct { DWORD *px; int w, s, gx0, gy0, W, H, rows; float ax, ay; BYTE *own, *mask, *any; } g_fsa;
+static void fs_mask_job(int band, int me)
+{
+	(void)me;
+	int r0 = band * BT_BAND, r1 = min(g_fsa.H, r0 + BT_BAND), W = g_fsa.W, pitch = g_bt.pitch;
+	memset(g_fsa.own + r0 * W, 0, (r1 - r0) * W);
+	memset(g_fsa.mask + r0 * W, 0, (r1 - r0) * W);
+	memset(g_fsa.any + r0, 0, r1 - r0);
+	const fs_list *L = &g_fsMine;
+	float ax = g_fsa.ax, ay = g_fsa.ay;
+	for (int i = 0; i < L->n; i++) {
+		const fs_rec *e = &L->r[i];
+		if (!e->w) continue;
+		const BYTE *m = L->pool + e->off;
+		int ex = e->x - g_fsa.gx0, ey = e->y - g_fsa.gy0;   // in the field's pixels
+		int tip = (int)(e->foot * ay + 1.5f);
+		if (ey + e->h <= r0 && ey + e->foot + tip < r0) continue;
+		if (ey >= r1) continue;
+		// the troops' own pixels, as the frame shows them
+		for (int r = max(0, r0 - ey); r < e->h && ey + r < r1; r++) {
+			const BYTE *row = g_bt.frame + (g_fsa.gy0 + ey + r) * pitch + g_fsa.gx0;
+			BYTE *o = g_fsa.own + (ey + r) * W;
+			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) o[ex + c] = 1; }
+		}
+		// the shadow: each pixel laid down from the feet (twice, half a row apart, so a long shadow has no gaps)
+		for (int r = 0; r <= e->foot; r++)
+			for (int k = 0; k < 2; k++) {
+				float hgt = e->foot - r + 0.5f * k;
+				int ty = ey + e->foot + (int)(hgt * ay + 0.5f);
+				if (ty < r0 || ty >= r1) continue;
+				int dx = (int)(hgt * ax + 0.5f);
+				BYTE *o = g_fsa.mask + ty * W;
+				BOOL hit = FALSE;
+				for (int c = 0; c < e->w; c++) {
+					int tx = ex + c + dx;
+					if (tx >= 0 && tx < W && m[r * e->w + c]) { o[tx] = 1; hit = TRUE; }
+				}
+				if (hit) g_fsa.any[ty] = 1;
+			}
+	}
+}
+// One row of the shadow's cover, the mask under a 3 x 3 tent (0 .. 16); NULL: no shadow near the row.
+static const BYTE *fs_cov(int gy, BYTE (*cache)[2048], int *tag)
+{
+	int W = g_fsa.W, H = g_fsa.H;
+	if (gy < 0 || gy >= H) return NULL;
+	int slot = gy % 3;
+	if (tag[slot] == gy) return cache[slot][0] == 255 ? NULL : cache[slot] + 1;   // (byte 0: 255 for none)
+	tag[slot] = gy;
+	BYTE *cov = cache[slot];
+	int a = max(0, gy - 1), b = min(H - 1, gy + 1);
+	if (!g_fsa.any[a] && !g_fsa.any[gy] && !g_fsa.any[b]) { cov[0] = 255; return NULL; }
+	cov[0] = 0;
+	WORD vs[2048 + 2];
+	memset(vs, 0, (W + 2) * sizeof(WORD));
+	for (int r = a; r <= b; r++) {
+		if (!g_fsa.any[r]) continue;
+		const BYTE *mr = g_fsa.mask + r * W;
+		int k = r == gy ? 2 : 1;
+		for (int x = 0; x < W; x++) vs[x + 1] += mr[x] * k;
+	}
+	for (int x = 0; x < W; x++) cov[x + 1] = (BYTE)(vs[x] + 2 * vs[x + 1] + vs[x + 2]);
+	return cov + 1;
+}
+static void fs_shade_job(int band, int me)
+{
+	(void)me;
+	int s = g_fsa.s, W = g_fsa.W;
+	int y0 = band * BT_BAND, y1 = min(g_fsa.rows, y0 + BT_BAND);
+	BYTE cache[3][2048];
+	int tag[3] = { -9, -9, -9 };
+	if (W > 2047) return;
+	for (int y = y0; y < y1; y++) {
+		int gy = y / s - 48;   // the field's row (game row y / s - 24; the field starts at game row 24)
+		if (gy < 0 || gy >= g_fsa.H) continue;
+		// at 2x each picture pixel takes 3:1 from its own game pixel's row and column and the nearer neighbour's
+		int gy2 = s == 2 ? gy + ((y & 1) ? 1 : -1) : gy;
+		const BYTE *ca = fs_cov(gy, cache, tag), *cb = s == 2 ? fs_cov(gy2, cache, tag) : ca;
+		if (!ca && !cb) continue;
+		static const BYTE zero[2048];
+		if (!ca) ca = zero;
+		if (!cb) cb = zero;
+		const BYTE *own = g_fsa.own + gy * W;
+		DWORD *p = g_fsa.px + (size_t)y * g_fsa.w;
+		int my = g_bt.menu;
+		for (int x = 0; x < W * s; x++) {
+			int gx = x / s, c;   // c: 0 .. 256
+			if (own[gx]) continue;
+			if (s == 2) {
+				int gx2 = max(0, min(W - 1, gx + ((x & 1) ? 1 : -1)));
+				c = (9 * ca[gx] + 3 * ca[gx2] + 3 * cb[gx] + cb[gx2]);
+			}
+			else c = ca[gx] * 16;
+			if (!c) continue;
+			if (my && BT_IN_MENU(x / s, y / s)) continue;
+			// up to 34% darker where the shadow is whole, a little less in blue (the sky lights the shade)
+			DWORD v = p[x];
+			int kr = 256 - (c * 87 >> 8), kg = 256 - (c * 83 >> 8), kb = 256 - (c * 70 >> 8);
+			p[x] = (DWORD)((((v >> 16) & 255) * kr) >> 8) << 16 | (DWORD)((((v >> 8) & 255) * kg) >> 8) << 8 | (DWORD)(((v & 255) * kb) >> 8);
+		}
+	}
+}
+static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	static BYTE *own, *mask, *any; static int cap;
+	if (!g_battleLight || !battle_zoom_on() || g_ownScroll || g_menuOpen || !g_bt.frame || mapW > 2047) return;
+	double t0 = perf_now();
+	AcquireSRWLockShared(&g_fsLock);
+	g_fsMine.n = g_fsPub.n; g_fsMine.used = g_fsPub.used;
+	memcpy(g_fsMine.r, g_fsPub.r, g_fsPub.n * sizeof(fs_rec));
+	memcpy(g_fsMine.pool, g_fsPub.pool, g_fsPub.used);
+	ReleaseSRWLockShared(&g_fsLock);
+	if (!g_fsMine.n) return;
+	int shown = 0;
+	for (int i = 0; i < g_fsMine.n; i++) {   // only the troops the frame on screen shows
+		fs_rec *e = &g_fsMine.r[i];
+		if (!fs_shown(e, g_fsMine.pool + e->off, g_bt.frame, g_bt.pitch, g_off)) e->w = 0;
+		else shown++;
+	}
+	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
+	if (H <= 0) return;
+	if (W * H > cap) {
+		free(own); free(mask); free(any);
+		own = malloc(W * H); mask = malloc(W * H); any = malloc(H);
+		cap = own && mask && any ? W * H : 0;
+		if (!cap) return;
+	}
+	// the sun of the battle light (kSun in bl_build: x right, y down, up; custom battles are summer)
+	static const float kDir[4][3] = { { -0.50f, -0.50f, 0.65f }, { -0.55f, -0.45f, 0.70f }, { -0.70f, -0.30f, 0.45f }, { -0.60f, -0.55f, 0.35f } };
+	int season = *(const int *)0x0057c934;
+	const float *S = kDir[season >= 1 && season <= 4 ? season - 1 : 1];
+	float hl = sqrtf(S[0] * S[0] + S[1] * S[1]), len = min(1.3f, 0.6f * hl / S[2]);   // (the figures are drawn from above: shorter)
+	g_fsa.ax = -S[0] / hl * len; g_fsa.ay = -S[1] / hl * len;
+	g_fsa.px = px; g_fsa.w = w; g_fsa.s = s; g_fsa.gx0 = PANEL_X - mapW; g_fsa.gy0 = 24; g_fsa.W = W; g_fsa.H = H;
+	g_fsa.rows = h; g_fsa.own = own; g_fsa.mask = mask; g_fsa.any = any;
+	pool_run((H + BT_BAND - 1) / BT_BAND, fs_mask_job);
+	pool_run((h + BT_BAND - 1) / BT_BAND, fs_shade_job);
+	if (g_timing) {   // Timing=1: what the shadows cost a picture
+		static int n, lo = 1 << 30, hi; static double sum, worst, tl;
+		double ms = perf_now() - t0, now = perf_now();
+		n++; sum += ms; if (ms > worst) worst = ms;
+		lo = min(lo, shown); hi = max(hi, shown);
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: figure shadows %.2f ms a picture average, %.2f worst (%d pictures, %d-%d sprites shaded)", sum / n, worst, n, lo, hi); n = 0; sum = worst = 0; lo = 1 << 30; hi = 0; tl = now; }
+	}
+}
+
 static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 {
 	static DWORD *pic, *pic2, *picB, *pic2B, *picC, *pic2C, *ssOut;
@@ -6500,6 +6758,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] Battle25D: the troops' shadows, under the light
 	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
@@ -7614,6 +7873,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		g_pacePrimarySeq = g_paceCopying;
 		text_publish(dy, dy + h);
 		bt_publish(dy, dy + h);
+		fs_publish(dx - dst->org, dy, w, h);
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
 		cz_publish(dy, dy + h);
