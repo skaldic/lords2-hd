@@ -45,7 +45,7 @@ static int g_frameH = GAME_H; // taller with the zoomed-out battle view
 static int g_extra;          // columns the county map shows left of the game's x = 0
 #define PANEL_X 478          // where the side panel starts, in the game's coordinates
 static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
-static BOOL g_battleLight;   // [Display] BattleLight: battlefields lit by the sun over ground shaped by their geography (bl_*)
+static BOOL g_battleLight;   // [Debug] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
 #define BATTLE_MORE_COLS ((battle_map_w() - PANEL_X + 31) / 32)
 #define BATTLE_MORE_ROWS 15
@@ -210,7 +210,7 @@ static void read_settings(void)
 	g_integerScale = GetPrivateProfileIntA("Display", "IntegerScale", 0, g_iniPath) != 0;
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
-	g_battleLight = GetPrivateProfileIntA("Display", "BattleLight", 0, g_iniPath) != 0;
+	g_battleLight = GetPrivateProfileIntA("Debug", "Battle25D", 0, g_iniPath) != 0;   // (a prototype for 1.9.0)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -6101,7 +6101,7 @@ static void wz_pan_frame(int dc, int dr)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Battle light (the 2.5D view, stage 1; [Display] BattleLight=1, off by default). Field battlefields are
+// Battle light (the 2.5D view, stage 1; [Debug] Battle25D=1, off by default: a prototype for 1.9.0). Field battlefields are
 // flat in the game's data (every cell's height byte is 0), so the ground's shape comes from its
 // geography: it rolls up from the rivers and lakes, with a firm bank at the water, woods stand as a
 // canopy, bridges follow the banks they join. A sun for the campaign's season lights that shape, with soft cast
@@ -10146,7 +10146,7 @@ static void __cdecl h_battle_draw(int col, int row)
 	}
 	if (col > 0x41 - g_battleK) BATTLE_COL = col = 0x41 - g_battleK;
 	if (row > 0x42 - g_battleR) BATTLE_ROW = row = 0x42 - g_battleR;
-	bl_check();   // [Display] BattleLight: a new field's light map
+	bl_check();   // [Debug] Battle25D: a new field's light map
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
 	double a = perf_now();
 	g_btDefer = battle_zoom_on() && g_btLayer && g_btShadow && g_btValid; // the stamps batched (bt_queue)
