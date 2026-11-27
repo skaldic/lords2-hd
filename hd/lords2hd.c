@@ -6177,6 +6177,54 @@ static float bl_noise(float x, float y, float cell, DWORD seed)
 	float a = bl_hash(ix, iy, seed), b = bl_hash(ix + 1, iy, seed), c = bl_hash(ix, iy + 1, seed), d = bl_hash(ix + 1, iy + 1, seed);
 	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
 }
+// bl_build's heights and cast shadows, by bands of rows on several threads (each sample is worked out on
+// its own, so the map is the same as one thread makes): a field's build held the game up for 100-350 ms.
+static struct { const float *dst; const BYTE *msk; float *hgt, *lit; DWORD seed; float stx, sty, rise, top; int pass; volatile LONG next; } g_blp;
+static void bl_band(int y0, int y1)
+{
+	const int n = BL_N;
+	for (int sy = y0; sy < y1; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx;
+		if (g_blp.pass == 0) {   // the height: up from the water, rolling
+			if (g_blp.msk[i]) { g_blp.hgt[i] = -6.0f; continue; }
+			float dc = g_blp.dst[i] / BL_R;                                // cells from the water
+			float h = 34.0f * (1 - expf(-dc / 0.8f)) + 150.0f * (1 - expf(-dc / 9.0f));
+			h += 50.0f * bl_noise((float)sx, (float)sy, 7.0f * BL_R, g_blp.seed) * min(1.0f, dc / 5);
+			g_blp.hgt[i] = h;
+			continue;
+		}
+		const float *hgt = g_blp.hgt;   // the cast shadow: toward the sun
+		float v = 1, h0 = hgt[i];
+		for (int k = 1; k <= 40 && v > 0; k++) {   // (a ray that is fully shaded, or above all the ground, can't change)
+			float r = h0 + g_blp.rise * k;
+			if (r >= g_blp.top) break;
+			int x = (int)(sx + g_blp.stx * k + 0.5f), y = (int)(sy + g_blp.sty * k + 0.5f);
+			x = max(0, min(n - 1, x)); y = max(0, min(n - 1, y));
+			float o = 1 - (hgt[y * n + x] - r) / 6;
+			if (o < v) v = max(0.0f, o);
+		}
+		g_blp.lit[i] = v;
+	}
+}
+static DWORD WINAPI bl_band_worker(void *p)
+{
+	(void)p;
+	for (LONG b; (b = InterlockedIncrement(&g_blp.next) - 1) * 16 < BL_N; ) bl_band(b * 16, min(BL_N, (int)b * 16 + 16));
+	return 0;
+}
+static void bl_bands(int pass)
+{
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	int nt = max(0, min(7, (int)si.dwNumberOfProcessors - 1)), got = 0;
+	HANDLE th[7];
+	g_blp.pass = pass; g_blp.next = 0;
+	MemoryBarrier();
+	for (int i = 0; i < nt; i++) if ((th[got] = CreateThread(NULL, 0, bl_band_worker, NULL, 0, NULL))) got++;
+	bl_band_worker(NULL);   // (this thread too; alone if no thread starts)
+	if (got) WaitForMultipleObjects(got, th, TRUE, INFINITE);
+	for (int i = 0; i < got; i++) CloseHandle(th[i]);
+}
 static void bl_build(int season)
 {
 	const int n = BL_N, nn = BL_N * BL_N;
@@ -6192,26 +6240,35 @@ static void bl_build(int season)
 	DWORD *out = g_blBuf[slot];
 	if (!wat || !lum || !hgt || !dst || !tmp || !lit || !msk || !brg || !out) goto done;
 	double t0 = perf_now();
+	// each ground frame's 8 x 8 samples, worked out once (the field repeats a few dozen frames over its 6400 cells)
+	static float fWat[256][BL_R * BL_R], fLum[256][BL_R * BL_R];
+	BYTE fDone[256] = { 0 };
 	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
-		int f = cells[((sy / BL_R) * 80 + sx / BL_R) * 8 + 3], i = sy * n + sx, w = 0, l = 0;
+		int f = cells[((sy / BL_R) * 80 + sx / BL_R) * 8 + 3], i = sy * n + sx, k = (sy % BL_R) * BL_R + sx % BL_R;
 		brg[i] = f >= 0x8c && f <= 0x9f;
-		const BYTE *fr = NULL;
-		if (data && f < *(const int *)data && ((const int *)data)[1 + f]) {
-			fr = data + ((const int *)data)[1 + f];
-			if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) fr = NULL;
-		}
-		if (fr) {   // the 8 x 8 HD pixels of this sample
-			const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
-			int ox = (sx % BL_R) * 8, oy = (sy % BL_R) * 8;
-			for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
-				DWORD p = hd[(oy + y) * 64 + ox + x];
-				int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-				w += b > r + 30 && g > r + 20;   // the water tiles' teal
-				l += (77 * r + 150 * g + 29 * b) >> 8;
+		if (!fDone[f]) {
+			fDone[f] = 1;
+			const BYTE *fr = NULL;
+			if (data && f < *(const int *)data && ((const int *)data)[1 + f]) {
+				fr = data + ((const int *)data)[1 + f];
+				if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) fr = NULL;
 			}
-			wat[i] = w / 64.0f; lum[i] = l / 64.0f / 255;
+			for (int j = 0; j < BL_R * BL_R; j++) {
+				if (fr) {   // the 8 x 8 HD pixels of this sample
+					const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
+					int ox = (j % BL_R) * 8, oy = (j / BL_R) * 8, w = 0, l = 0;
+					for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+						DWORD p = hd[(oy + y) * 64 + ox + x];
+						int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+						w += b > r + 30 && g > r + 20;   // the water tiles' teal
+						l += (77 * r + 150 * g + 29 * b) >> 8;
+					}
+					fWat[f][j] = w / 64.0f; fLum[f][j] = l / 64.0f / 255;
+				}
+				else { fWat[f][j] = f >= 0xa0 && f <= 0xa7; fLum[f][j] = 0.2f; }   // (no HD tiles: the water frames)
+			}
 		}
-		else { wat[i] = f >= 0xa0 && f <= 0xa7; lum[i] = 0.2f; }   // (no HD tiles: the water frames)
+		wat[i] = fWat[f][k]; lum[i] = fLum[f][k];
 	}
 	for (int i = 0; i < nn; i++) msk[i] = wat[i] >= 0.5f && !brg[i];
 	bl_dist(msk, dst, n);
@@ -6220,13 +6277,8 @@ static void bl_build(int season)
 	bl_blur(tmp, lit, n);
 	DWORD seed = 7;
 	for (int i = 0; i < 6400; i++) seed = seed * 31 + cells[i * 8 + 3];
-	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
-		int i = sy * n + sx;
-		float dc = dst[i] / BL_R;                                      // cells from the water
-		float h = 34.0f * (1 - expf(-dc / 0.8f)) + 150.0f * (1 - expf(-dc / 9.0f));
-		h += 50.0f * bl_noise((float)sx, (float)sy, 7.0f * BL_R, seed) * min(1.0f, dc / 5);
-		hgt[i] = msk[i] ? -6.0f : h;
-	}
+	g_blp.dst = dst; g_blp.msk = msk; g_blp.hgt = hgt; g_blp.lit = lit; g_blp.seed = seed;
+	bl_bands(0);   // the heights (bl_band)
 	bl_blur(hgt, lit, n);
 	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
 		int i = sy * n + sx, cx = sx / BL_R, cy = sy / BL_R, wood = 0;
@@ -6249,17 +6301,10 @@ static void bl_build(int season)
 	const float *S = kSun[season >= 1 && season <= 4 ? season - 1 : 1];
 	float ll = sqrtf(S[0] * S[0] + S[1] * S[1] + S[2] * S[2]), Lx = S[0] / ll, Ly = S[1] / ll, Lz = S[2] / ll;
 	float hl = sqrtf(Lx * Lx + Ly * Ly), stx = Lx / hl, sty = Ly / hl, rise = Lz / hl * 8;   // (8 HD pixels a sample)
-	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {   // cast shadows: toward the sun
-		int i = sy * n + sx;
-		float v = 1, h0 = hgt[i];
-		for (int k = 1; k <= 40; k++) {
-			int x = (int)(sx + stx * k + 0.5f), y = (int)(sy + sty * k + 0.5f);
-			x = max(0, min(n - 1, x)); y = max(0, min(n - 1, y));
-			float o = 1 - (hgt[y * n + x] - (h0 + rise * k)) / 6;
-			if (o < v) v = max(0.0f, o);
-		}
-		lit[i] = v;
-	}
+	float top = hgt[0];
+	for (int i = 1; i < nn; i++) top = max(top, hgt[i]);
+	g_blp.stx = stx; g_blp.sty = sty; g_blp.rise = rise; g_blp.top = top;
+	bl_bands(1);   // the cast shadows into lit (bl_band)
 	bl_blur(lit, tmp, n);
 	for (int i = 0; i < nn; i++) brg[i] = !msk[i];
 	bl_dist(brg, dst, n);                                              // in the water: samples to the land
@@ -6282,7 +6327,9 @@ static void bl_build(int season)
 	MemoryBarrier();
 	g_blMap = out;
 	g_blBuilt++;
-	logf_("battle light: built for season %d in %.0f ms (%s)", season, perf_now() - t0, data ? "HD tiles" : "no HD tiles: water by frame");
+	DWORD mh = 2166136261u;   // (the map's fingerprint, for comparing builds)
+	for (int i = 0; i < nn; i++) mh = (mh ^ out[i]) * 16777619u;
+	logf_("battle light: built for season %d in %.0f ms (%s, map %08lx)", season, perf_now() - t0, data ? "HD tiles" : "no HD tiles: water by frame", (unsigned long)mh);
 done:
 	free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(msk); free(brg);
 }
