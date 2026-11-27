@@ -46,6 +46,7 @@ static int g_extra;          // columns the county map shows left of the game's 
 #define PANEL_X 478          // where the side panel starts, in the game's coordinates
 static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
 static BOOL g_battleLight;   // [Debug] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
+static BOOL g_tilt;          // [Debug] Battle25DTilt (with Battle25D): the battlefield seen from a tilted camera (tl_*)
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
 #define BATTLE_MORE_COLS ((battle_map_w() - PANEL_X + 31) / 32)
 #define BATTLE_MORE_ROWS 15
@@ -211,6 +212,7 @@ static void read_settings(void)
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
 	g_battleLight = GetPrivateProfileIntA("Debug", "Battle25D", 0, g_iniPath) != 0;   // (a prototype for 1.9.0)
+	g_tilt = g_battleLight && GetPrivateProfileIntA("Debug", "Battle25DTilt", 0, g_iniPath) != 0;   // (stage 2 of it)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -2314,6 +2316,7 @@ static BOOL gnd_alloc(void)
 	return TRUE;
 }
 
+static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -2385,6 +2388,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	const DWORD *hd = (const DWORD *)(idx + w * h);
 	if (battle_zoom_on() && g_btLayer && !g_ownScroll) { // (the settings scroll is not the battle's: its ground keeps its HD art)
 		rows_dirty(g_btDirty, y, y + h);
+		tl_record(buf, setName, idx, x, y, w, h);   // [Debug] Battle25DTilt: the troops stood upright
 		if (g_btDefer) { bt_queue(idx, hd, x, y, w, h); return; } // during a battlefield redraw: batched (bt_flush)
 		for (int r = 0; r < h; r++) {
 			int fy = y + r;
@@ -5262,6 +5266,8 @@ static double gpu_ms(void) { return g_gpu.gpuMs; }
 static void gpu_teardown(int state);
 static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh);   // the battle light on the card (see bl_apply)
 static void bl_gpu_release(void);
+static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
+static void tl_gpu_release(void);
 static void gpu_fail(const char *why, HRESULT hr)
 {
 	logf_("GPU drawing off (%s, %08lx): the CPU draws", why, (unsigned long)hr);
@@ -5273,6 +5279,7 @@ static void gpu_teardown(int state)
 	g_gpu.state = state;
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
 	bl_gpu_release();
+	tl_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -5469,6 +5476,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
 	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
 	if (!sv) sv = g_gpu.srcV;
+	sv = tl_gpu(sv, src, sw, sh);   // [Debug] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
 	int mode = g_upscaleCR;
 	tSub1 = perf_now();
 	if (mode == 2) { // FSR: EASU (Catmull-Rom when not enlarging) into a window-sized texture, RCAS onto the screen
@@ -6175,6 +6183,7 @@ static float bl_noise(float x, float y, float cell, DWORD seed)
 	float a = bl_hash(ix, iy, seed), b = bl_hash(ix + 1, iy, seed), c = bl_hash(ix, iy + 1, seed), d = bl_hash(ix + 1, iy + 1, seed);
 	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
 }
+static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot);
 static void bl_build(int season)
 {
 	const int n = BL_N, nn = BL_N * BL_N;
@@ -6277,6 +6286,7 @@ static void bl_build(int season)
 		}
 		out[i] = m;
 	}
+	tl_keep(hgt, out, data, slot);   // [Debug] Battle25DTilt: the heights and the ground's tiles for the tilted view
 	MemoryBarrier();
 	g_blMap = out;
 	g_blBuilt++;
@@ -6458,6 +6468,468 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// The tilted battlefield (the 2.5D view, stage 2; [Debug] Battle25DTilt=1 with Battle25D=1, both off by
+// default: a prototype for 1.9.0). The zoomed-out battle seen from a camera tilted back over the field: the
+// game's axes are kept (the troops' sprites and the tiles are drawn for its straight-on camera), the rows
+// further away are squashed (Battle25DSquash, percent, 72) and the ground is lifted by the battle light's
+// heights (Battle25DLift, percent of an HD pixel of height a picture's HD pixel up, 90), less the view's
+// mean height. Presentation only, as the light: the game's logic and coordinates stay as they are; only
+// a click on the field is taken back through the heights to the flat point the game expects.
+// The graphics card draws it, in a pass after the light (tl_gpu, from gpu_present), into a source-sized
+// texture the upscaling then reads: the field as a mesh of the light's 640 x 640 height samples, textured
+// with the finished picture where the game's frame shows the ground, with the field's own HD tiles (lit
+// by the light map) under the troops and beyond the frame (the tilted view sees further than the frame
+// reaches); then each troop sprite again, upright, its feet on the ground where they stand. The game
+// thread keeps the troop sprites it stamped (tl_record) and publishes them with each frame copied to the
+// screen (tl_publish), as the figure shadows do; the presenter marks which sprite each field pixel shows
+// (tl_apply). Without the GPU, zoomed in with the wheel, or in the settings, the field stays flat.
+#define TL_MAX 1024
+#define TL_POOL (1 << 20)
+typedef struct { const void *set; int x, y, w, h, foot, fx, off; } tl_rec;   // game x, y of the sprite; its feet at fx, foot; mask at pool + off
+typedef struct { int n, used; tl_rec r[TL_MAX]; BYTE pool[TL_POOL]; } tl_list;
+static tl_list g_tlLive, g_tlPub, g_tlMine;   // the game thread's; as of the frame on screen; the presenter's copy
+static SRWLOCK g_tlLock = SRWLOCK_INIT;
+static BOOL g_tlDirty;
+// The field as bl_build left it: its heights (HD pixels, per light sample), light map, and ground tiles (each
+// frame the field uses once, 16 to a row of 64 x 64 HD pixels; cell: the tile of each cell, 0xffff none).
+typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; WORD cell[6400]; } tl_field;
+static tl_field g_tlFieldBuf[2];
+static tl_field *volatile g_tlField;
+static float *g_tlHgtBuf[2];
+static DWORD *g_tlAtlasBuf[2];
+static float g_tlSquash = 0.72f, g_tlLift = 0.9f;
+static volatile BOOL g_tlShown;   // the last battle picture shown was tilted: clicks go back through the heights
+static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot)
+{
+	if (!g_tilt) return;
+	static BOOL read;
+	if (!read) {
+		read = TRUE;
+		g_tlSquash = GetPrivateProfileIntA("Debug", "Battle25DSquash", 72, g_iniPath) / 100.0f;
+		g_tlLift = GetPrivateProfileIntA("Debug", "Battle25DLift", 90, g_iniPath) / 100.0f;
+	}
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	tl_field *F = &g_tlFieldBuf[slot];
+	if (!g_tlHgtBuf[slot]) g_tlHgtBuf[slot] = malloc(BL_N * BL_N * sizeof(float));
+	if (!g_tlAtlasBuf[slot]) g_tlAtlasBuf[slot] = calloc(1024 * 1024, 4);
+	if (!g_tlHgtBuf[slot] || !g_tlAtlasBuf[slot]) return;
+	memcpy(g_tlHgtBuf[slot], hgt, BL_N * BL_N * sizeof(float));
+	short at[256];
+	int n = 0;
+	for (int i = 0; i < 256; i++) at[i] = -1;
+	for (int i = 0; i < 6400; i++) {
+		int f = cells[i * 8 + 3];
+		F->cell[i] = 0xffff;
+		if (!data || f >= *(const int *)data || !((const int *)data)[1 + f]) continue;
+		const BYTE *fr = data + ((const int *)data)[1 + f];
+		if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) continue;
+		if (at[f] < 0) {
+			at[f] = (short)n;
+			const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
+			DWORD *o = g_tlAtlasBuf[slot] + (n / 16) * 64 * 1024 + (n % 16) * 64;
+			for (int y = 0; y < 64; y++) memcpy(o + y * 1024, hd + y * 64, 64 * 4);
+			n++;
+		}
+		F->cell[i] = (WORD)at[f];
+	}
+	F->hgt = g_tlHgtBuf[slot]; F->light = light; F->atlas = g_tlAtlasBuf[slot];
+	F->atlasH = max(64, (n + 15) / 16 * 64); F->built = g_blBuilt + 1;
+	MemoryBarrier();
+	g_tlField = F;
+}
+// The heights between the samples (game pixels of the field, as the card's hgt()).
+static float tl_h(const tl_field *F, float wx, float wy)
+{
+	float tx = wx / 4 - 0.5f, ty = wy / 4 - 0.5f;
+	int ix = (int)floorf(tx), iy = (int)floorf(ty);
+	float fx = tx - ix, fy = ty - iy;
+	int x0 = max(0, min(BL_N - 1, ix)), x1 = max(0, min(BL_N - 1, ix + 1)), y0 = max(0, min(BL_N - 1, iy)), y1 = max(0, min(BL_N - 1, iy + 1));
+	const float *h = F->hgt;
+	float a = h[y0 * BL_N + x0] + (h[y0 * BL_N + x1] - h[y0 * BL_N + x0]) * fx, b = h[y1 * BL_N + x0] + (h[y1 * BL_N + x1] - h[y1 * BL_N + x0]) * fx;
+	return a + (b - a) * fy;
+}
+// The view's mean height (its cells' middles), what the lift is measured from: one value for each view.
+static float tl_href(const tl_field *F, int vc, int vr, int cw, int ch)
+{
+	double sum = 0;
+	int n = 0;
+	for (int cy = vr; cy < vr + ch; cy++)
+		for (int cx = vc; cx < vc + cw; cx++) {
+			int x = max(0, min(79, cx)), y = max(0, min(79, cy));
+			sum += F->hgt[(y * BL_R + BL_R / 2) * BL_N + x * BL_R + BL_R / 2];
+			n++;
+		}
+	return n ? (float)(sum / n) : 0;
+}
+static BOOL tl_unit_set(const char *name)   // the troops' files: a2b_swor .. a2_horse (not a2_miss: arrows), engines
+{
+	return (!_strnicmp(name, "a2", 2) && _strnicmp(name, "a2_miss", 7)) || !_strnicmp(name, "engine", 6) || !_strnicmp(name, "catarm", 6);
+}
+static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h)
+{
+	if (!g_tilt || w <= 0 || h <= 0 || !tl_unit_set(name)) return;
+	tl_list *L = &g_tlLive;
+	int foot = -1, c0 = w, c1 = -1;
+	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; c0 = min(c0, c); c1 = max(c1, c); }
+	if (foot < 0) return;
+	for (int i = 0; i < L->n; i++) {   // stamped again where it was: kept once
+		tl_rec *e = &L->r[i];
+		if (e->set == set && e->x == x && e->y == y && e->w == w && e->h == h && !memcmp(L->pool + e->off, idx, w * h)) return;
+	}
+	if (L->n >= TL_MAX || L->used + w * h > TL_POOL) return;
+	memcpy(L->pool + L->used, idx, w * h);
+	L->r[L->n++] = (tl_rec){ set, x, y, w, h, foot, (c0 + c1 + 1) / 2, L->used };
+	L->used += w * h;
+	g_tlDirty = TRUE;
+}
+// When a finished frame goes to the screen: the sprites it no longer shows dropped (mostly drawn over), the rest published.
+static void tl_publish(void)
+{
+	if (!g_tilt) return;
+	tl_list *L = &g_tlLive;
+	if (!battle_zoom_on() || !g_back) {
+		if (L->n || g_tlPub.n) { L->n = L->used = 0; AcquireSRWLockExclusive(&g_tlLock); g_tlPub.n = g_tlPub.used = 0; ReleaseSRWLockExclusive(&g_tlLock); }
+		return;
+	}
+	const BYTE *bits = g_back->bits + g_back->org;
+	int pitch = g_back->pitch, n = 0, used = 0, left = -g_back->org;
+	for (int i = 0; i < L->n; i++) {
+		tl_rec e = L->r[i];
+		const BYTE *m = L->pool + e.off;
+		int all = 0, hit = 0;
+		for (int r = max(0, -e.y); r < e.h && e.y + r < g_frameH; r++) {
+			const BYTE *row = bits + (e.y + r) * pitch;
+			for (int c = max(0, left - e.x); c < e.w && e.x + c < GAME_W; c++) {
+				BYTE v = m[r * e.w + c];
+				if (!v) continue;
+				all++; hit += row[e.x + c] == v;
+			}
+		}
+		if (!all || hit * 10 < all * 6) { g_tlDirty = TRUE; continue; }
+		if (used != e.off) memmove(L->pool + used, L->pool + e.off, e.w * e.h);
+		e.off = used; used += e.w * e.h;
+		L->r[n++] = e;
+	}
+	L->n = n; L->used = used;
+	if (!g_tlDirty) return;
+	g_tlDirty = FALSE;
+	AcquireSRWLockExclusive(&g_tlLock);
+	g_tlPub.n = n; g_tlPub.used = used;
+	memcpy(g_tlPub.r, L->r, n * sizeof(tl_rec));
+	memcpy(g_tlPub.pool, L->pool, used);
+	ReleaseSRWLockExclusive(&g_tlLock);
+}
+// The presenter's side: what tl_apply left for the card, and the card's things.
+static struct {
+	const DWORD *pic;                         // the picture to tilt (NULL: none this time)
+	const tl_field *F;
+	int s, top, cols, mw, mh, ns;             // the field's rows (from top) and columns; the mask's size; sprites
+	float ax, ay, href;                       // the field's game x, y at the picture's 0, 0; the view's mean height
+	RECT menu;                                // an open drop-down (picture pixels): left flat
+	WORD *mask; int maskCap;                  // which sprite (1 on) each field pixel of the frame shows
+	float spr[TL_MAX * 8];                    // per sprite: x, y, w, h in the picture; its feet's field x, y; its number
+	BOOL failed, said, lastOn;
+	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK;
+	ID3D11Buffer *cb, *sb; ID3D11ShaderResourceView *sbV;
+	ID3D11RasterizerState *rs; ID3D11DepthStencilState *ds;
+	ID3D11Texture2D *out, *dep; ID3D11ShaderResourceView *outV; ID3D11RenderTargetView *outR; ID3D11DepthStencilView *depV; int outW, outH;
+	ID3D11Texture2D *hT, *lT, *aT, *cT; ID3D11ShaderResourceView *hV, *lV, *aV, *cV; int upBuilt;
+	ID3D11Texture2D *mT; ID3D11ShaderResourceView *mV; int mW, mH;
+} g_tlg;
+static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	g_tlg.pic = NULL;
+	const tl_field *F = g_tlField;
+	LONG view = g_primaryView;
+	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !g_bt.frame) return;
+	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
+	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
+	if (W <= 0 || H <= 0) return;
+	if (W * H > g_tlg.maskCap) {
+		free(g_tlg.mask);
+		g_tlg.mask = malloc((size_t)W * H * sizeof(WORD));
+		g_tlg.maskCap = g_tlg.mask ? W * H : 0;
+		if (!g_tlg.mask) return;
+	}
+	AcquireSRWLockShared(&g_tlLock);
+	g_tlMine.n = g_tlPub.n; g_tlMine.used = g_tlPub.used;
+	memcpy(g_tlMine.r, g_tlPub.r, g_tlPub.n * sizeof(tl_rec));
+	memcpy(g_tlMine.pool, g_tlPub.pool, g_tlPub.used);
+	ReleaseSRWLockShared(&g_tlLock);
+	memset(g_tlg.mask, 0, (size_t)W * H * sizeof(WORD));
+	int vc = view % 256, vr = view / 256, left = *(int *)0x004e6558, top = *(int *)0x004e6554, gx0 = PANEL_X - mapW, ns = 0;
+	for (int i = 0; i < g_tlMine.n; i++) {
+		const tl_rec *e = &g_tlMine.r[i];
+		const BYTE *m = g_tlMine.pool + e->off;
+		int ex = e->x - gx0, ey = e->y - 24, own = 0;   // in the field's pixels
+		for (int r = max(0, -ey); r < e->h && ey + r < H; r++) {
+			const BYTE *row = g_bt.frame + (24 + ey + r) * g_bt.pitch + gx0;
+			WORD *o = g_tlg.mask + (ey + r) * W;
+			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) { o[ex + c] = (WORD)(ns + 1); own++; } }
+		}
+		if (!own) continue;
+		float *q = g_tlg.spr + ns * 8;
+		q[0] = (float)(ex * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
+		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 0;
+		ns++;
+	}
+	g_tlg.F = F; g_tlg.s = s; g_tlg.top = 48 * s; g_tlg.cols = min(w, mapW * s); g_tlg.mw = W; g_tlg.mh = H; g_tlg.ns = ns;
+	g_tlg.ax = vc * 32.0f - left + gx0; g_tlg.ay = vr * 32.0f - top - 24;
+	g_tlg.href = tl_href(F, vc, vr, (mapW + 31) / 32, (h / s - 48 + 31) / 32);
+	SetRectEmpty(&g_tlg.menu);
+	if (g_bt.menu) SetRect(&g_tlg.menu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s);
+	g_tlg.pic = px;
+}
+static const char kTlShader[] =
+"Texture2D<float4> T : register(t0);\n"          // the picture (lit)
+"Texture2D<float4> M : register(t1);\n"          // the light map (640 x 640, 128 = as drawn)
+"Texture2D<float> H : register(t2);\n"           // the heights (640 x 640, HD pixels)
+"Texture2D<float4> At : register(t3);\n"         // the ground's tiles
+"Texture2D<uint> Ce : register(t4);\n"           // each cell's tile (65535: none)
+"Texture2D<uint> Mk : register(t5);\n"           // which troop sprite each field pixel of the frame shows (0: none)
+"StructuredBuffer<float4> Sp : register(t6);\n"  // per sprite: its rectangle in the picture; its feet's field x, y and its number
+"SamplerState S : register(s0);\n"
+"cbuffer Z : register(b2) { float4 A; float4 B; float4 C; float4 D; float4 E; };\n"
+// A: picture w, h, s (its pixels a game pixel), the field's first row; B: the field's columns, slide x, y, squash;
+// C: the field's game x, y at the picture's 0, 0, first mesh column, mesh columns; D: pivot row, lift, mean height; E: atlas w, h
+"static const float3 kSky = float3(0.20, 0.23, 0.27);\n"
+"float hgt(float2 w) { float2 t = w / 4 - 0.5; int2 i = int2(floor(t)); float2 f = t - i; int2 j = clamp(i + 1, 0, 639); i = clamp(i, 0, 639);\n"
+"  return lerp(lerp(H.Load(int3(i, 0)), H.Load(int3(j.x, i.y, 0)), f.x), lerp(H.Load(int3(i.x, j.y, 0)), H.Load(int3(j, 0)), f.x), f.y); }\n"
+"float2 flat(float2 w) { return (w - C.xy) * A.z + B.yz; }\n"   // a field point in the (sliding) picture
+"float2 proj(float2 w, float h) { float2 p = flat(w); return float2(p.x, D.x + (p.y - D.x) * B.w - D.y * (h - D.z)); }\n"
+"float4 ndc(float2 q, float z) { return float4(q.x / A.x * 2 - 1, 1 - q.y / A.y * 2, z, 1); }\n"
+"uint mask(float2 p) { int2 m = int2(floor((p - B.yz) / A.z)) - int2(0, 48); return Mk.Load(int3(m, 0)); }\n"
+"struct VG { float4 pos : SV_Position; float2 w : TEXCOORD0; };\n"
+"VG vsG(uint id : SV_VertexID) {\n"
+"  uint q = id / 6, k = id % 6, gw = (uint)C.w;\n"
+"  int2 c = int2((int)C.z + (int)(q % gw) + (int)((26u >> k) & 1), (int)(q / gw) + (int)((52u >> k) & 1));\n"
+"  float2 w = (float2(c) + 0.5) * 4; VG o; o.w = w;\n"
+"  o.pos = ndc(proj(w, H.Load(int3(clamp(c, 0, 639), 0))), 0.9 - w.y / 3200); return o; }\n"
+"float4 psG(VG i) : SV_Target {\n"
+"  float2 p = flat(i.w);\n"
+"  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
+"  if (pic && mask(p) == 0) return float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1);\n"
+"  int2 c = int2(floor(i.w / 32));\n"
+"  if (any(c < 0) || any(c > 79)) return float4(kSky, 1);\n"
+"  uint t = Ce.Load(int3(c, 0));\n"
+"  if (t == 65535) return pic ? float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1) : float4(kSky, 1);\n"
+"  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
+"  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb;\n"
+"  return float4(g * M.SampleLevel(S, i.w / 2560, 0).rgb * (255.0 / 128), 1); }\n"
+"struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; };\n"
+"VS2 vsS(uint id : SV_VertexID) {\n"
+"  uint n = id / 6, k = id % 6; float4 r = Sp[2 * n], f = Sp[2 * n + 1];\n"
+"  float2 s = r.xy + B.yz + float2((26u >> k) & 1, (52u >> k) & 1) * r.zw;\n"
+"  float dy = proj(f.xy, hgt(f.xy)).y - flat(f.xy).y;\n"   // the feet's lift: the sprite stands where they are
+"  VS2 o; o.src = s; o.id = (uint)f.z; o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - 0.001); return o; }\n"
+"float4 psS(VS2 i) : SV_Target {\n"
+"  if (mask(i.src) != i.id) discard;\n"
+"  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
+"float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n";
+static void tl_gpu_release(void)
+{
+	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
+	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
+	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT);
+	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
+}
+static void tl_gpu_fail(const char *why)
+{
+	logf_("battle tilt: %s on the GPU: the field stays flat", why);
+	g_tlg.failed = TRUE;
+	tl_gpu_release();
+}
+// A texture the card only reads (dynamic: written each picture).
+static BOOL tl_tex(DXGI_FORMAT fmt, int w, int h, const void *px, int pitch, BOOL dynamic, ID3D11Texture2D **t, ID3D11ShaderResourceView **v)
+{
+	REL(*v); REL(*t);
+	D3D11_TEXTURE2D_DESC td;
+	memset(&td, 0, sizeof td);
+	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = fmt; td.SampleDesc.Count = 1;
+	td.Usage = dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	td.CPUAccessFlags = dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
+	D3D11_SUBRESOURCE_DATA sd = { px, (UINT)pitch, 0 };
+	if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, dynamic ? NULL : &sd, t))) return FALSE;
+	return SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)*t, NULL, v));
+}
+static BOOL tl_shaders(void)
+{
+	typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+	compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+	static const char *const entry[5] = { "vsG", "vsS", "psG", "psS", "psK" };
+	for (int i = 0; i < 5; i++) {
+		ID3DBlob *code = NULL, *err = NULL;
+		HRESULT hr = compile ? compile(kTlShader, sizeof kTlShader - 1, "lords2hd-tilt", NULL, NULL, entry[i], i < 2 ? "vs_5_0" : "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+		if (FAILED(hr)) { if (err) logf_("shader %s: %s", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); return FALSE; }
+		REL(err);
+		void *b = ID3D10Blob_GetBufferPointer(code); SIZE_T n = ID3D10Blob_GetBufferSize(code);
+		hr = i == 0 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsG)
+			: i == 1 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsS)
+			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : &g_tlg.psK);
+		REL(code);
+		if (FAILED(hr)) return FALSE;
+	}
+	D3D11_BUFFER_DESC bd = { 80, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_tlg.cb))) return FALSE;
+	D3D11_BUFFER_DESC sb = { TL_MAX * 32, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16 };
+	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &sb, NULL, &g_tlg.sb))) return FALSE;
+	D3D11_SHADER_RESOURCE_VIEW_DESC sv;
+	memset(&sv, 0, sizeof sv);
+	sv.Format = DXGI_FORMAT_UNKNOWN; sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sv.Buffer.FirstElement = 0; sv.Buffer.NumElements = TL_MAX * 2;
+	if (FAILED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_tlg.sb, &sv, &g_tlg.sbV))) return FALSE;
+	D3D11_RASTERIZER_DESC rd;
+	memset(&rd, 0, sizeof rd);
+	rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
+	if (FAILED(ID3D11Device_CreateRasterizerState(g_gpu.dev, &rd, &g_tlg.rs))) return FALSE;
+	D3D11_DEPTH_STENCIL_DESC dd;
+	memset(&dd, 0, sizeof dd);
+	dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_LESS;
+	return SUCCEEDED(ID3D11Device_CreateDepthStencilState(g_gpu.dev, &dd, &g_tlg.ds));
+}
+// From gpu_present, after the light: the view to read the picture from (sv as it was when not tilted).
+static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh)
+{
+	if (!src) return g_tlg.lastOn && g_tlg.outW == sw && g_tlg.outH == sh ? g_tlg.outV : sv;   // a repeat: as the last picture
+	const DWORD *pic = g_tlg.pic;
+	g_tlg.pic = NULL; g_tlg.lastOn = FALSE;
+	if (!pic || g_tlg.failed || !sv) { g_tlShown = FALSE; return sv; }
+	int ox = 0, oy = 0;
+	if (src == g_ss.out && g_ssSliding && g_ss.cur == pic) { ox = g_ss.dx; oy = g_ss.dy; }   // sliding: new-picture x shows at x + ox
+	else if (src != pic) { g_tlShown = FALSE; return sv; }
+	double t0 = perf_now();
+	if (!g_tlg.vsG && !tl_shaders()) { tl_gpu_fail("no shaders"); return sv; }
+	const tl_field *F = g_tlg.F;
+	if (F->built != g_tlg.upBuilt) {   // a new field: its heights, light and tiles up once
+		g_tlg.upBuilt = 0;
+		if (!tl_tex(DXGI_FORMAT_R32_FLOAT, BL_N, BL_N, F->hgt, BL_N * 4, FALSE, &g_tlg.hT, &g_tlg.hV) ||
+			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, BL_N, BL_N, F->light, BL_N * 4, FALSE, &g_tlg.lT, &g_tlg.lV) ||
+			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, 1024, F->atlasH, F->atlas, 1024 * 4, FALSE, &g_tlg.aT, &g_tlg.aV) ||
+			!tl_tex(DXGI_FORMAT_R16_UINT, 80, 80, F->cell, 80 * 2, FALSE, &g_tlg.cT, &g_tlg.cV)) { tl_gpu_fail("no field textures"); return sv; }
+		g_tlg.upBuilt = F->built;
+	}
+	if (sw != g_tlg.outW || sh != g_tlg.outH) {
+		g_tlg.outW = g_tlg.outH = 0;
+		REL(g_tlg.depV); REL(g_tlg.dep);
+		D3D11_TEXTURE2D_DESC td;
+		memset(&td, 0, sizeof td);
+		td.Width = sw; td.Height = sh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_D32_FLOAT; td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		if (!gpu_tex(&g_tlg.out, &g_tlg.outV, &g_tlg.outR, sw, sh, FALSE) || FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.dep)) ||
+			FAILED(ID3D11Device_CreateDepthStencilView(g_gpu.dev, (ID3D11Resource *)g_tlg.dep, NULL, &g_tlg.depV))) { tl_gpu_fail("no texture"); return sv; }
+		g_tlg.outW = sw; g_tlg.outH = sh;
+	}
+	if (g_tlg.mw != g_tlg.mW || g_tlg.mh != g_tlg.mH) {
+		g_tlg.mW = g_tlg.mH = 0;
+		if (!tl_tex(DXGI_FORMAT_R16_UINT, g_tlg.mw, g_tlg.mh, NULL, 0, TRUE, &g_tlg.mT, &g_tlg.mV)) { tl_gpu_fail("no mask"); return sv; }
+		g_tlg.mW = g_tlg.mw; g_tlg.mH = g_tlg.mh;
+	}
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.mT, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no mask upload"); return sv; }
+	for (int y = 0; y < g_tlg.mh; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, g_tlg.mask + (size_t)y * g_tlg.mw, g_tlg.mw * sizeof(WORD));
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.mT, 0);
+	if (g_tlg.ns) {
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no sprite upload"); return sv; }
+		memcpy(m.pData, g_tlg.spr, g_tlg.ns * 32);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0);
+	}
+	int s = g_tlg.s, cols = g_tlg.cols, top = g_tlg.top;
+	int i0 = max(0, (int)floorf(g_tlg.ax / 4) - 16), i1 = min(BL_N - 1, (int)ceilf((g_tlg.ax + (float)cols / s) / 4) + 16), gw = i1 - i0;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no constants"); return sv; }
+	float *c = m.pData;
+	c[0] = (float)sw; c[1] = (float)sh; c[2] = (float)s; c[3] = (float)top;
+	c[4] = (float)cols; c[5] = (float)ox; c[6] = (float)oy; c[7] = g_tlSquash;
+	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
+	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
+	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = c[19] = 0;
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
+	// the bar and the side panel as they are; the field drawn over them
+	ID3D11Resource *srcR = NULL;
+	ID3D11ShaderResourceView_GetResource(sv, &srcR);
+	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, srcR);
+	ID3D11ShaderResourceView *none[7] = { NULL }, *ps[6] = { sv, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
+	D3D11_RECT field = { 0, top, cols, sh };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_RSSetState(g_gpu.ctx, g_tlg.rs);
+	ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &field);
+	ID3D11DeviceContext_VSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
+	// the sky past the field's far edge
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psK, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	// the ground, then the troops upright on it
+	ID3D11DeviceContext_ClearDepthStencilView(g_gpu.ctx, g_tlg.depV, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, g_tlg.depV);
+	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, g_tlg.ds, 0);
+	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, vsr);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 6, ps);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsG, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psG, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)gw * (BL_N - 1) * 6, 0);
+	if (g_tlg.ns) {
+		ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsS, NULL, 0);
+		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psS, NULL, 0);
+		ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)g_tlg.ns * 6, 0);
+	}
+	// an open drop-down stays flat
+	if (!IsRectEmpty(&g_tlg.menu)) {
+		D3D11_BOX box = { g_tlg.menu.left, g_tlg.menu.top, 0, g_tlg.menu.right, g_tlg.menu.bottom, 1 };
+		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, 0, g_tlg.menu.left, g_tlg.menu.top, 0, srcR, 0, &box);
+	}
+	REL(srcR);
+	// as gpu_pass expects it
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, NULL, 0);
+	ID3D11DeviceContext_RSSetState(g_gpu.ctx, NULL);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	if (!g_tlg.said) { g_tlg.said = TRUE; logf_("battle tilt: on the GPU (%dx%d, squash %.2f, lift %.2f, %d mesh columns)", sw, sh, g_tlSquash, g_tlLift, gw); }
+	if (g_timing) {   // Timing=1: what the tilt costs the CPU a picture (the card's time is in the bench's GPU figure)
+		static int n; static double sum, tl;
+		double now = perf_now();
+		n++; sum += now - t0;
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: battle tilt %.2f ms a picture to send (%d pictures, %d sprites)", sum / n, n, g_tlg.ns); n = 0; sum = 0; tl = now; }
+	}
+	g_tlg.lastOn = TRUE; g_tlShown = TRUE;
+	return g_tlg.outV;
+}
+// A click on the tilted field (fx, fy: the field's point shown, as client_to_game has it): the flat point
+// the game expects, through the heights. From the near edge up, the first row of the field whose ground
+// reaches the point; a point beyond the frame's rows (the far ground the tilt shows) clamps to its edge.
+static void tl_field_point(int *fx, int *fy, int fw, int fh)
+{
+	const tl_field *F = g_tlField;
+	if (!g_tilt || !g_tlShown || !F || !battle_zoom_on() || wz_shown()) return;
+	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	float ax = vc * 32.0f - left + PANEL_X - fw, ay = vr * 32.0f - top - 24;
+	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = tl_href(F, vc, vr, (fw + 31) / 32, (fh + 31) / 32);
+	float wx = *fx + 0.5f + ax, Y = *fy + 48 + 0.5f, prev = 0, hit = P + 400;
+	for (int py = (int)P + 400; py >= -2700; py--) {
+		float y = P + (py + 0.5f - P) * K - Lf * (tl_h(F, wx, py + 0.5f + ay) - href);
+		if (y <= Y) { hit = py == (int)P + 400 ? py + 0.5f : py + 0.5f + (Y - y) / max(1e-3f, prev - y); break; }
+		prev = y; hit = py + 0.5f;
+	}
+	int ny = (int)floorf(hit) - 48;
+	if (g_clickLog) logf_("battle tilt: the point %d,%d shown is %d,%d on the field", *fx, *fy, *fx, max(0, min(fh - 1, ny)));
+	*fy = max(0, min(fh - 1, ny));
+}
+// The driver's clicks (remote mode) are game points of the picture: on the tilted field, as a player's.
+static void tl_game_point(int *x, int *y)
+{
+	if (!g_tilt || !g_tlShown || !battle_zoom_on() || menu_doubled()) return;
+	int mapW = battle_map_w(), fh = 2 * GAME_H - 48, sx = *x - (PANEL_X - mapW), sy = *y - 24;
+	if (sx < 0 || sx >= mapW || sy < 0 || sy >= fh) return;
+	tl_field_point(&sx, &sy, mapW, fh);
+	*x = PANEL_X - mapW + sx; *y = 24 + sy;
+}
+
 static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 {
 	static DWORD *pic, *pic2, *picB, *pic2B, *picC, *pic2C, *ssOut;
@@ -6609,6 +7081,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	}
 	BOOL big = src == curPic2;
 	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
+	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] Battle25DTilt: what the card needs to tilt it
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
 		static int lastCol = -9999, lastRow = -9999;
@@ -7722,6 +8195,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		g_pacePrimarySeq = g_paceCopying;
 		text_publish(dy, dy + h);
 		bt_publish(dy, dy + h);
+		tl_publish();
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
 		cz_publish(dy, dy + h);
@@ -8067,6 +8541,8 @@ HRESULT WINAPI hd_DirectDrawCreate(GUID *guid, void **out, IUnknown *outer)
 // Input: the game sees a 640x480 window at the top-left of the screen.
 
 static BOOL g_fieldDrag, g_lastOnField;   // zoomed-out battle: a left-button drag that began on the battlefield
+static void tl_field_point(int *fx, int *fy, int fw, int fh);
+static void tl_game_point(int *x, int *y);
 static void client_to_game_(int *x, int *y, const int *x0, const int *y0);
 static void client_to_game(int *x, int *y)
 {
@@ -8091,6 +8567,7 @@ static void client_to_game_(int *x, int *y, const int *x0, const int *y0)
 		if (g_fieldDrag) {
 			sx = min(sx, mapW - 1); sy = max(sy, 48) - 48;
 			wz_field_point(&sx, &sy, mapW, lh - 48);   // zoomed in with the wheel: the point it shows
+			tl_field_point(&sx, &sy, mapW, lh - 48);   // tilted: the flat point under the one shown
 			*x = PANEL_X - mapW + sx; *y = 24 + sy;
 			return;
 		}
@@ -8102,6 +8579,7 @@ static void client_to_game_(int *x, int *y, const int *x0, const int *y0)
 		else {
 			sy -= 48;
 			wz_field_point(&sx, &sy, mapW, lh - 48);
+			tl_field_point(&sx, &sy, mapW, lh - 48);
 			*x = PANEL_X - mapW + sx; *y = 24 + sy;
 		}
 		return;
@@ -8298,6 +8776,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n < 1 || n > 6 || !mouse[n]) return 0;
 	int fx = (short)LOWORD(lp), fy = (short)HIWORD(lp);
 	win_click(&fx, &fy); // the driver aims at the picture, like a player
+	tl_game_point(&fx, &fy);   // (tilted: at the picture as shown)
 	g_fake.x = fx;
 	g_fake.y = fy;
 	lp = MAKELPARAM((WORD)(short)fx, (WORD)(short)fy);
