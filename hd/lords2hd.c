@@ -5260,6 +5260,8 @@ static BOOL gpu_drawing(void) { return g_gpuWanted && g_gpu.state >= 0 && g_scal
 static double gpu_ms(void) { return g_gpu.gpuMs; }
 #define REL(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
 static void gpu_teardown(int state);
+static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh);   // the battle light on the card (see bl_apply)
+static void bl_gpu_release(void);
 static void gpu_fail(const char *why, HRESULT hr)
 {
 	logf_("GPU drawing off (%s, %08lx): the CPU draws", why, (unsigned long)hr);
@@ -5270,6 +5272,7 @@ static void gpu_teardown(int state)
 {
 	g_gpu.state = state;
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
+	bl_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -5464,15 +5467,17 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 0, 1, &g_gpu.cb);
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
+	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
+	if (!sv) sv = g_gpu.srcV;
 	int mode = g_upscaleCR;
 	tSub1 = perf_now();
 	if (mode == 2) { // FSR: EASU (Catmull-Rom when not enlarging) into a window-sized texture, RCAS onto the screen
 		if ((vw != g_gpu.midW || vh != g_gpu.midH) && !gpu_tex(&g_gpu.mid, &g_gpu.midV, &g_gpu.midR, vw, vh, FALSE)) { REL(bv); REL(back); gpu_fail("texture", 0); return FALSE; }
 		g_gpu.midW = vw; g_gpu.midH = vh;
-		gpu_pass(vh > sh ? GP_EASU : GP_CR, g_gpu.srcV, sw, sh, g_gpu.midR, 0, 0, vw, vh, 0);
+		gpu_pass(vh > sh ? GP_EASU : GP_CR, sv, sw, sh, g_gpu.midR, 0, 0, vw, vh, 0);
 		gpu_pass(GP_RCAS, g_gpu.midV, vw, vh, bv, v->left, v->top, vw, vh, g_rcasSharp >= 0 ? exp2f(-g_rcasSharp) : 0);
 	}
-	else gpu_pass(mode ? GP_CR : GP_BIL, g_gpu.srcV, sw, sh, bv, v->left, v->top, vw, vh, 0);
+	else gpu_pass(mode ? GP_CR : GP_BIL, sv, sw, sh, bv, v->left, v->top, vw, vh, 0);
 	tSub2 = perf_now();
 	if (g_statsOn) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
 		int ow = min(vw, max(640, vw * 6 / 10)), oh = min(vh, max(120, vh / 7));
@@ -6323,10 +6328,106 @@ static void bl_rows_job(int band, int me)
 		}
 	}
 }
+// The light on the graphics card: with the GPU drawing, bl_apply only notes the picture and its
+// mapping, and gpu_present lights it in a pass of its own (the uploaded picture into a source-sized
+// texture, which the upscaling then reads), the same sums as bl_rows_job to the last bit. A sliding
+// picture (smooth scroll) is lit in place: its world sits ox, oy further on. The wheel zoom (wz_apply
+// scales the lit picture on the CPU), a picture kept for a shot or a burst (they save the CPU's picture),
+// and anything the card fails at keep the light on the CPU.
+static volatile LONG g_burstWant;   // (burst_frame's)
+static struct {
+	const DWORD *pic;                // the picture bl_apply left for the card (NULL: none this time)
+	const DWORD *map; int built;     // its light map
+	int top, cols, fx0, fd, fy0, fdy; // the lit rows (from top) and columns (below cols); samples in 16.16 from 2 samples left and up
+	BOOL failed, said, lastLit;      // failed: the CPU lights for the rest of the session; lastLit: the last picture shown was lit (repeats)
+	ID3D11PixelShader *ps; ID3D11Buffer *cb;
+	ID3D11Texture2D *mapT; ID3D11ShaderResourceView *mapV; const DWORD *upMap; int upBuilt;
+	ID3D11Texture2D *lit; ID3D11ShaderResourceView *litV; ID3D11RenderTargetView *litR; int litW, litH;
+} g_blg;
+static const char kBlShader[] =
+"Texture2D<float4> T : register(t0);\n"   // the picture
+"Texture2D<float4> M : register(t1);\n"   // the light map, 640 x 640 (BL_N)
+"cbuffer L : register(b1) { int4 P; int4 Q; };\n"   // P: top row, columns, x0, dx; Q: ox, oy, y0, dy (samples in 16.16, 2 samples on)
+"int3 i8(float3 c) { return int3(round(c * 255)); }\n"
+"float4 lit(float4 pos : SV_Position) : SV_Target {\n"
+"  int2 q = int2(pos.xy); float3 c = T.Load(int3(q, 0)).rgb;\n"
+"  if (q.y < P.x || q.x >= P.y) return float4(c, 1);\n"
+"  int fx = P.z + (q.x - Q.x) * P.w, fy = Q.z + (q.y - Q.y) * Q.w;\n"
+"  int wx = (fx >> 8) & 255, wy = (fy >> 8) & 255, ix = (fx >> 16) - 2, iy = (fy >> 16) - 2;\n"
+"  int ca = clamp(ix, 0, 639), cb = clamp(ix + 1, 0, 639), ra = clamp(iy, 0, 639), rb = clamp(iy + 1, 0, 639);\n"
+"  int3 aa = i8(M.Load(int3(ca, ra, 0)).rgb), ab = i8(M.Load(int3(ca, rb, 0)).rgb), ba = i8(M.Load(int3(cb, ra, 0)).rgb), bb = i8(M.Load(int3(cb, rb, 0)).rgb);\n"
+"  int3 ma = aa * 256 + (ab - aa) * wy, mb = ba * 256 + (bb - ba) * wy;\n"   // 8.8, 128.0 = as drawn
+"  int3 m = ma + (((mb - ma) * wx) >> 8);\n"
+"  return float4(min((i8(c) * m) >> 15, 255) / 255.0, 1); }\n";
+static void bl_gpu_release(void)
+{
+	REL(g_blg.ps); REL(g_blg.cb); REL(g_blg.mapV); REL(g_blg.mapT); REL(g_blg.litR); REL(g_blg.litV); REL(g_blg.lit);
+	g_blg.upMap = NULL; g_blg.litW = g_blg.litH = 0; g_blg.lastLit = FALSE;
+}
+static void bl_gpu_fail(const char *why)
+{
+	logf_("battle light: %s on the GPU: the CPU lights", why);
+	g_blg.failed = TRUE;
+	bl_gpu_release();
+}
+// From gpu_present, after the upload: the view to read the picture from (NULL: the uploaded one as it is).
+static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh)
+{
+	if (!src) return g_blg.lastLit && g_blg.litW == sw && g_blg.litH == sh ? g_blg.litV : NULL;   // a repeat: as the last picture
+	const DWORD *pic = g_blg.pic;
+	g_blg.pic = NULL; g_blg.lastLit = FALSE;
+	if (!pic || g_blg.failed) return NULL;
+	int ox = 0, oy = 0;
+	if (src == g_ss.out && g_ssSliding && g_ss.cur == pic) { ox = g_ss.dx; oy = g_ss.dy; }   // new-picture x shows at x + ox
+	else if (src != pic) return NULL;   // (not the picture bl_apply saw)
+	if (!g_blg.ps) {
+		typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+		compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+		ID3DBlob *code = NULL, *err = NULL;
+		HRESULT hr = compile ? compile(kBlShader, sizeof kBlShader - 1, "lords2hd-light", NULL, NULL, "lit", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+		if (FAILED(hr)) { if (err) logf_("shader lit: %s", (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); bl_gpu_fail("no shader"); return NULL; }
+		hr = ID3D11Device_CreatePixelShader(g_gpu.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &g_blg.ps);
+		REL(code);
+		D3D11_BUFFER_DESC bd = { 32, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		if (FAILED(hr) || FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_blg.cb))) { bl_gpu_fail("no shader"); return NULL; }
+	}
+	if (!g_blg.mapT && !gpu_tex(&g_blg.mapT, &g_blg.mapV, NULL, BL_N, BL_N, TRUE)) { bl_gpu_fail("no texture"); return NULL; }
+	if (g_blg.map != g_blg.upMap || g_blg.built != g_blg.upBuilt) {   // a new map: up once
+		if (!gpu_upload(g_blg.mapT, g_blg.map, BL_N, BL_N, BL_N)) { bl_gpu_fail("no upload"); return NULL; }
+		g_blg.upMap = g_blg.map; g_blg.upBuilt = g_blg.built;
+	}
+	if (sw != g_blg.litW || sh != g_blg.litH) {
+		g_blg.litW = g_blg.litH = 0;
+		if (!gpu_tex(&g_blg.lit, &g_blg.litV, &g_blg.litR, sw, sh, FALSE)) { bl_gpu_fail("no texture"); return NULL; }
+		g_blg.litW = sw; g_blg.litH = sh;
+	}
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_blg.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { bl_gpu_fail("no constants"); return NULL; }
+	int *c = m.pData;
+	c[0] = g_blg.top; c[1] = g_blg.cols; c[2] = g_blg.fx0; c[3] = g_blg.fd;
+	c[4] = ox; c[5] = oy; c[6] = g_blg.fy0; c[7] = g_blg.fdy;
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_blg.cb, 0);
+	ID3D11ShaderResourceView *none[2] = { NULL, NULL }, *in[2] = { g_gpu.srcV, g_blg.mapV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 2, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_blg.litR, NULL);
+	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_blg.ps, NULL, 0);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_blg.cb);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 2, in);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 2, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+	if (!g_blg.said) { g_blg.said = TRUE; logf_("battle light: on the GPU (%dx%d)", sw, sh); }
+	g_blg.lastLit = TRUE;
+	return g_blg.litV;
+}
 static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	const DWORD *map = g_blMap;
 	LONG view = g_primaryView;
+	g_blg.pic = NULL;
 	if (!g_battleLight || !map || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen) return;
 	int vc = view % 256, vr = view / 256, fw = battle_map_w();
 	int left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // the view's first cell, in the game's x, y
@@ -6339,6 +6440,13 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 	g_bla.tdy = g_bla.tdx;
 	g_bla.ty0 = (vr + ((0.5f / s - 24) - top) / 32.0f) * BL_R - 0.5f;
 	if (g_bla.cols <= 0 || h <= g_bla.top) return;
+	if (g_gpuWanted && g_gpu.state == 1 && !g_blg.failed && !wz_shown() && !g_shotWanted && !g_burstWant) {   // the card lights it (bl_gpu)
+		g_blg.pic = px; g_blg.map = map; g_blg.built = g_blBuilt;
+		g_blg.top = g_bla.top; g_blg.cols = g_bla.cols;
+		g_blg.fx0 = (int)((g_bla.tx0 + 2) * 65536); g_blg.fd = (int)(g_bla.tdx * 65536);   // (x as bl_rows_job does it; y floored, as its floorf per row)
+		g_blg.fy0 = (int)floorf((g_bla.ty0 + 2) * 65536); g_blg.fdy = (int)(g_bla.tdy * 65536);
+		return;
+	}
 	double t0 = perf_now();
 	pool_run((h - g_bla.top + BT_BAND - 1) / BT_BAND, bl_rows_job);
 	if (g_timing) {   // Timing=1: what the light costs a picture
