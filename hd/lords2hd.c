@@ -6480,15 +6480,18 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 // texture the upscaling then reads: the field as a mesh of the light's 640 x 640 height samples, textured
 // with the finished picture where the game's frame shows the ground, with the field's own HD tiles (lit
 // by the light map) under the troops and beyond the frame (the tilted view sees further than the frame
-// reaches); then each troop sprite again, upright, its feet on the ground where they stand. The game
+// reaches); then each troop sprite again, upright, its feet on the ground where they stand, and the troops
+// beyond the frame's top from their own HD art (tl_far: read from the game's unit table). The game
 // thread keeps the troop sprites it stamped (tl_record) and publishes them with each frame copied to the
 // screen (tl_publish), as the figure shadows do; the presenter marks which sprite each field pixel shows
 // (tl_apply). Without the GPU, zoomed in with the wheel, or in the settings, the field stays flat.
 #define TL_MAX 1024
 #define TL_SKIRT 48                  // mesh rows past the field's far and near edges (light samples): its edge carried on into a haze
 #define TL_POOL (1 << 20)
-typedef struct { const void *set; int x, y, w, h, foot, fx, off; } tl_rec;   // game x, y of the sprite; its feet at fx, foot; mask at pool + off
-typedef struct { int n, used; tl_rec r[TL_MAX]; BYTE pool[TL_POOL]; } tl_list;
+#define TL_FAR 160                   // troops beyond the frame's top (tl_far)
+#define TL_FPOOL (1 << 19)           // their HD pixels (DWORDs)
+typedef struct { const void *set; int x, y, w, h, foot, fx, off, frame; } tl_rec;   // game x, y of the sprite; its feet at fx, foot; mask at pool + off (far: HD pixels at fpool + off); frame -1: drawn from the far list
+typedef struct { int n, used, fn, fused; tl_rec r[TL_MAX]; BYTE pool[TL_POOL]; tl_rec f[TL_FAR]; DWORD fpool[TL_FPOOL]; } tl_list;
 static tl_list g_tlLive, g_tlPub, g_tlMine;   // the game thread's; as of the frame on screen; the presenter's copy
 static SRWLOCK g_tlLock = SRWLOCK_INIT;
 static BOOL g_tlDirty;
@@ -6581,13 +6584,74 @@ static void tl_record(const void *set, const char *name, const BYTE *idx, int x,
 	L->used += w * h;
 	g_tlDirty = TRUE;
 }
+// The troops the tilted view shows beyond the frame's top: the game draws only the units in its frame's cells (FUN_004bd938
+// lists them, FUN_004bdc31 draws each), but every unit is in its table (0x00554480, 0x1b0 a unit, 1..80), so those beyond
+// are read from it, not drawn: the set (+0) and frame (+0x10), its cell (+0x20, +0x22) and its place in the cell (the
+// table at 0x004e4030 by +0x18 and +0x32), placed as FUN_004bdc31 places them; an engine's second sprite too (types 6
+// and 7: FUN_004be4df, FUN_004be7be). Only those whose sprite starts above the frame's first row: the game clips them,
+// and a unit the frame cuts is drawn whole from here (its frame record is marked). Their HD pixels are copied (alpha
+// from the art's own pixels), as the set may go before the presenter reads it.
+static void tl_far_add(tl_list *L, const BYTE *buf, int frame, int x0, int y0, int dyType, int top)
+{
+	const BYTE *data = NULL;
+	const char *name = "";
+	for (int i = 0; i < MAX_SPRITE_SETS && buf; i++) if (g_spriteSets[i].buf == buf) { data = g_spriteSets[i].data; name = g_spriteSets[i].name; break; }
+	if (!data || !tl_unit_set(name) || frame < 0 || frame >= *(const int *)data || !((const int *)data)[1 + frame] || L->fn >= TL_FAR) return;
+	const BYTE *p = data + ((const int *)data)[1 + frame];
+	int w = *(const WORD *)p, h = *(const WORD *)(p + 2), x = x0 + 16 - (w >> 1), y = y0 - (w >> 1) + 8 + dyType;   // (the game centres on the width both ways)
+	if (y >= top || w <= 0 || h <= 0 || L->fused + 4 * w * h > TL_FPOOL) return;
+	const BYTE *idx = p + 4;
+	const DWORD *hd = (const DWORD *)(idx + w * h);
+	int foot = -1, c0 = w, c1 = -1;
+	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; c0 = min(c0, c); c1 = max(c1, c); }
+	if (foot < 0) return;
+	DWORD *o = L->fpool + L->fused;
+	for (int R = 0; R < 2 * h; R++) for (int C = 0; C < 2 * w; C++) o[R * 2 * w + C] = idx[(R / 2) * w + C / 2] ? hd[R * 2 * w + C] | 0xff000000u : 0;
+	L->f[L->fn++] = (tl_rec){ buf, x, y, w, h, foot, (c0 + c1 + 1) / 2, L->fused, frame };
+	L->fused += 4 * w * h;
+}
+static BOOL tl_far(tl_list *L)
+{
+	static tl_rec old[TL_FAR];
+	int on = L->fn;
+	memcpy(old, L->f, on * sizeof(tl_rec));
+	L->fn = L->fused = 0;
+	int cols = *(int *)0x004e5d5c, rows = *(int *)0x004e5d4c, size = *(int *)0x004e656c;
+	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	if (g_tlSquash < 0.999f && size == 32 && cols > 0 && rows > 0) {
+		int N = (int)ceilf(rows * (1 / max(0.3f, g_tlSquash) - 1)) + 4;   // the rows the squash brings into view, and some for the lift
+		for (int id = 1; id <= 80; id++) {
+			const BYTE *u = (const BYTE *)0x00554480 + id * 0x1b0;
+			int cx = *(const short *)(u + 0x20), cy = *(const short *)(u + 0x22), type = u[0x12];
+			if (!u[0x2c] || cx < vc - 1 || cx > vc + cols || cy < vr - N || cy > vr + 1) continue;
+			const int *at = (const int *)(0x004e4030 + (signed char)u[0x18] * 0x88 + (signed char)u[0x32] * 8);
+			int x0 = (cx - vc) * 32 + left + at[0], y0 = (cy - vr) * 32 + top + at[1];
+			if (type == 6) tl_far_add(L, *(const BYTE *const *)(u + 4), u[0x11], x0, y0, 0, top);
+			tl_far_add(L, *(const BYTE *const *)u, u[0x10], x0, y0, type == 9 ? 12 : type == 10 ? 8 : 0, top);
+			if (type == 7) tl_far_add(L, *(const BYTE *const *)((signed char)u[0x18] < 4 ? 0x00553f6c : 0x00522f78), u[0x11], x0, y0, 0, top);
+		}
+	}
+	// a figure the frame cuts: its frame record not drawn upright (the far one is)
+	int cut = 0;
+	for (int i = 0; i < L->n; i++) L->r[i].frame = 0;
+	for (int i = 0; i < L->n; i++) for (int j = 0; j < L->fn; j++) {
+		const tl_rec *e = &L->r[i], *f = &L->f[j];
+		if (e->set == f->set && e->x == f->x && e->y == f->y && e->w == f->w && e->h == f->h) { L->r[i].frame = -1; cut++; break; }
+	}
+	static int said, lastV = -1;   // Timing=1: once a view
+	if (g_timing && said < 60 && vc + vr * 256 != lastV) { said++; lastV = vc + vr * 256; logf_("battle tilt: %d troops beyond the frame's top (view %d,%d), %d of %d frame records cut by it", L->fn, vc, vr, cut, L->n); }
+	return on != L->fn || memcmp(old, L->f, on * sizeof(tl_rec));
+}
 // When a finished frame goes to the screen: the sprites it no longer shows dropped (mostly drawn over), the rest published.
 static void tl_publish(void)
 {
 	if (!g_tilt) return;
 	tl_list *L = &g_tlLive;
 	if (!battle_zoom_on() || !g_back) {
-		if (L->n || g_tlPub.n) { L->n = L->used = 0; AcquireSRWLockExclusive(&g_tlLock); g_tlPub.n = g_tlPub.used = 0; ReleaseSRWLockExclusive(&g_tlLock); }
+		if (L->n || L->fn || g_tlPub.n || g_tlPub.fn) {
+			L->n = L->used = L->fn = L->fused = 0;
+			AcquireSRWLockExclusive(&g_tlLock); g_tlPub.n = g_tlPub.used = g_tlPub.fn = g_tlPub.fused = 0; ReleaseSRWLockExclusive(&g_tlLock);
+		}
 		return;
 	}
 	const BYTE *bits = g_back->bits + g_back->org;
@@ -6610,12 +6674,16 @@ static void tl_publish(void)
 		L->r[n++] = e;
 	}
 	L->n = n; L->used = used;
+	if (tl_far(L)) g_tlDirty = TRUE;
 	if (!g_tlDirty) return;
 	g_tlDirty = FALSE;
 	AcquireSRWLockExclusive(&g_tlLock);
 	g_tlPub.n = n; g_tlPub.used = used;
 	memcpy(g_tlPub.r, L->r, n * sizeof(tl_rec));
 	memcpy(g_tlPub.pool, L->pool, used);
+	g_tlPub.fn = L->fn; g_tlPub.fused = L->fused;
+	memcpy(g_tlPub.f, L->f, L->fn * sizeof(tl_rec));
+	memcpy(g_tlPub.fpool, L->fpool, L->fused * sizeof(DWORD));
 	ReleaseSRWLockExclusive(&g_tlLock);
 }
 // The presenter's side: what tl_apply left for the card, and the card's things.
@@ -6626,7 +6694,8 @@ static struct {
 	float ax, ay, href;                       // the field's game x, y at the picture's 0, 0; the field's mean height (tl_keep)
 	RECT menu;                                // an open drop-down (picture pixels): left flat
 	WORD *mask; int maskCap;                  // which sprite (1 on) each field pixel of the frame shows
-	float spr[TL_MAX * 8];                    // per sprite: x, y, w, h in the picture; its feet's field x, y; its number
+	float spr[TL_MAX * 12];                   // per sprite: x, y, w, h in the picture; its feet's field x, y; its number, far; far: its HD pixels in the far atlas
+	DWORD *fpx; int farH;                     // the far troops' HD pixels (TL_FW wide, farH rows used)
 	BOOL failed, said, lastOn;
 	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK;
 	ID3D11Buffer *cb, *sb; ID3D11ShaderResourceView *sbV;
@@ -6634,7 +6703,9 @@ static struct {
 	ID3D11Texture2D *out, *dep; ID3D11ShaderResourceView *outV; ID3D11RenderTargetView *outR; ID3D11DepthStencilView *depV; int outW, outH;
 	ID3D11Texture2D *hT, *lT, *aT, *cT; ID3D11ShaderResourceView *hV, *lV, *aV, *cV; int upBuilt;
 	ID3D11Texture2D *mT; ID3D11ShaderResourceView *mV; int mW, mH;
+	ID3D11Texture2D *fT; ID3D11ShaderResourceView *fV;
 } g_tlg;
+#define TL_FW 1024                            // the far atlas: 1024 x 1024
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	g_tlg.pic = NULL;
@@ -6656,6 +6727,9 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 	g_tlMine.n = g_tlPub.n; g_tlMine.used = g_tlPub.used;
 	memcpy(g_tlMine.r, g_tlPub.r, g_tlPub.n * sizeof(tl_rec));
 	memcpy(g_tlMine.pool, g_tlPub.pool, g_tlPub.used);
+	g_tlMine.fn = g_tlPub.fn; g_tlMine.fused = g_tlPub.fused;
+	memcpy(g_tlMine.f, g_tlPub.f, g_tlPub.fn * sizeof(tl_rec));
+	memcpy(g_tlMine.fpool, g_tlPub.fpool, g_tlPub.fused * sizeof(DWORD));
 	ReleaseSRWLockShared(&g_tlLock);
 	memset(g_tlg.mask, 0, (size_t)W * H * sizeof(WORD));
 	int vc = view % 256, vr = view / 256, left = *(int *)0x004e6558, top = *(int *)0x004e6554, gx0 = PANEL_X - mapW, ns = 0;
@@ -6663,17 +6737,37 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 		const tl_rec *e = &g_tlMine.r[i];
 		const BYTE *m = g_tlMine.pool + e->off;
 		int ex = e->x - gx0, ey = e->y - 24, own = 0;   // in the field's pixels
+		WORD id = e->frame < 0 ? 0xffff : (WORD)(ns + 1);   // (cut by the frame's top: drawn from the far list, its pixels only hidden)
 		for (int r = max(0, -ey); r < e->h && ey + r < H; r++) {
 			const BYTE *row = g_bt.frame + (24 + ey + r) * g_bt.pitch + gx0;
 			WORD *o = g_tlg.mask + (ey + r) * W;
-			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) { o[ex + c] = (WORD)(ns + 1); own++; } }
+			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) { o[ex + c] = id; own++; } }
 		}
-		if (!own) continue;
-		float *q = g_tlg.spr + ns * 8;
+		if (!own || e->frame < 0 || ns >= TL_MAX) continue;
+		float *q = g_tlg.spr + ns * 12;
 		q[0] = (float)(ex * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
 		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 0;
+		q[8] = q[9] = q[10] = q[11] = 0;
 		ns++;
 	}
+	// the troops beyond the frame's top, their HD pixels packed in rows into the far atlas
+	if (g_tlMine.fn && !g_tlg.fpx) g_tlg.fpx = malloc((size_t)TL_FW * TL_FW * 4);
+	int fx = 0, fy = 0, rowH = 0;
+	for (int i = 0; i < g_tlMine.fn && g_tlg.fpx && ns < TL_MAX; i++) {
+		const tl_rec *e = &g_tlMine.f[i];
+		int w2 = 2 * e->w, h2 = 2 * e->h;
+		if (w2 > TL_FW) continue;
+		if (fx + w2 > TL_FW) { fx = 0; fy += rowH; rowH = 0; }
+		if (fy + h2 > TL_FW) break;
+		for (int r = 0; r < h2; r++) memcpy(g_tlg.fpx + (size_t)(fy + r) * TL_FW + fx, g_tlMine.fpool + e->off + r * w2, w2 * 4);
+		float *q = g_tlg.spr + ns * 12;
+		q[0] = (float)((e->x - gx0) * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
+		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 1;
+		q[8] = (float)fx; q[9] = (float)fy; q[10] = q[11] = 0;
+		ns++;
+		fx += w2; rowH = max(rowH, h2);
+	}
+	g_tlg.farH = fy + rowH;
 	g_tlg.F = F; g_tlg.s = s; g_tlg.top = 48 * s; g_tlg.cols = min(w, mapW * s); g_tlg.mw = W; g_tlg.mh = H; g_tlg.ns = ns;
 	g_tlg.ax = vc * 32.0f - left + gx0; g_tlg.ay = vr * 32.0f - top - 24;
 	g_tlg.href = F->href;
@@ -6689,7 +6783,8 @@ static const char kTlShader[] =
 "Texture2D<float4> At : register(t3);\n"         // the ground's tiles
 "Texture2D<uint> Ce : register(t4);\n"           // each cell's tile (65535: none)
 "Texture2D<uint> Mk : register(t5);\n"           // which troop sprite each field pixel of the frame shows (0: none)
-"StructuredBuffer<float4> Sp : register(t6);\n"  // per sprite: its rectangle in the picture; its feet's field x, y and its number
+"StructuredBuffer<float4> Sp : register(t6);\n"  // per sprite: its rectangle in the picture; its feet's field x, y, its number, far; far: its place in Fa
+"Texture2D<float4> Fa : register(t7);\n"         // the troops beyond the frame: their HD pixels (alpha: the art's own)
 "SamplerState S : register(s0);\n"
 "cbuffer Z : register(b2) { float4 A; float4 B; float4 C; float4 D; float4 E; };\n"
 // A: picture w, h, s (its pixels a game pixel), the field's first row; B: the field's columns, slide x, y, squash;
@@ -6718,13 +6813,17 @@ static const char kTlShader[] =
 "  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
 "  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb * M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
 "  return float4(lerp(g, kSky, saturate(o / 192)), 1); }\n"
-"struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; };\n"
+"struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; float2 hd : TEXCOORD2; nointerpolation float3 far : TEXCOORD3; };\n"
 "VS2 vsS(uint id : SV_VertexID) {\n"
-"  uint n = id / 6, k = id % 6; float4 r = Sp[2 * n], f = Sp[2 * n + 1];\n"
-"  float2 s = r.xy + B.yz + float2((26u >> k) & 1, (52u >> k) & 1) * r.zw;\n"
+"  uint n = id / 6, k = id % 6; float4 r = Sp[3 * n], f = Sp[3 * n + 1], a = Sp[3 * n + 2];\n"
+"  float2 e = float2((26u >> k) & 1, (52u >> k) & 1), s = r.xy + B.yz + e * r.zw;\n"
 "  float dy = proj(f.xy, hgt(f.xy)).y - flat(f.xy).y;\n"   // the feet's lift: the sprite stands where they are
-"  VS2 o; o.src = s; o.id = (uint)f.z; o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - 0.001); return o; }\n"
+"  VS2 o; o.src = s; o.id = (uint)f.z; o.hd = a.xy + e * r.zw / A.z * 2; o.far = float3(f.w, f.xy);\n"
+"  o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - 0.001); return o; }\n"
 "float4 psS(VS2 i) : SV_Target {\n"
+"  if (i.far.x > 0.5) {\n"   // beyond the frame: its own HD art, lit where it stands
+"    float4 c = Fa.Load(int3(int2(floor(i.hd)), 0)); if (c.a < 0.5) discard;\n"
+"    return float4(c.rgb * M.SampleLevel(S, clamp(i.far.yz, 0, 2560) / 2560, 0).rgb * (255.0 / 128), 1); }\n"
 "  if (mask(i.src) != i.id) discard;\n"
 "  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
 "float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n";
@@ -6732,7 +6831,7 @@ static void tl_gpu_release(void)
 {
 	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
 	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
-	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT);
+	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT);
 	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
 }
 static void tl_gpu_fail(const char *why)
@@ -6774,11 +6873,11 @@ static BOOL tl_shaders(void)
 	}
 	D3D11_BUFFER_DESC bd = { 80, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_tlg.cb))) return FALSE;
-	D3D11_BUFFER_DESC sb = { TL_MAX * 32, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16 };
+	D3D11_BUFFER_DESC sb = { TL_MAX * 48, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &sb, NULL, &g_tlg.sb))) return FALSE;
 	D3D11_SHADER_RESOURCE_VIEW_DESC sv;
 	memset(&sv, 0, sizeof sv);
-	sv.Format = DXGI_FORMAT_UNKNOWN; sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sv.Buffer.FirstElement = 0; sv.Buffer.NumElements = TL_MAX * 2;
+	sv.Format = DXGI_FORMAT_UNKNOWN; sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sv.Buffer.FirstElement = 0; sv.Buffer.NumElements = TL_MAX * 3;
 	if (FAILED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_tlg.sb, &sv, &g_tlg.sbV))) return FALSE;
 	D3D11_RASTERIZER_DESC rd;
 	memset(&rd, 0, sizeof rd);
@@ -6832,8 +6931,14 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.mT, 0);
 	if (g_tlg.ns) {
 		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no sprite upload"); return sv; }
-		memcpy(m.pData, g_tlg.spr, g_tlg.ns * 32);
+		memcpy(m.pData, g_tlg.spr, g_tlg.ns * 48);
 		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0);
+	}
+	if (g_tlg.farH > 0) {   // the far troops' pixels (the rows used)
+		if (!g_tlg.fT && !tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, TL_FW, TL_FW, NULL, 0, TRUE, &g_tlg.fT, &g_tlg.fV)) { tl_gpu_fail("no far atlas"); return sv; }
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.fT, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no far upload"); return sv; }
+		for (int y = 0; y < g_tlg.farH; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, g_tlg.fpx + (size_t)y * TL_FW, TL_FW * 4);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.fT, 0);
 	}
 	int s = g_tlg.s, cols = g_tlg.cols, top = g_tlg.top;
 	int i0 = max(0, (int)floorf(g_tlg.ax / 4) - 16), i1 = min(BL_N - 1, (int)ceilf((g_tlg.ax + (float)cols / s) / 4) + 16), gw = i1 - i0;
@@ -6849,8 +6954,8 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11Resource *srcR = NULL;
 	ID3D11ShaderResourceView_GetResource(sv, &srcR);
 	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, srcR);
-	ID3D11ShaderResourceView *none[7] = { NULL }, *ps[6] = { sv, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	ID3D11ShaderResourceView *none[8] = { NULL }, *ps[8] = { sv, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV, NULL, g_tlg.fV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, none);
 	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
 	D3D11_RECT field = { 0, top, cols, sh };
 	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
@@ -6868,7 +6973,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, g_tlg.depV);
 	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, g_tlg.ds, 0);
 	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, vsr);
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 6, ps);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, ps);
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsG, NULL, 0);
 	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psG, NULL, 0);
 	ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)gw * (BL_N - 1 + 2 * TL_SKIRT) * 6, 0);
@@ -6887,7 +6992,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
 	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, NULL, 0);
 	ID3D11DeviceContext_RSSetState(g_gpu.ctx, NULL);
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, none);
 	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, none);
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
 	if (!g_tlg.said) { g_tlg.said = TRUE; logf_("battle tilt: on the GPU (%dx%d, squash %.2f, lift %.2f, %d mesh columns)", sw, sh, g_tlSquash, g_tlLift, gw); }
@@ -6918,7 +7023,8 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 	if (g_tlg.mask && g_tlg.s > 0 && g_tlg.mw == fw) {
 		float s = (float)g_tlg.s, best = -1e9f, P1 = (float)(fh + 48);
 		for (int i = 0; i < g_tlg.ns; i++) {
-			const float *q = g_tlg.spr + i * 8;
+			const float *q = g_tlg.spr + i * 12;
+			if (q[7]) continue;   // (beyond the frame: the game has no troop there to click)
 			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) - footY;
 			float px = *fx + 0.5f, py = Y - dy;   // the flat point under the shown one, if it is this troop's
 			if (px < q[0] / s || px >= (q[0] + q[2]) / s || py < q[1] / s || py >= (q[1] + q[3]) / s || q[5] <= best) continue;
