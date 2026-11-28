@@ -6686,7 +6686,7 @@ static void fs_publish(int cx, int cy, int cw, int ch)
 // The presenter's pass, over the picture before the light (s = the picture's pixels a game pixel). In game
 // pixels over the field: which pixels the troops cover (own) and where their shadows fall (mask), band by band
 // on all threads; then each picture row darkened by the mask under a 3 x 3 tent, except where a figure stands.
-static struct { DWORD *px; int w, s, gx0, gy0, W, H, rows; float ax, ay; BYTE *own, *mask, *any; } g_fsa;
+static struct { DWORD *px; int w, s, gx0, gy0, W, H, rows; float ax, ay; BYTE *own, *mask, *any; short *lo, *hi; } g_fsa;   // lo, hi: each mask row's columns
 static void fs_mask_job(int band, int me)
 {
 	(void)me;
@@ -6694,6 +6694,7 @@ static void fs_mask_job(int band, int me)
 	memset(g_fsa.own + r0 * W, 0, (r1 - r0) * W);
 	memset(g_fsa.mask + r0 * W, 0, (r1 - r0) * W);
 	memset(g_fsa.any + r0, 0, r1 - r0);
+	for (int r = r0; r < r1; r++) { g_fsa.lo[r] = 32767; g_fsa.hi[r] = -1; }
 	const fs_list *L = &g_fsMine;
 	float ax = g_fsa.ax, ay = g_fsa.ay;
 	for (int i = 0; i < L->n; i++) {
@@ -6718,65 +6719,73 @@ static void fs_mask_job(int band, int me)
 				if (ty < r0 || ty >= r1) continue;
 				int dx = (int)(hgt * ax + 0.5f);
 				BYTE *o = g_fsa.mask + ty * W;
-				BOOL hit = FALSE;
+				int lo = 32767, hi = -1;
 				for (int c = 0; c < e->w; c++) {
 					int tx = ex + c + dx;
-					if (tx >= 0 && tx < W && m[r * e->w + c]) { o[tx] = 1; hit = TRUE; }
+					if (tx >= 0 && tx < W && m[r * e->w + c]) { o[tx] = 1; lo = min(lo, tx); hi = tx; }
 				}
-				if (hit) g_fsa.any[ty] = 1;
+				if (hi >= 0) { g_fsa.any[ty] = 1; g_fsa.lo[ty] = (short)min(g_fsa.lo[ty], lo); g_fsa.hi[ty] = (short)max(g_fsa.hi[ty], hi); }
 			}
 	}
 }
-// One row of the shadow's cover, the mask under a 3 x 3 tent (0 .. 16); NULL: no shadow near the row.
-static const BYTE *fs_cov(int gy, BYTE (*cache)[2048], int *tag)
+// One row of the shadow's cover, the mask under a 3 x 3 tent (0 .. 16), and the columns where it isn't 0
+// (*x0 .. *x1; the row is 0 one column further on each side); NULL: no shadow near the row.
+static const BYTE *fs_cov(int gy, BYTE (*cache)[2048 + 4], int *tag, int *span, int *x0, int *x1)
 {
 	int W = g_fsa.W, H = g_fsa.H;
+	*x0 = W; *x1 = -1;
 	if (gy < 0 || gy >= H) return NULL;
 	int slot = gy % 3;
-	if (tag[slot] == gy) return cache[slot][0] == 255 ? NULL : cache[slot] + 1;   // (byte 0: 255 for none)
-	tag[slot] = gy;
-	BYTE *cov = cache[slot];
-	int a = max(0, gy - 1), b = min(H - 1, gy + 1);
-	if (!g_fsa.any[a] && !g_fsa.any[gy] && !g_fsa.any[b]) { cov[0] = 255; return NULL; }
-	cov[0] = 0;
-	WORD vs[2048 + 2];
-	memset(vs, 0, (W + 2) * sizeof(WORD));
+	if (tag[slot] == gy) { *x0 = span[slot * 2]; *x1 = span[slot * 2 + 1]; return *x1 < 0 ? NULL : cache[slot] + 2; }
+	tag[slot] = gy; span[slot * 2] = W; span[slot * 2 + 1] = -1;
+	int a = max(0, gy - 1), b = min(H - 1, gy + 1), L = W, R = -1;
+	for (int r = a; r <= b; r++) if (g_fsa.any[r]) { L = min(L, g_fsa.lo[r]); R = max(R, g_fsa.hi[r]); }
+	if (R < 0) return NULL;
+	BYTE *cov = cache[slot] + 2;   // (cov[-2] .. cov[W + 1] may be read)
+	WORD vs[2048 + 2];   // vs[x + 1]: column x's 1-2-1 sum
+	int ca = max(0, L - 2), cb = min(W - 1, R + 2);   // the columns written (0 beyond L - 1 .. R + 1)
+	for (int x = ca - 1; x <= cb + 1; x++) if (x >= -1 && x <= W) vs[x + 1] = 0;
 	for (int r = a; r <= b; r++) {
 		if (!g_fsa.any[r]) continue;
 		const BYTE *mr = g_fsa.mask + r * W;
 		int k = r == gy ? 2 : 1;
-		for (int x = 0; x < W; x++) vs[x + 1] += mr[x] * k;
+		for (int x = max(0, L); x <= R; x++) vs[x + 1] += mr[x] * k;
 	}
-	for (int x = 0; x < W; x++) cov[x + 1] = (BYTE)(vs[x] + 2 * vs[x + 1] + vs[x + 2]);
-	return cov + 1;
+	for (int x = ca; x <= cb; x++) cov[x] = (BYTE)((x > 0 ? vs[x] : 0) + 2 * vs[x + 1] + (x < W - 1 ? vs[x + 2] : 0));
+	*x0 = span[slot * 2] = max(0, L - 1); *x1 = span[slot * 2 + 1] = min(W - 1, R + 1);
+	return cov;
 }
 static void fs_shade_job(int band, int me)
 {
 	(void)me;
 	int s = g_fsa.s, W = g_fsa.W;
 	int y0 = band * BT_BAND, y1 = min(g_fsa.rows, y0 + BT_BAND);
-	BYTE cache[3][2048];
-	int tag[3] = { -9, -9, -9 };
+	BYTE cache[3][2048 + 4];
+	int tag[3] = { -9, -9, -9 }, span[6];
 	if (W > 2047) return;
 	for (int y = y0; y < y1; y++) {
 		int gy = y / s - 48;   // the field's row (game row y / s - 24; the field starts at game row 24)
 		if (gy < 0 || gy >= g_fsa.H) continue;
 		// at 2x each picture pixel takes 3:1 from its own game pixel's row and column and the nearer neighbour's
 		int gy2 = s == 2 ? gy + ((y & 1) ? 1 : -1) : gy;
-		const BYTE *ca = fs_cov(gy, cache, tag), *cb = s == 2 ? fs_cov(gy2, cache, tag) : ca;
+		int a0, a1, b0, b1;
+		const BYTE *ca = fs_cov(gy, cache, tag, span, &a0, &a1), *cb = s == 2 ? fs_cov(gy2, cache, tag, span, &b0, &b1) : ca;
+		if (s != 2) { b0 = a0; b1 = a1; }
 		if (!ca && !cb) continue;
-		static const BYTE zero[2048];
-		if (!ca) ca = zero;
-		if (!cb) cb = zero;
+		static const BYTE zero[2048 + 4];
+		if (!ca) { ca = zero + 2; a0 = W; a1 = -1; }
+		if (!cb) { cb = zero + 2; b0 = W; b1 = -1; }
 		const BYTE *own = g_fsa.own + gy * W;
 		DWORD *p = g_fsa.px + (size_t)y * g_fsa.w;
 		int my = g_bt.menu;
-		for (int x = 0; x < W * s; x++) {
+		int xs = max(0, min(a0, b0) - 1) * s, xe = min(W, max(a1, b1) + 2) * s;   // (at 2x a pixel takes from its neighbour column too)
+		for (int x = xs; x < xe; x++) {
 			int gx = x / s, c;   // c: 0 .. 256
 			if (own[gx]) continue;
 			if (s == 2) {
 				int gx2 = max(0, min(W - 1, gx + ((x & 1) ? 1 : -1)));
-				c = (9 * ca[gx] + 3 * ca[gx2] + 3 * cb[gx] + cb[gx2]);
+				c = 9 * (gx >= a0 && gx <= a1 ? ca[gx] : 0) + 3 * (gx2 >= a0 && gx2 <= a1 ? ca[gx2] : 0)
+					+ 3 * (gx >= b0 && gx <= b1 ? cb[gx] : 0) + (gx2 >= b0 && gx2 <= b1 ? cb[gx2] : 0);
 			}
 			else c = ca[gx] * 16;
 			if (!c) continue;
@@ -6790,7 +6799,7 @@ static void fs_shade_job(int band, int me)
 }
 static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
 {
-	static BYTE *own, *mask, *any; static int cap;
+	static BYTE *own, *mask, *any; static short *lo, *hi; static int cap, capH;
 	if (!g_battleLight || !battle_zoom_on() || g_ownScroll || g_menuOpen || !g_bt.frame || mapW > 2047) return;
 	double t0 = perf_now();
 	AcquireSRWLockShared(&g_fsLock);
@@ -6807,10 +6816,10 @@ static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
 	if (H <= 0) return;
-	if (W * H > cap) {
-		free(own); free(mask); free(any);
-		own = malloc(W * H); mask = malloc(W * H); any = malloc(H);
-		cap = own && mask && any ? W * H : 0;
+	if (W * H > cap || H > capH) {
+		free(own); free(mask); free(any); free(lo); free(hi);
+		own = malloc(W * H); mask = malloc(W * H); any = malloc(H); lo = malloc(H * sizeof(short)); hi = malloc(H * sizeof(short));
+		cap = own && mask && any && lo && hi ? W * H : 0; capH = cap ? H : 0;
 		if (!cap) return;
 	}
 	// the sun of the battle light (kSun in bl_build: x right, y down, up; custom battles are summer)
@@ -6820,7 +6829,7 @@ static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
 	float hl = sqrtf(S[0] * S[0] + S[1] * S[1]), len = min(1.3f, 0.6f * hl / S[2]);   // (the figures are drawn from above: shorter)
 	g_fsa.ax = -S[0] / hl * len; g_fsa.ay = -S[1] / hl * len;
 	g_fsa.px = px; g_fsa.w = w; g_fsa.s = s; g_fsa.gx0 = PANEL_X - mapW; g_fsa.gy0 = 24; g_fsa.W = W; g_fsa.H = H;
-	g_fsa.rows = h; g_fsa.own = own; g_fsa.mask = mask; g_fsa.any = any;
+	g_fsa.rows = h; g_fsa.own = own; g_fsa.mask = mask; g_fsa.any = any; g_fsa.lo = lo; g_fsa.hi = hi;
 	pool_run((H + BT_BAND - 1) / BT_BAND, fs_mask_job);
 	pool_run((h + BT_BAND - 1) / BT_BAND, fs_shade_job);
 	if (g_timing) {   // Timing=1: what the shadows cost a picture
