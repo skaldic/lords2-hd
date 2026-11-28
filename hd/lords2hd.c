@@ -6705,7 +6705,7 @@ static struct {
 	float spr[TL_MAX * 12];                   // per sprite: x, y, w, h in the picture; its feet's field x, y; its number, far; far: its HD pixels in the far atlas
 	DWORD *fpx; int farH;                     // the far troops' HD pixels (TL_FW wide, farH rows used)
 	BOOL failed, said, lastOn;
-	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK;
+	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK, *psF;
 	ID3D11Buffer *cb, *sb; ID3D11ShaderResourceView *sbV;
 	ID3D11RasterizerState *rs; ID3D11DepthStencilState *ds;
 	ID3D11Texture2D *out, *dep; ID3D11ShaderResourceView *outV; ID3D11RenderTargetView *outR; ID3D11DepthStencilView *depV; int outW, outH;
@@ -6757,6 +6757,35 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 0;
 		q[8] = q[9] = q[10] = q[11] = 0;
 		ns++;
+	}
+	// "Battle Paused" (h_paused: its letters at 0x10e, 0x1ae and its arrow at 400, 0x1c4, moved down to the field's bottom)
+	// stays flat on top: its own pixels the frame still shows (the letters from the HD text layer, as the picture finds them;
+	// the arrow, frame 0x4d of the buffer at 0x5bb540, from its art) are marked 0xfffe, drawn flat over the tilt
+	{
+		int dy = g_frameH - GAME_H - 24, org = g_back ? g_back->org : 0, TW = g_txtW;
+		const BYTE *tv = g_txtS ? g_txtValidS : g_txtValid, *ts = g_txtS ? g_txtShadowS : g_txtShadow;
+		if (g_txt && g_hdText && tv && ts && TW > 0)
+			for (int y = max(24, 0x1ae + dy - 4); y < min(24 + H, 0x1ae + dy + 28); y++) for (int x = max(gx0, 0x10e - 8); x < min(gx0 + W, 0x10e + 240); x++) {
+				int f = y * TW + org + x;
+				if (org + x >= 0 && org + x < TW && y < g_txtH && tv[f] && g_bt.frame[y * g_bt.pitch + x] == ts[f]) g_tlg.mask[(y - 24) * W + x - gx0] = 0xfffe;
+			}
+		const BYTE *data = NULL;
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == (const BYTE *)0x005bb540) { data = g_spriteSets[i].data; break; }
+		if (data && 0x4d < *(const int *)data && ((const int *)data)[1 + 0x4d]) {
+			const BYTE *p = data + ((const int *)data)[1 + 0x4d], *idx = p + 4;
+			int aw = *(const WORD *)p, ah = *(const WORD *)(p + 2), ax0 = 400 - gx0, ay0 = 0x1c4 + dy - 24;
+			for (int r = max(0, -ay0); r < ah && ay0 + r < H; r++) for (int c = max(0, -ax0); c < aw && ax0 + c < W; c++) {
+				BYTE v = idx[r * aw + c];
+				if (v && g_bt.frame[(24 + ay0 + r) * g_bt.pitch + gx0 + ax0 + c] == v) g_tlg.mask[(ay0 + r) * W + ax0 + c] = 0xfffe;
+			}
+		}
+		// a pixel more around them: the HD letters' soft edges reach past the game's own pixels (left in the tilted ground, specks)
+		int y0 = max(0, 0x1ae + dy - 24 - 6), y1 = min(H, 0x1c4 + dy - 24 + 40), x0 = max(0, 0x10e - 10 - gx0), x1 = min(W, 0x10e + 242 - gx0);
+		for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+			if (g_tlg.mask[y * W + x] != 0xfffe) continue;
+			for (int j = max(y0, y - 1); j <= min(y1 - 1, y + 1); j++) for (int i = max(x0, x - 1); i <= min(x1 - 1, x + 1); i++) if (!g_tlg.mask[j * W + i]) g_tlg.mask[j * W + i] = 0xfffd;
+		}
+		for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (g_tlg.mask[y * W + x] == 0xfffd) g_tlg.mask[y * W + x] = 0xfffe;
 	}
 	// the troops beyond the frame's top, their HD pixels packed in rows into the far atlas
 	if (g_tlMine.fn && !g_tlg.fpx) g_tlg.fpx = malloc((size_t)TL_FW * TL_FW * 4);
@@ -6840,10 +6869,12 @@ static const char kTlShader[] =
 "    return float4(c.rgb * M.SampleLevel(S, clamp(i.far.yz, 0, 2560) / 2560, 0).rgb * (255.0 / 128), 1); }\n"
 "  if (mask(i.src) != i.id) discard;\n"
 "  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
-"float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n";
+"float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n"
+"float4 psF(float4 pos : SV_Position) : SV_Target {\n"   // game text over the field (0xfffe in the mask): flat on top, as drawn
+"  if (mask(pos.xy) != 65534) discard; return float4(T.Load(int3(int2(pos.xy), 0)).rgb, 1); }\n";
 static void tl_gpu_release(void)
 {
-	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
+	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
 	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
 	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT);
 	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
@@ -6872,8 +6903,8 @@ static BOOL tl_shaders(void)
 	typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
 	compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
-	static const char *const entry[5] = { "vsG", "vsS", "psG", "psS", "psK" };
-	for (int i = 0; i < 5; i++) {
+	static const char *const entry[6] = { "vsG", "vsS", "psG", "psS", "psK", "psF" };
+	for (int i = 0; i < 6; i++) {
 		ID3DBlob *code = NULL, *err = NULL;
 		HRESULT hr = compile ? compile(kTlShader, sizeof kTlShader - 1, "lords2hd-tilt", NULL, NULL, entry[i], i < 2 ? "vs_5_0" : "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
 		if (FAILED(hr)) { if (err) logf_("shader %s: %s", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); return FALSE; }
@@ -6881,7 +6912,7 @@ static BOOL tl_shaders(void)
 		void *b = ID3D10Blob_GetBufferPointer(code); SIZE_T n = ID3D10Blob_GetBufferSize(code);
 		hr = i == 0 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsG)
 			: i == 1 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsS)
-			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : &g_tlg.psK);
+			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : i == 4 ? &g_tlg.psK : &g_tlg.psF);
 		REL(code);
 		if (FAILED(hr)) return FALSE;
 	}
@@ -6996,6 +7027,11 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psS, NULL, 0);
 		ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)g_tlg.ns * 6, 0);
 	}
+	// game text over the field, flat on top
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psF, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
 	// an open drop-down stays flat
 	if (!IsRectEmpty(&g_tlg.menu)) {
 		D3D11_BOX box = { g_tlg.menu.left, g_tlg.menu.top, 0, g_tlg.menu.right, g_tlg.menu.bottom, 1 };
