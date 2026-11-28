@@ -6599,7 +6599,14 @@ static void tl_far_add(tl_list *L, const BYTE *buf, int frame, int x0, int y0, i
 	if (!data || !tl_unit_set(name) || frame < 0 || frame >= *(const int *)data || !((const int *)data)[1 + frame] || L->fn >= TL_FAR) return;
 	const BYTE *p = data + ((const int *)data)[1 + frame];
 	int w = *(const WORD *)p, h = *(const WORD *)(p + 2), x = x0 + 16 - (w >> 1), y = y0 - (w >> 1) + 8 + dyType;   // (the game centres on the width both ways)
-	if (y >= top || w <= 0 || h <= 0 || L->fused + 4 * w * h > TL_FPOOL) return;
+	if (y >= top || w <= 0 || h <= 0) return;
+	for (int i = 0; i < L->fn; i++) if (L->f[i].set == buf && L->f[i].frame == frame) {   // a frame already copied (a formation shares them): its pixels again
+		tl_rec e = L->f[i];
+		e.x = x; e.y = y;
+		L->f[L->fn++] = e;
+		return;
+	}
+	if (L->fused + 4 * w * h > TL_FPOOL) return;
 	const BYTE *idx = p + 4;
 	const DWORD *hd = (const DWORD *)(idx + w * h);
 	int foot = -1, c0 = w, c1 = -1;
@@ -6613,11 +6620,12 @@ static void tl_far_add(tl_list *L, const BYTE *buf, int frame, int x0, int y0, i
 static BOOL tl_far(tl_list *L)
 {
 	static tl_rec old[TL_FAR];
+	double t0 = perf_now();
 	int on = L->fn;
 	memcpy(old, L->f, on * sizeof(tl_rec));
 	L->fn = L->fused = 0;
 	int cols = *(int *)0x004e5d5c, rows = *(int *)0x004e5d4c, size = *(int *)0x004e656c;
-	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	int vc = *(int *)0x004e657c, vr = *(int *)0x004e6580, left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // (the drawn view's cell, as FUN_004bdb95)
 	if (g_tlSquash < 0.999f && size == 32 && cols > 0 && rows > 0) {
 		int N = (int)ceilf(rows * (1 / max(0.3f, g_tlSquash) - 1)) + 4;   // the rows the squash brings into view, and some for the lift
 		for (int id = 1; id <= 80; id++) {
@@ -6639,7 +6647,7 @@ static BOOL tl_far(tl_list *L)
 		if (e->set == f->set && e->x == f->x && e->y == f->y && e->w == f->w && e->h == f->h) { L->r[i].frame = -1; cut++; break; }
 	}
 	static int said, lastV = -1;   // Timing=1: once a view
-	if (g_timing && said < 60 && vc + vr * 256 != lastV) { said++; lastV = vc + vr * 256; logf_("battle tilt: %d troops beyond the frame's top (view %d,%d), %d of %d frame records cut by it", L->fn, vc, vr, cut, L->n); }
+	if (g_timing && said < 60 && vc + vr * 256 != lastV) { said++; lastV = vc + vr * 256; logf_("battle tilt: %d troops beyond the frame's top (view %d,%d), %d of %d frame records cut by it, %.2f ms", L->fn, vc, vr, cut, L->n, perf_now() - t0); }
 	return on != L->fn || memcmp(old, L->f, on * sizeof(tl_rec));
 }
 // When a finished frame goes to the screen: the sprites it no longer shows dropped (mostly drawn over), the rest published.
@@ -6752,20 +6760,26 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 	// the troops beyond the frame's top, their HD pixels packed in rows into the far atlas
 	if (g_tlMine.fn && !g_tlg.fpx) g_tlg.fpx = malloc((size_t)TL_FW * TL_FW * 4);
-	int fx = 0, fy = 0, rowH = 0;
+	int fx = 0, fy = 0, rowH = 0, ns0 = ns;
 	for (int i = 0; i < g_tlMine.fn && g_tlg.fpx && ns < TL_MAX; i++) {
 		const tl_rec *e = &g_tlMine.f[i];
-		int w2 = 2 * e->w, h2 = 2 * e->h;
-		if (w2 > TL_FW) continue;
-		if (fx + w2 > TL_FW) { fx = 0; fy += rowH; rowH = 0; }
-		if (fy + h2 > TL_FW) break;
-		for (int r = 0; r < h2; r++) memcpy(g_tlg.fpx + (size_t)(fy + r) * TL_FW + fx, g_tlMine.fpool + e->off + r * w2, w2 * 4);
+		int w2 = 2 * e->w, h2 = 2 * e->h, j = 0;
+		while (j < i && g_tlMine.f[j].off != e->off) j++;
+		float ax, ay;
+		if (j < i) { ax = g_tlg.spr[(ns0 + j) * 12 + 8]; ay = g_tlg.spr[(ns0 + j) * 12 + 9]; }   // the same pixels as an earlier one: its spot
+		else {
+			if (w2 > TL_FW) break;
+			if (fx + w2 > TL_FW) { fx = 0; fy += rowH; rowH = 0; }
+			if (fy + h2 > TL_FW) break;
+			for (int r = 0; r < h2; r++) memcpy(g_tlg.fpx + (size_t)(fy + r) * TL_FW + fx, g_tlMine.fpool + e->off + r * w2, w2 * 4);
+			ax = (float)fx; ay = (float)fy;
+			fx += w2; rowH = max(rowH, h2);
+		}
 		float *q = g_tlg.spr + ns * 12;
 		q[0] = (float)((e->x - gx0) * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
 		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 1;
-		q[8] = (float)fx; q[9] = (float)fy; q[10] = q[11] = 0;
+		q[8] = ax; q[9] = ay; q[10] = q[11] = 0;
 		ns++;
-		fx += w2; rowH = max(rowH, h2);
 	}
 	g_tlg.farH = fy + rowH;
 	g_tlg.F = F; g_tlg.s = s; g_tlg.top = 48 * s; g_tlg.cols = min(w, mapW * s); g_tlg.mw = W; g_tlg.mh = H; g_tlg.ns = ns;
