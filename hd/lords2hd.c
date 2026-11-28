@@ -6473,7 +6473,7 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 // default: a prototype for 1.9.0). The zoomed-out battle seen from a camera tilted back over the field: the
 // game's axes are kept (the troops' sprites and the tiles are drawn for its straight-on camera), the rows
 // further away are squashed (Battle25DSquash, percent, 72) and the ground is lifted by the battle light's
-// heights (Battle25DLift, percent of an HD pixel of height a picture's HD pixel up, 90), less the view's
+// heights (Battle25DLift, percent of an HD pixel of height a picture's HD pixel up, 90), less the field's
 // mean height. Presentation only, as the light: the game's logic and coordinates stay as they are; only
 // a click on the field is taken back through the heights to the flat point the game expects.
 // The graphics card draws it, in a pass after the light (tl_gpu, from gpu_present), into a source-sized
@@ -6485,6 +6485,7 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 // screen (tl_publish), as the figure shadows do; the presenter marks which sprite each field pixel shows
 // (tl_apply). Without the GPU, zoomed in with the wheel, or in the settings, the field stays flat.
 #define TL_MAX 1024
+#define TL_SKIRT 48                  // mesh rows past the field's far and near edges (light samples): its edge carried on into a haze
 #define TL_POOL (1 << 20)
 typedef struct { const void *set; int x, y, w, h, foot, fx, off; } tl_rec;   // game x, y of the sprite; its feet at fx, foot; mask at pool + off
 typedef struct { int n, used; tl_rec r[TL_MAX]; BYTE pool[TL_POOL]; } tl_list;
@@ -6493,7 +6494,7 @@ static SRWLOCK g_tlLock = SRWLOCK_INIT;
 static BOOL g_tlDirty;
 // The field as bl_build left it: its heights (HD pixels, per light sample), light map, and ground tiles (each
 // frame the field uses once, 16 to a row of 64 x 64 HD pixels; cell: the tile of each cell, 0xffff none).
-typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; WORD cell[6400]; } tl_field;
+typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; float href; WORD cell[6400]; } tl_field;   // href: what the lift is measured from
 static tl_field g_tlFieldBuf[2];
 static tl_field *volatile g_tlField;
 static float *g_tlHgtBuf[2];
@@ -6516,6 +6517,15 @@ static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int 
 	if (!g_tlAtlasBuf[slot]) g_tlAtlasBuf[slot] = calloc(1024 * 1024, 4);
 	if (!g_tlHgtBuf[slot] || !g_tlAtlasBuf[slot]) return;
 	memcpy(g_tlHgtBuf[slot], hgt, BL_N * BL_N * sizeof(float));
+	// smoothed for the mesh (the light keeps its own): the woods' canopy has a sample-to-sample noise and a
+	// 34 px rise in two or three samples, which tilted stood as torn, streaked walls; three 3 x 3 passes round it
+	float *tmp = malloc(BL_N * BL_N * sizeof(float));
+	if (tmp) { for (int k = 0; k < 3; k++) bl_blur(g_tlHgtBuf[slot], tmp, BL_N); free(tmp); }
+	// the lift is measured from the field's mean height: one value for the whole field, so the ground doesn't
+	// move at each step of the view (the view's own mean moved it up to 3 game pixels a step scrolling up or down)
+	double sum = 0;
+	for (int i = 0; i < BL_N * BL_N; i++) sum += g_tlHgtBuf[slot][i];
+	F->href = (float)(sum / (BL_N * BL_N));
 	short at[256];
 	int n = 0;
 	for (int i = 0; i < 256; i++) at[i] = -1;
@@ -6549,19 +6559,6 @@ static float tl_h(const tl_field *F, float wx, float wy)
 	const float *h = F->hgt;
 	float a = h[y0 * BL_N + x0] + (h[y0 * BL_N + x1] - h[y0 * BL_N + x0]) * fx, b = h[y1 * BL_N + x0] + (h[y1 * BL_N + x1] - h[y1 * BL_N + x0]) * fx;
 	return a + (b - a) * fy;
-}
-// The view's mean height (its cells' middles), what the lift is measured from: one value for each view.
-static float tl_href(const tl_field *F, int vc, int vr, int cw, int ch)
-{
-	double sum = 0;
-	int n = 0;
-	for (int cy = vr; cy < vr + ch; cy++)
-		for (int cx = vc; cx < vc + cw; cx++) {
-			int x = max(0, min(79, cx)), y = max(0, min(79, cy));
-			sum += F->hgt[(y * BL_R + BL_R / 2) * BL_N + x * BL_R + BL_R / 2];
-			n++;
-		}
-	return n ? (float)(sum / n) : 0;
 }
 static BOOL tl_unit_set(const char *name)   // the troops' files: a2b_swor .. a2_horse (not a2_miss: arrows), engines
 {
@@ -6626,7 +6623,7 @@ static struct {
 	const DWORD *pic;                         // the picture to tilt (NULL: none this time)
 	const tl_field *F;
 	int s, top, cols, mw, mh, ns;             // the field's rows (from top) and columns; the mask's size; sprites
-	float ax, ay, href;                       // the field's game x, y at the picture's 0, 0; the view's mean height
+	float ax, ay, href;                       // the field's game x, y at the picture's 0, 0; the field's mean height (tl_keep)
 	RECT menu;                                // an open drop-down (picture pixels): left flat
 	WORD *mask; int maskCap;                  // which sprite (1 on) each field pixel of the frame shows
 	float spr[TL_MAX * 8];                    // per sprite: x, y, w, h in the picture; its feet's field x, y; its number
@@ -6679,7 +6676,7 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 	g_tlg.F = F; g_tlg.s = s; g_tlg.top = 48 * s; g_tlg.cols = min(w, mapW * s); g_tlg.mw = W; g_tlg.mh = H; g_tlg.ns = ns;
 	g_tlg.ax = vc * 32.0f - left + gx0; g_tlg.ay = vr * 32.0f - top - 24;
-	g_tlg.href = tl_href(F, vc, vr, (mapW + 31) / 32, (h / s - 48 + 31) / 32);
+	g_tlg.href = F->href;
 	SetRectEmpty(&g_tlg.menu);
 	if (g_bt.menu) SetRect(&g_tlg.menu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s);
 	ReleaseSRWLockExclusive(&g_tlHitLock);
@@ -6707,20 +6704,20 @@ static const char kTlShader[] =
 "struct VG { float4 pos : SV_Position; float2 w : TEXCOORD0; };\n"
 "VG vsG(uint id : SV_VertexID) {\n"
 "  uint q = id / 6, k = id % 6, gw = (uint)C.w;\n"
-"  int2 c = int2((int)C.z + (int)(q % gw) + (int)((26u >> k) & 1), (int)(q / gw) + (int)((52u >> k) & 1));\n"
+"  int2 c = int2((int)C.z + (int)(q % gw) + (int)((26u >> k) & 1), (int)(q / gw) + (int)((52u >> k) & 1) - (int)E.z);\n"   // (E.z rows before the field's first)
 "  float2 w = (float2(c) + 0.5) * 4; VG o; o.w = w;\n"
 "  o.pos = ndc(proj(w, H.Load(int3(clamp(c, 0, 639), 0))), 0.9 - w.y / 3200); return o; }\n"
 "float4 psG(VG i) : SV_Target {\n"
 "  float2 p = flat(i.w);\n"
 "  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
 "  if (pic && mask(p) == 0) return float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1);\n"
-"  int2 c = int2(floor(i.w / 32));\n"
-"  if (any(c < 0) || any(c > 79)) return float4(kSky, 1);\n"
-"  uint t = Ce.Load(int3(c, 0));\n"
+"  int2 c = int2(floor(i.w / 32)), cc = clamp(c, 0, 79);\n"
+"  float o = max(max(-i.w.x, i.w.x - 2560), max(-i.w.y, i.w.y - 2560));\n"   // past the field's edge: its edge cells carried on, into a haze
+"  uint t = Ce.Load(int3(cc, 0));\n"
 "  if (t == 65535) return pic ? float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1) : float4(kSky, 1);\n"
 "  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
-"  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb;\n"
-"  return float4(g * M.SampleLevel(S, i.w / 2560, 0).rgb * (255.0 / 128), 1); }\n"
+"  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb * M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
+"  return float4(lerp(g, kSky, saturate(o / 192)), 1); }\n"
 "struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; };\n"
 "VS2 vsS(uint id : SV_VertexID) {\n"
 "  uint n = id / 6, k = id % 6; float4 r = Sp[2 * n], f = Sp[2 * n + 1];\n"
@@ -6846,7 +6843,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	c[4] = (float)cols; c[5] = (float)ox; c[6] = (float)oy; c[7] = g_tlSquash;
 	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
 	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
-	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = c[19] = 0;
+	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = 0;
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
 	// the bar and the side panel as they are; the field drawn over them
 	ID3D11Resource *srcR = NULL;
@@ -6874,7 +6871,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 6, ps);
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsG, NULL, 0);
 	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psG, NULL, 0);
-	ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)gw * (BL_N - 1) * 6, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)gw * (BL_N - 1 + 2 * TL_SKIRT) * 6, 0);
 	if (g_tlg.ns) {
 		ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsS, NULL, 0);
 		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psS, NULL, 0);
@@ -6913,7 +6910,7 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 	if (!g_tilt || !g_tlShown || !F || !battle_zoom_on() || wz_shown()) return;
 	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
 	float ax = vc * 32.0f - left + PANEL_X - fw, ay = vr * 32.0f - top - 24;
-	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = tl_href(F, vc, vr, (fw + 31) / 32, (fh + 31) / 32);
+	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = F->href;
 	float wx = *fx + 0.5f + ax, Y = *fy + 48 + 0.5f, prev = 0, hit = P + 400;
 	// on a troop drawn upright: that troop's own pixel (the nearest one there, as drawn), not the ground behind it
 	int got = -1;
