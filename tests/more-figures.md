@@ -55,6 +55,14 @@ only). In random made-up armies near the limits about 5.5% need more than 80 (no
   may not be the cause. They were thrown out and replayed. 5 others ran out of time and were replayed with more. All 260 were
   then checked: the slowest start was 44 s, and all 236 field battles had Mop-Up at step 1. The first results are kept locally
   (`tests/out/ai-first`, not committed).
+- **The right map and role:** in all 260 logs each map name has its own map dump, different from every other name's. Acre has two,
+  the same but for the cells marked for siege engines: two battles used the default army, without those engines. The side built
+  first (the attacker) and the half of the map each army starts in match the role in the file name every time. That the names are
+  the right ones was only seen in pictures for Three Bridges.
+- **Three failed launches:** while recording the video, the game's window was gone right after launch three times in a row, with the
+  switch on. The second and third were instant retries by the script, so they say nothing on their own. No exception, crash dump
+  or Windows error report was found. The same setup then launched 6 times out of 6 (3 on, 3 off), and the recording worked once
+  the script waited for the old game to close. The script starting the game too soon is the likely cause, but it is **not confirmed**.
 - Near the end the test went from four game copies to two, between battles, for other sessions' timing runs. Nothing was interrupted.
 
 **Switch off is v1.8.0:** the state checkpoints match plain v1.8.0 on Three Bridges (137), Squigglewood (144) and Acre (42), up to
@@ -82,8 +90,10 @@ No clear sign of it. Same army with the switch off and on, against almost the sa
 
 **The parts of the switch (first set only, 8 pairs each):** "raw" leaves the damage tiers as the game has them. The winner then
 changed in 4 of 8 (2500, seven types), 1 of 8 (2500, two), 2 of 8 (5000, seven) and 0 of 8 (5000, two). With the tiers scaled it
-was 2, 0, 1 and 0. Scaling leans the right way, but this is too little to prove it. In sieges, leaving out the engine correction
-("eng") gave the same losses and up to 2 steps' difference in length, so these battles show no sign that it matters.
+was 2, 0, 1 and 0. Scaling leans the right way, but this is too little to prove it. In sieges, "eng" leaves out the engine
+correction. It did take effect: engines start with 38 or 75 men (their toughness) instead of 64 or 128, and the checkpoints
+differ from the first one (step 82). The losses were still the same in all 4 battles and the length within 2 steps, so these 4 don't
+show that the correction changes the result. Without it an engine is weaker than in the original, so it stays in.
 
 ## Three Bridges
 
