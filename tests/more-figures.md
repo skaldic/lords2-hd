@@ -217,6 +217,28 @@ gates is not known: no attacker crossed the moat. None of the 6 runs finished**,
   in these runs reads the game's memory.
 - All 7 starts (one only for the list) read the settings and the DLL's hash back first.
 
+### Above 2,000 attackers
+
+Against 600 defenders, with the same troop mix. **Played: 3,000 only**, once, with the switch on and 6 engines, at the Royal Castle.
+The rest is calculated, with the switch's own rule and the exe's tables. Those match all seven army setups played against 600.
+
+| Attackers, 6 engines | Off: men per figure (calculated above 2,000) | On | Figures with it on |
+|---|---|---|---|
+| 2,500 (calculated) | 64 | 45 | 62 + 18 = 80 |
+| **3,000 (played with it on)** | 64 | **50** | 64 + 14 = 78 |
+| 3,500 (calculated) | 64 | 59 | 64 + 14 = 78 |
+
+- **3,000, played:** all 3,000 and 600 men are there, nobody left out, 11 attacking groups. None of the 14 defending figures starts outside the
+  walls. The run was short (to step 14,924) and recorded, so it wasn't finished. No attacker crossed the moat and no melee was
+  logged, so it says nothing about gates, balance or speed. The log's "game 64" is the original's value.
+- **64 a figure from (calculated):** 3,784 attackers with it on and 6 engines. From 1,641 (where it starts with it off) to
+  there, everyone fits. Men are left out, off or on, at 3,844 to 3,880 and some larger sizes. Some sizes from 8,196 need 13 or 14
+  attacking groups, and the game reads its 12 starting places without a check.
+- **More engines (calculated, 2,000 attackers):** 34 men per figure with none, 38 with 6, 40 with 10 or 12, and 63 with 16 (12
+  attacking, 4 oil), where the 12 groups limit it.
+- **The army limit is separate:** the game checks for 1,500 men where armies join (0x4a97c1, 0x4aa1b2). `ArmySize` (since 1.7.0, single
+  player) changes it. It wasn't tested with this switch. These sieges use `TestArmies` in custom battles.
+
 ## Other side effects, not corrected
 
 - Melee hits are per figure. The damage tiers are scaled with the men per figure, but more figures still means more attacks.
