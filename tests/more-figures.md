@@ -1,7 +1,7 @@
 # MoreFigures prototype: results (29 November 2026)
 
 Branch `feat/more-figures` (local, cut from `v1.8.0` at e94b3f5). `[Game] MoreFigures=0` is the default; single player only.
-**Status: battles done, speed not run yet.** Whether it ships is the user's decision.
+**Status: battles done, with U. N. Owen's sieges and the Royal Castle. Speed not run yet, attackers at its gates not tested.** Whether it ships is the user's decision.
 
 ## Recommendation for 1.8.0
 
@@ -15,7 +15,7 @@ as it did from tiny army changes. But it changes battles in ways players would n
 2. **Field battles are shorter:** 46 of 64 pairs, typically by about 28%. That is a balance change even where the winner stays
    the same.
 3. **Three Bridges jams:** figures waiting go from 7% to 23%. The other three maps don't jam.
-4. **Not tested:** speed, saving and loading in a battle, campaigns, multiplayer, and play with a person giving orders.
+4. **Not tested:** speed, attackers at the Royal Castle's gates, saving and loading in a battle, campaigns, multiplayer, and play with a person giving orders.
 
 If it is wanted later, the next steps are the speed test, saves, and a choice between field battles only and a fix for doors
 and sieges. Each changes balance or needs its own tests, so each needs the user's OK. Nothing here is built.
@@ -146,6 +146,73 @@ depend on a few men.
 on castle doors count per figure, not per man (the inner door gives way after 5,000, the outer after 20,000). More figures at a
 door could break it sooner. No battle measured the doors, and the switch doesn't correct for this.
 
+## Against 600 defenders (U. N. Owen's question)
+
+You attack 600 defenders and Mop-Up plays your army. 16 sieges on the palisade and Acre, then the Royal Castle below. One run each
+(apart from the two Royal Castle repeats), the same seed, and other games running on the PC: **no timings, and nothing here says who wins or how many are lost.**
+
+**The engines count too (read in the code, the values in the exe's tables):** the game picks its men per figure from attackers +
+defenders + K for each siege engine, on both sides and with the defenders' oil. K depends on the men; here it is 32. So against 600
+the original goes from 32 to 64 at 1,833 attackers without engines, and 32 men sooner for each engine: 1,641 with 6, 1,449 with 12.
+
+| Attackers | Engines, both sides | Castle | Off: men per figure (figures, engines included) | On |
+|---|---|---|---|---|
+| 1,832 | 0 | Palisade | 32 (60 + 20) | 32 (60 + 20) |
+| 1,833 | 0 | Palisade | **64** (31 + 12) | **33** (58 + 21) |
+| 1,640 | 6 | Palisade | 32 (58 + 22) | 32 (58 + 22) |
+| 1,641 | 6 | Palisade | **64** (33 + 14) | **33** (55 + 23) |
+| 1,500 | 6 | Palisade, Acre, Royal Castle | 32 (53 + 23) | 30 (55 + 23) |
+| 2,000 | 6 | Palisade, Acre, Royal Castle | **64** (38 + 14) | **38** (60 + 19) |
+
+- The value is the most men in one troop figure, from the game's own figure records at the start. Only the two switch points above were
+  played (on the palisade); the other engine counts are calculated. Other troop mixes get other values with the switch on.
+- **Past 2,000 attackers it can't stay at exactly 32:** 600 defenders need at least 19 figures, so at most 61 x 32 = 1,952
+  attackers fit in 80 figures, fewer with engines and several troop types (calculated).
+- **Men left out:** 22 defending pikemen at 1,832 and at 1,640, off and on alike (81 figures needed). None in the other sieges.
+- The 8 sieges at the switch points only played the start, on purpose. Of the other 8, 5 finished. **The 3 that didn't, all at
+  Acre, had stalled** when their 120 s ended: 1,500 off, 1,500 on and 2,000 on. No figure had been lost for
+  about 89,000 to 126,000 steps, and no one-second log line after that shows melee. One has the switch off, so it isn't needed for
+  a stall. The logs have many "no route to target" lines; whose they are, and whether they matter, wasn't looked into.
+- The last 12 read every setting and the DLL's hash back before the start. The first 4 (1,640 and 1,641) set them without
+  reading them back.
+
+### Royal Castle
+
+Four sieges (1,500 and 2,000 attackers, off and on, up to 300 s each), then the two off ones again for up to 170 s for matching
+pictures. Values are in the table above; nobody was left out. **The garrison starts inside the walls. Whether attackers jam at the
+gates is not known: no attacker crossed the moat. None of the 6 runs finished**, and they are counted apart from the sieges above.
+
+- **Which castle:** the custom battle's Royal Castle, castle 6 (from 0) in `STNFIEL2.PL8`, highlighted in the list in a picture.
+  1,531 cells of each battle's own saved map match castle 6's file; the next castle matches 111. The other 4,869 are 4,112 plain
+  ground and 757 moat cells, which the game draws with varied tiles. It is **not an exact copy** of the campaign's original royal
+  castle (kind 4 in `Stnfield.pl8`): the ground layer is the same, but 154 of 6,400 cells differ in the second layer (troops and
+  gates), in the castle area. What they change wasn't looked into. The campaign's version and its other designs (Chambers, Island
+  Castle, Goodrich) weren't played.
+- **Garrison against the walls, all 33 groups in the four sieges:** every cell the attackers can walk to by the game's rules
+  (`FUN_00490a44`) was marked, with the moat left and with it filled in. With it filled in they reach all 757 moat cells and all 444
+  between moat and walls, but no wall, courtyard or keep cell, so the check can tell inside from outside. **None of the 79
+  defending figures (oil included) is on a reached cell.** All are on wall, courtyard or keep cells, at most 4 cells from their
+  group's place (castle file and `FUN_004816f9`), and can walk to it. No two figures share a cell, and no troops are on blocked or
+  moat cells. This is the start only, for these four armies. It doesn't cover broken walls or doors, or siege towers.
+- **The moat:** the log has a line for each step a figure takes, and each figure's lines join up with no gaps. **Every attacker
+  step ends on the ground outside the moat**, in all 6 runs. The attackers' last step was at battle step 289,178 (1,500 off),
+  229,538 (1,500 on), 32,290 (2,000 off) and 17,463 (2,000 on). No one-second log line shows melee. Mop-Up didn't get the army
+  across; why wasn't looked into. A few attackers came near the gatehouse, still outside the moat.
+- **Waiting:** there is a queue **at the moat, not at a gate**, on its west bank (x 8-11, y 43-51). At 1,500 nearly all the
+  attackers' held and route-wait lines are there, off (6,543 of 6,663) and on (8,317 of 8,456), so the switch isn't needed for it.
+  At 2,000 it is 18 of 75 off and 660 of 928 on. These are log lines, not times, so they don't say which is worse.
+- **The keep's doorway:** only defenders crossed it (x 37-40, y 37): 14, 14, 5 and 8 figures (1,500 off and on, 2,000 off and
+  on). At most 5 figures in a run logged route waits within 2 cells of it. Many defenders gather by the flag in the keep's corner.
+  Nobody crossed the outer gate cells (x 37-40, y 54), so this says nothing about attackers at either.
+- **Losses:** at 1,500 no figure is lost after step 7,790 (off) and 17,876 (on), though figures can still lose men. At 2,000 figures
+  were still being lost late (the last at 259,858 off and 296,676 on), so those two had not fully stalled.
+- **Repeats:** the state checkpoints match the first runs all the way: 1,544 (to step 126,608) at 1,500 and 2,200 (to step 180,400)
+  at 2,000. Moving the view for the pictures didn't change these battles. They are repeats, not independent results.
+- **Not measured:** blows on the doors. Their counters are only in the game's memory, and Windows refused the helper script that
+  would read them ("access denied", twice, before any game started; why is not known). It was dropped, not worked around. Nothing
+  in these runs reads the game's memory.
+- All 7 starts (one only for the list) read the settings and the DLL's hash back first.
+
 ## Other side effects, not corrected
 
 - Melee hits are per figure. The damage tiers are scaled with the men per figure, but more figures still means more attacks.
@@ -189,5 +256,8 @@ multiplayer's copies, and many of the patch's own arrays. Battle balance, pathfi
 - Saving and loading during a battle.
 - Campaign battles with the switch on, and whether men left out stay lost in a campaign.
 - A person giving orders, and any other seed. Only one set at 2400, 4800 and in sieges at 2500.
+- **The Royal Castle's gates under attack:** the army never crossed the moat. That needs a new test, with orders to fill it.
+- The campaign's Royal Castle and its other designs, and the garrison's places with other armies.
+- The switch points with engine counts other than 0 and 6, against other numbers of defenders, or on castles other than the palisade.
 - Other maps and castles, and Hard and Legendary tactics (these battles used Normal).
 - The strength bars by eye, and how the doors and the keep gate behave with more figures.
