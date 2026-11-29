@@ -18427,6 +18427,231 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 	return 0;
 }
 
+// ---------------------------------------------------------------------------------------------
+// More figures ([Game] MoreFigures=1; 0, the default, installs nothing). A prototype, single player only.
+// A battle has 80 figure slots for both armies. The game picks a step from the total men and fights with 4, 8, 16,
+// 32, 64... men per figure (0x004d9658), so one man over a limit halves the figures (2432 men: about 76, 2433: about
+// 39). This picks a value between the last step's and this step's: the smallest whose figures, counted as the game
+// makes them, fit in the 80 slots with nobody left out. Never above the game's own value, for either army; if
+// nothing fits, the game's value stays.
+// - Each troop type (hired men apart) takes men / value figures, rounded up; an engine is one figure. Full groups
+//   have no rounding of their own, so the group sizes don't matter here.
+// - An army under 9 figures fights with half the men per figure (the game's rule, 64 at most).
+// - A field army (and a besieger) has 12 starting places, one per group, read without a check (FUN_0048169e): the
+//   groups may not pass 12 unless the game's own value already does. A castle's garrison is placed by type.
+// - The step itself (0x00522f6c) stays, with what else uses it (FUN_00492c8b's damage cap on engines, FUN_0049459a).
+// - A figure's melee and missile damage falls at three men counts set by the step (FUN_0047f42d). They follow the new
+//   value: at 48/32/12 a fresh figure of 33 men would already strike like a battered one (MF_TIERS).
+// - An engine's men are its toughness: it keeps the game's number (MF_ENGINES).
+// - The strength bar over a figure is its men shifted by the step: full at the new value too (MF_BARS).
+// [Debug] MoreFiguresParts (1 tiers, 2 engines, 4 bars) keeps only those, to measure each.
+#define MF_SLOTS  80
+#define MF_PLACES 12
+enum { MF_TIERS = 1, MF_ENGINES = 2, MF_BARS = 4, MF_ALL = 7 };
+typedef struct { int n[11], merc, mercType, total; BOOL garrison; } MfArmy;
+typedef struct { int orig, value, origPer[2], per[2], origFigs, figs, origGroups[2], groups[2]; } MfPlan;
+static BOOL g_moreFigures;
+static int g_mfParts = MF_ALL;
+static MfPlan g_mfPlan;      // the battle's (value == orig: the game's own)
+static BOOL g_mfBuilding;    // inside FUN_0047efee
+static char g_mfTest[256];   // [Debug] TestArmies
+
+static int mf_div_up(int a, int b) { return a > 0 ? (a + b - 1) / b : 0; }
+static int mf_per(int total, int v)   // the small army rule of FUN_0047fea7 and FUN_004801f8, also between its values
+{
+	if (v <= 7 || total / v >= 9) return v;
+	return v >= 128 ? 64 : v / 2;
+}
+static int mf_army_figs(const MfArmy *a, int per)
+{
+	int n = mf_div_up(a->merc, per);
+	for (int t = 0; t < 11; t++)
+		if (t < 7) n += mf_div_up(a->n[t], per);
+		else if (!a->garrison || t == 10) n += max(a->n[t], 0);   // (a garrison's list has no other engines)
+	return n;
+}
+static int mf_group_size(int type) { int g = *(const int *)(0x004d96d0 + type * 0x14); return g > 0 ? g : 1; }
+static int mf_army_groups(const MfArmy *a, int per)   // not a garrison's
+{
+	int n = a->merc > 0 ? mf_div_up(a->merc, mf_group_size(a->mercType) * per) : 0;
+	for (int t = 0; t < 11; t++) n += mf_div_up(a->n[t], mf_group_size(t) * (t < 7 ? per : 1));
+	return n;
+}
+static void mf_choose(const MfArmy a[2], int prev, int orig, MfPlan *p)   // prev: the last step's value, 0 at the first step
+{
+	memset(p, 0, sizeof *p);
+	p->orig = p->value = orig;
+	for (int i = 0; i < 2; i++) {
+		p->origPer[i] = p->per[i] = mf_per(a[i].total, orig);
+		p->origFigs += mf_army_figs(&a[i], p->per[i]);
+		p->origGroups[i] = p->groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], p->per[i]);
+	}
+	p->figs = p->origFigs;
+	for (int v = prev; prev > 0 && v < orig; v++) {   // (the small army rule: not always fewer figures as v grows)
+		int per[2], groups[2], figs = 0;
+		BOOL fits = TRUE;
+		for (int i = 0; i < 2; i++) {
+			per[i] = min(mf_per(a[i].total, v), p->origPer[i]);
+			figs += mf_army_figs(&a[i], per[i]);
+			groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], per[i]);
+			if (groups[i] > max(MF_PLACES, p->origGroups[i])) fits = FALSE;
+		}
+		if (!fits || figs > MF_SLOTS) continue;
+		p->value = v; p->figs = figs;
+		for (int i = 0; i < 2; i++) { p->per[i] = per[i]; p->groups[i] = groups[i]; }
+		return;
+	}
+}
+
+#define MF_ARMY(side) (*(const int *)((side) ? 0x00568218 : 0x00568210))   // the attacker's record, the defender's
+static BYTE *mf_rec(int army) { return (BYTE *)(0x0052f0b0 + army * 0x1a4); }   // +0 owner, +0x168 men, +0x16c each type
+static BOOL mf_on(void) { return fix_on(g_moreFigures) && g_mfPlan.value < g_mfPlan.orig; }
+static int mf_side(int fig)   // a figure's army: 0 the attacker's, 1 the defender's, -1 neither
+{
+	for (int s = 0; s < 2; s++) if (FIG(fig)[0x2c] && FIG(fig)[0x2c] == mf_rec(MF_ARMY(s))[0]) return s;
+	return -1;
+}
+static void mf_read(MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int s = 0; s < 2; s++) {
+		const BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) a[s].n[t] = *(const short *)(r + 0x16c + 2 * t);
+		a[s].total = *(const int *)(r + 0x168);
+		a[s].mercType = r[0x195] < 11 ? r[0x195] : 0; a[s].merc = r[0x196];
+		a[s].garrison = s == 1 && *(const int *)0x0053e8fc;
+	}
+}
+static void (__cdecl *o_mf_tiers)(void);
+static void __cdecl h_mf_tiers(void)   // FUN_0047f42d: at a battle's build, once the step is set, and when a saved one loads
+{
+	memset(&g_mfPlan, 0, sizeof g_mfPlan);
+	if (o_mf_tiers) o_mf_tiers();
+	int step = *(const int *)0x00522f6c;
+	if (!fix_on(g_moreFigures) || step < 0 || step > 8) return;
+	const int *men = (const int *)0x004d9658;
+	MfArmy a[2];
+	mf_read(a);
+	mf_choose(a, step > 0 ? men[step - 1] : 0, men[step], &g_mfPlan);
+	if (!g_mfBuilding)   // a loaded battle that was built with the game's own value keeps it
+		for (int i = 1; i < 0x51; i++) {
+			int s = FIG(i)[0x12] < 7 ? mf_side(i) : -1;
+			if (s >= 0 && FIG_S(i, 0x1a0) > g_mfPlan.per[s]) { g_mfPlan.value = g_mfPlan.orig; break; }
+		}
+	if (!mf_on() || !(g_mfParts & MF_TIERS)) return;
+	static const DWORD kTier[] = { 0x0053e86c, 0x00522f54, 0x00522f5c };
+	for (int i = 0; i < 3; i++) *(int *)kTier[i] = max(1, *(int *)kTier[i] * g_mfPlan.value / g_mfPlan.orig);
+}
+__attribute__((used)) void __cdecl l2hd_mf_set(int army)   // after the small army rule; the engines' men come next
+{
+	if (mf_on()) *(int *)0x004eea9c = g_mfPlan.per[army != MF_ARMY(0)];
+}
+__attribute__((naked)) static void mf_field_stub(void)   // FUN_0047fea7
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eead0\n\t" "pushl $0x0047ff93\n\t" "ret");
+}
+__attribute__((naked)) static void mf_garrison_stub(void)   // FUN_004801f8
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eeafc\n\t" "pushl $0x004802e4\n\t" "ret");
+}
+// the men FUN_004be070 draws a figure's strength bar for (at: figure * 0x1b0)
+__attribute__((used)) int __cdecl l2hd_mf_bar(int at)
+{
+	int men = *(const short *)(0x00554620 + at), type = *(const BYTE *)(0x00554492 + at);
+	if (!mf_on() || !(g_mfParts & MF_BARS) || (type >= 7 && (g_mfParts & MF_ENGINES))) return men;
+	return min(men * g_mfPlan.orig / g_mfPlan.value, g_mfPlan.orig);
+}
+#define MF_BAR_STUB(name, back) __attribute__((naked)) static void name(void) \
+	{ __asm__("pushl %ecx\n\t" "pushl %edx\n\t" "pushl %eax\n\t" "call _l2hd_mf_bar\n\t" "addl $4, %esp\n\t" \
+		"popl %edx\n\t" "popl %ecx\n\t" "pushl $" back "\n\t" "ret"); }
+MF_BAR_STUB(mf_bar_right_stub, "0x004be1d7")
+MF_BAR_STUB(mf_bar_left_stub, "0x004be1fd")
+
+// [Debug] TestArmies=<attacker>/<defender>: a custom battle's armies, each the 11 counts by type (peasants,
+// crossbows, maces, swords, pikes, archers, knights, catapults, towers, rams, oil), then maybe a hired type and count.
+static BOOL mf_test_parse(const char *s, MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int side = 0; side < 2; side++) {
+		int v[13] = { 0 }, n = 0;
+		for (;; s++) {
+			char *e;
+			long x = strtol(s, &e, 10);
+			if (e == s || n >= 13 || x < 0 || x > 30000) return FALSE;
+			v[n++] = (int)x;
+			s = e;
+			if (*s != ',') break;
+		}
+		if ((n != 11 && n != 13) || (n == 13 && (v[11] > 6 || v[12] > 255)) || *s != (side ? 0 : '/')) return FALSE;
+		s++;
+		for (int t = 0; t < 11; t++) { a[side].n[t] = v[t]; if (t < 7) a[side].total += v[t]; }
+		a[side].mercType = v[11]; a[side].merc = v[12]; a[side].total += v[12];
+	}
+	return TRUE;
+}
+static void mf_test_armies(void)
+{
+	MfArmy a[2];
+	if (!g_mfTest[0] || *(int *)0x00553030 || !*(int *)0x0057a0f0) return;   // custom battles in single player only
+	if (!mf_test_parse(g_mfTest, a)) { logf_("TestArmies: can't read '%s'", g_mfTest); return; }
+	for (int s = 0; s < 2; s++) {
+		BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) *(short *)(r + 0x16c + 2 * t) = (short)a[s].n[t];
+		*(int *)(r + 0x168) = a[s].total;
+		r[0x195] = (BYTE)a[s].mercType; r[0x196] = (BYTE)a[s].merc; r[0x197] = a[s].merc > 0;
+	}
+}
+static void (__cdecl *o_mf_build)(void);
+static void __cdecl h_mf_build(void)   // FUN_0047efee makes both armies' figures
+{
+	mf_test_armies();
+	g_mfBuilding = TRUE;
+	if (o_mf_build) o_mf_build();
+	g_mfBuilding = FALSE;
+	int figs[2] = { 0, 0 }, men[2] = { 0, 0 }, engines = 0;
+	for (int i = 1; i < 0x51; i++) {
+		int s = mf_side(i);
+		if (s < 0) continue;
+		figs[s]++;
+		if (FIG(i)[0x12] < 7) men[s] += FIG_S(i, 0x1a0);
+		else { engines++; if (mf_on() && (g_mfParts & MF_ENGINES)) FIG_S(i, 0x1a0) = (short)g_mfPlan.origPer[s]; }
+	}
+	int want[2] = { *(const int *)(mf_rec(MF_ARMY(0)) + 0x168), *(const int *)(mf_rec(MF_ARMY(1)) + 0x168) };
+	logf_("battle figures: %s, step %d, men per figure %d (game %d; armies %d/%d, game %d/%d), figures %d+%d (counted %d, game %d; %d engines), "
+		"groups %d/%d (game %d/%d), men %d/%d of %d/%d, left out %d, tiers %d/%d/%d",
+		mf_on() ? "more" : "game's own", *(const int *)0x00522f6c, g_mfPlan.value, g_mfPlan.orig, g_mfPlan.per[0], g_mfPlan.per[1],
+		g_mfPlan.origPer[0], g_mfPlan.origPer[1], figs[0], figs[1], g_mfPlan.figs, g_mfPlan.origFigs, engines,
+		g_mfPlan.groups[0], g_mfPlan.groups[1], g_mfPlan.origGroups[0], g_mfPlan.origGroups[1], men[0], men[1], want[0], want[1],
+		want[0] + want[1] - men[0] - men[1], *(const int *)0x0053e86c, *(const int *)0x00522f54, *(const int *)0x00522f5c);
+}
+static void mf_install(void)
+{
+	g_moreFigures = GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;
+	g_mfParts = GetPrivateProfileIntA("Debug", "MoreFiguresParts", MF_ALL, g_iniPath) & MF_ALL;
+	GetPrivateProfileStringA("Debug", "TestArmies", "", g_mfTest, sizeof g_mfTest, g_iniPath);
+	static const BYTE kBuild[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
+	static const BYTE kTiers[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi
+	static const struct { DWORD at; BYTE n; BYTE game[10]; void (*stub)(void); } kSite[] = {
+		{ 0x0047ff89, 10, { 0xC7, 0x05, 0xD0, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_field_stub },      // mov [4eead0],0
+		{ 0x004802da, 10, { 0xC7, 0x05, 0xFC, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_garrison_stub },   // mov [4eeafc],0
+		{ 0x004be1d0, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_right_stub },         // movsx eax,[eax+554620]
+		{ 0x004be1f6, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_left_stub },
+	};
+	if (g_moreFigures) {   // every site checked before any is changed
+		BOOL ok = !memcmp((BYTE *)0x0047efee, kBuild, sizeof kBuild);
+		for (int i = 0; i < 4; i++) ok = ok && !memcmp((BYTE *)kSite[i].at, kSite[i].game, kSite[i].n);
+		ok = ok && hook_code((BYTE *)0x0047f42d, kTiers, sizeof kTiers, h_mf_tiers, &o_mf_tiers);
+		for (int i = 0; i < 4; i++) ok = ok && redirect((BYTE *)kSite[i].at, kSite[i].n, kSite[i].stub);
+		if (!ok) g_moreFigures = FALSE;   // (whatever went in then does what the game did)
+	}
+	// the build's hook: the engines' men, the log line and TestArmies; with the switch off only for test runs
+	if ((g_moreFigures || g_mfTest[0]) && !hook_code((BYTE *)0x0047efee, kBuild, sizeof kBuild, h_mf_build, &o_mf_build))
+		g_moreFigures = FALSE;
+	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
@@ -18541,6 +18766,7 @@ static void install_game_fixes(void)
 		if (g_chaseHookFailed || !hook_code((BYTE *)0x0047a76d, kMopUp, sizeof kMopUp, h_mopup, &o_mopup)) g_fixMopUpArchers = FALSE;
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
 	}
+	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);
 	if (g_aiLevelSet < 0 || g_aiLevelSet >= AI_LEVELS) g_aiLevelSet = 0;
 	g_aiParts = GetPrivateProfileIntA("Debug", "AiParts", AI_ALL, g_iniPath);
