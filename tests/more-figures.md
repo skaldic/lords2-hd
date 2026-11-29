@@ -201,11 +201,15 @@ gates is not known: no attacker crossed the moat. None of the 6 runs finished**,
 - **Waiting:** there is a queue **at the moat, not at a gate**, on its west bank (x 8-11, y 43-51). At 1,500 nearly all the
   attackers' held and route-wait lines are there, off (6,543 of 6,663) and on (8,317 of 8,456), so the switch isn't needed for it.
   At 2,000 it is 18 of 75 off and 660 of 928 on. These are log lines, not times, so they don't say which is worse.
-- **The keep's doorway:** only defenders crossed it (x 37-40, y 37): 14, 14, 5 and 8 figures (1,500 off and on, 2,000 off and
+- **The keep's doorway** (by position and pictures, not confirmed in the code): only defenders crossed it (x 37-40, y 37): 14, 14, 5 and 8 figures (1,500 off and on, 2,000 off and
   on). At most 5 figures in a run logged route waits within 2 cells of it. Many defenders gather by the flag in the keep's corner.
-  Nobody crossed the outer gate cells (x 37-40, y 54), so this says nothing about attackers at either.
-- **Losses:** at 1,500 no figure is lost after step 7,790 (off) and 17,876 (on), though figures can still lose men. At 2,000 figures
-  were still being lost late (the last at 259,858 off and 296,676 on), so those two had not fully stalled.
+  Nobody crossed the
+  outer gate's cells (x 37-40, y 54, also by position and pictures), so this says nothing about attackers at either.
+- **Losses:** at 1,500 no figure is lost after step 7,790 (off) and 17,876 (on), though figures can still lose men. At 2,000 some
+  were still lost long after the attackers' last step: 3 defending figures with it off (steps 204,426 to 259,858), and attacking
+  figures with it on (the last at 296,676). No melee is logged, and what killed them wasn't looked into.
+- **Which build:** every run used the prototype's DLL on top of v1.8.0. The stand-off at the moat happens with the switch off
+  too, so the switch isn't needed for it. Plain v1.8.0 and the original game weren't run, so **whose behaviour it is isn't known.**
 - **Repeats:** the state checkpoints match the first runs all the way: 1,544 (to step 126,608) at 1,500 and 2,200 (to step 180,400)
   at 2,000. Moving the view for the pictures didn't change these battles. They are repeats, not independent results.
 - **Not measured:** blows on the doors. Their counters are only in the game's memory, and Windows refused the helper script that
