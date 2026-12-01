@@ -971,6 +971,229 @@ TEST(county_zoom_with_an_army_selected)
 	g_back = back; g_lut[7] = lut7; g_showTiles = tiles; g_off = off;
 }
 
+/* Which screens keep the county map zoomed out: the map, its windows, the panels the game draws over the map and
+ * the end of a turn; not the paintings and battles. Before, only the map and its windows did: the normal view came
+ * back for as long as a top menu was open, at siege preparations and through a turn's end. */
+TEST(county_zoom_screens_that_keep_it)
+{
+	int under = *(int *)0x004f0350;
+	*(int *)0x004f0350 = 0;
+	static const BYTE over[] = { 50, 53, 54, 57, 66, 67, 33, 30, 18, 19, 29, 9, 17, 20, 21, 22, 24, 25 };
+	for (int i = 0; i < (int)sizeof over; i++) CHECK_EQ(cz_screen(over[i]), CZ_OVER);
+	CHECK_EQ(cz_screen(0), CZ_MAP); CHECK_EQ(cz_screen(16), CZ_MAP);
+	CHECK_EQ(cz_screen(2), CZ_WINDOW); CHECK_EQ(cz_screen(11), CZ_WINDOW);
+	CHECK_EQ(cz_screen(35), CZ_FADE); CHECK_EQ(cz_screen(36), CZ_FADE);
+	static const BYTE no[] = { 8, 10, 12, 23, 27, 28, 31, 32, 34, 39, 40, 41, 42, 43, 46, 69 };
+	for (int i = 0; i < (int)sizeof no; i++) CHECK_EQ(cz_screen(no[i]), CZ_NO);
+	*(int *)0x004f0350 = 2;              // a scroll over a window: moved with the window, as before
+	CHECK_EQ(cz_screen(57), CZ_WINDOW); CHECK_EQ(cz_screen(39), CZ_WINDOW);
+	*(int *)0x004f0350 = under;
+}
+
+/* When it shows: (kind, message up, its scroll found, reference, kept map). */
+TEST(county_zoom_shows_only_with_what_it_needs)
+{
+	CHECK(cz_shows(CZ_MAP, FALSE, FALSE, FALSE, FALSE));
+	CHECK(!cz_shows(CZ_NO, FALSE, FALSE, TRUE, TRUE));
+	CHECK(!cz_shows(CZ_MAP, TRUE, FALSE, TRUE, TRUE));       // a message whose scroll wasn't found: the normal view
+	CHECK(cz_shows(CZ_MAP, TRUE, TRUE, FALSE, FALSE));
+	CHECK(cz_shows(CZ_NO, TRUE, TRUE, FALSE, FALSE));        // a message's own screen (39), as before
+	CHECK(cz_shows(CZ_WINDOW, FALSE, FALSE, FALSE, TRUE));
+	CHECK(cz_shows(CZ_WINDOW, FALSE, FALSE, TRUE, FALSE));
+	CHECK(!cz_shows(CZ_WINDOW, FALSE, FALSE, FALSE, FALSE));
+	CHECK(cz_shows(CZ_OVER, FALSE, FALSE, TRUE, FALSE));
+	CHECK(!cz_shows(CZ_OVER, FALSE, FALSE, FALSE, TRUE));    // nothing to find the panel with: it must always show
+	CHECK(cz_shows(CZ_OVER, TRUE, FALSE, TRUE, FALSE));      // a menu over a message: found with it
+	CHECK(cz_shows(CZ_FADE, FALSE, FALSE, TRUE, FALSE));
+	CHECK(!cz_shows(CZ_FADE, FALSE, FALSE, FALSE, TRUE));    // the new season's map wasn't drawn: not the old season's
+	CHECK(!cz_shows(CZ_FADE, TRUE, FALSE, TRUE, TRUE));
+}
+
+/* A menu stays up beside the window it opens: two shapes, in the same rows too, each left as drawn with the
+ * zoomed-out map between them. Parchment the map's own colour leaves no hole; nothing over the map is no failure
+ * (a menu not drawn yet), nor is a tooltip alone; a map that moved is. */
+TEST(county_zoom_finds_every_shape_over_the_map)
+{
+	static BYTE ref[TW_SW * GAME_H];
+	int off = g_off; BOOL tiles = g_showTiles; DWORD lut7 = g_lut[7]; Surface *back = g_back;
+	static Surface sb;
+	sb.pitch = 2300; g_back = &sb; g_off = 600;
+	cz_buf v = { 0 };
+	v.w = 2 * (600 + PANEL_X); v.h = 2 * (GAME_H - 24); v.sw = TW_SW;
+	REQUIRE((v.pix = malloc((size_t)sb.pitch * (CZ_M + 24 + v.h + CZ_BELOW))) != NULL);
+	memset(v.pix, 7, (size_t)sb.pitch * (CZ_M + 24 + v.h + CZ_BELOW));
+	g_lut[7] = 0x123456; g_showTiles = FALSE;
+	memset(ref, 3, sizeof ref); memset(g_frame8, 3, TW_SW * GAME_H);
+	for (int i = 0; i < 2 * TW_SW * 2 * GAME_H; i++) g_frame2x[i] = 0xabcdef;
+	REQUIRE(cz_over_find(ref, 0, TW_SW));                // nothing over it
+	cz_field_over(&v, TW_SW);
+	CHECK_EQ(TW_PX(60, 100), 0x123456);
+	CHECK_EQ(TW_PX(600 + PANEL_X - 1, 400), 0x123456);
+	CHECK_EQ(TW_PX(600 + PANEL_X, 400), 0xabcdef);       // (the side panel and the bar stay)
+	CHECK_EQ(TW_PX(60, 10), 0xabcdef);
+
+	for (int i = 0; i < 2 * TW_SW * 2 * GAME_H; i++) g_frame2x[i] = 0xabcdef;
+	for (int y = 24; y < 180; y++) for (int x = 30; x < 220; x++) g_frame8[y * TW_SW + x] = 9;        // the menu, at the spare columns
+	for (int y = 150; y < 460; y++) for (int x = 300 + (y & 3); x < 800; x++)                         // its window: a ragged
+		g_frame8[y * TW_SW + x] = (BYTE)(x >= 400 && x < 520 && y >= 200 && y < 300 ? 3 : 9);          // edge, a patch like the map
+	for (int y = 430; y < 440; y++) for (int x = 900; x < 960; x++) g_frame8[y * TW_SW + x] = 9;      // a tooltip
+	memset(g_frame8, 9, TW_SW * 20);                                                                  // the top bar: not the map's
+	REQUIRE(cz_over_find(ref, 0, TW_SW));
+	cz_field_over(&v, TW_SW);
+	CHECK_EQ(TW_PX(100, 160), 0xabcdef);                 // the menu
+	CHECK_EQ(TW_PX(260, 160), 0x123456);                 // between it and the window, in a row of both
+	CHECK_EQ(TW_PX(310, 160), 0xabcdef);                 // the window
+	CHECK_EQ(TW_PX(300, 161), 0x123456);                 // its ragged edge
+	CHECK_EQ(TW_PX(301, 161), 0xabcdef);
+	CHECK_EQ(TW_PX(460, 250), 0xabcdef);                 // the patch of the map's colour: no hole
+	CHECK_EQ(TW_PX(100, 300), 0x123456);                 // under the menu
+	CHECK_EQ(TW_PX(930, 435), 0xabcdef);                 // the tooltip
+	CHECK_EQ(TW_PX(850, 435), 0x123456);
+
+	memset(g_frame8, 3, TW_SW * GAME_H);                 // the tooltip alone: the zoomed-out map round it
+	for (int y = 430; y < 440; y++) for (int x = 900; x < 960; x++) g_frame8[y * TW_SW + x] = 9;
+	REQUIRE(cz_over_find(ref, 0, TW_SW));
+	CHECK_EQ(g_czOver[435 * TW_SW + 930], 1); CHECK_EQ(g_czOver[300 * TW_SW + 500], 0);
+
+	memset(g_frame8, 3, TW_SW * GAME_H);                 // more shapes than it counts: each still kept
+	for (int i = 0; i < 90; i++) g_frame8[(40 + 24 * (i / 30)) * TW_SW + 20 + 32 * (i % 30)] = 9;
+	REQUIRE(cz_over_find(ref, 0, TW_SW));
+	for (int i = 0; i < 90; i++) CHECK_EQ(g_czOver[(40 + 24 * (i / 30)) * TW_SW + 20 + 32 * (i % 30)], 1);
+
+	memset(g_frame8, 5, TW_SW * GAME_H);                 // the map isn't what is behind: the normal view
+	CHECK(!cz_over_find(ref, 0, TW_SW));
+	free(v.pix);
+	g_back = back; g_lut[7] = lut7; g_showTiles = tiles; g_off = off;
+}
+
+/* A turn's end fades the palette. The zoomed-out map's HD art is already in the map's colours and stayed bright, so
+ * its own pixels, which fade, are shown there; in the map's palette the HD art, as before. */
+TEST(county_zoom_fades_with_the_palette)
+{
+	PALETTEENTRY pal[256] = { { 0 } };
+	BYTE keep[768];
+	memcpy(keep, g_tilePal, sizeof keep);
+	for (int i = 0; i < 768; i++) g_tilePal[i] = (BYTE)(20 + i % 40);
+	for (int i = 0; i < 256; i++) {
+		pal[i].peRed = (BYTE)(g_tilePal[i * 3] << 2); pal[i].peGreen = (BYTE)(g_tilePal[i * 3 + 1] << 2); pal[i].peBlue = (BYTE)(g_tilePal[i * 3 + 2] << 2);
+	}
+	CHECK(cz_map_pal(pal));
+	for (int i = 0; i < 10; i++) pal[i].peRed = pal[255 - i].peRed = 0;         // Windows' own colours at both ends
+	for (int i = 100; i < 120; i++) pal[i].peBlue ^= 0x40;                      // a few the game changes
+	CHECK(cz_map_pal(pal));
+	for (int i = 10; i < 246; i++) {                                            // the fade's first steps already
+		pal[i].peRed = pal[i].peRed * 9 / 10; pal[i].peGreen = pal[i].peGreen * 9 / 10; pal[i].peBlue = pal[i].peBlue * 9 / 10;
+	}
+	CHECK(!cz_map_pal(pal));
+	memcpy(g_tilePal, keep, sizeof keep);
+
+	BOOL tiles = g_showTiles; DWORD lut7 = g_lut[7]; Surface *back = g_back;
+	static Surface sb; static DWORD hd[4 * 4];
+	sb.pitch = 2300; g_back = &sb;
+	cz_buf v = { 0 };
+	v.w = v.h = 4;
+	REQUIRE((v.pix = malloc((size_t)sb.pitch * (CZ_M + 24 + 8))) != NULL);
+	memset(v.pix, 7, (size_t)sb.pitch * (CZ_M + 24 + 8));
+	for (int i = 0; i < 16; i++) hd[i] = 0x1aa5500;
+	v.hd = hd; g_lut[7] = 0x010203; g_showTiles = TRUE;
+	cz_span(&v, TW_SW, 48, 0, 4);
+	CHECK_EQ(g_frame2x[48 * 2 * TW_SW], 0xaa5500);
+	g_czHdPal = FALSE;
+	cz_span(&v, TW_SW, 48, 0, 4);
+	CHECK_EQ(g_frame2x[48 * 2 * TW_SW], 0x010203);
+	g_czHdPal = TRUE;
+	free(v.pix);
+	g_back = back; g_lut[7] = lut7; g_showTiles = tiles;
+}
+
+/* The reference (the map before anything is drawn over it) goes to the presenter with its own frame, not before;
+ * a redraw without a zoomed-out picture, and a battle, leave none. */
+static void __cdecl t_cz_battle_stub(int col, int row) { (void)col; (void)row; }
+TEST(county_zoom_reference_goes_with_its_frame)
+{
+	Surface *back = g_back;
+	static Surface sb; static BYTE bits[1900 * GAME_H];
+	t_county_map();
+	sb.pitch = sb.w = 1900; sb.h = GAME_H; sb.bits = bits; g_back = &sb;
+	int sx = g_off - g_extra, sw = GAME_W + g_extra;
+	g_czRefNew = FALSE; g_czRefPub->sw = g_czRefPend->sw = 0; g_czPendNew = FALSE;
+	memset(bits, 4, sizeof bits);
+	cz_ref_save(TRUE);                                   // not zoomed out: nothing kept
+	CHECK(!g_czRefNew);
+	InterlockedExchange(&g_czOut, 1);
+	bits[100 * 1900 + sx] = 6; bits[100 * 1900 + sx + sw - 1] = 8;
+	cz_ref_save(TRUE);
+	CHECK(g_czRefNew); CHECK_EQ(g_czRefPub->sw, 0);
+	memset(bits, 9, sizeof bits);                        // a panel drawn over it before the copy
+	cz_publish(0, 24);                                   // only the top bar was copied
+	CHECK_EQ(g_czRefPub->sw, 0);
+	cz_publish(0, GAME_H);
+	CHECK(!g_czRefNew);
+	CHECK_EQ(g_czRefPub->sw, sw); CHECK_EQ(g_czRefPub->sx, sx); CHECK_EQ(g_czRefPub->gen, g_czGen);
+	CHECK_EQ(g_czRefPub->pix[100 * sw], 6); CHECK_EQ(g_czRefPub->pix[100 * sw + sw - 1], 8); CHECK_EQ(g_czRefPub->pix[101 * sw], 4);
+	cz_publish(0, GAME_H);                               // copied again (a panel stays up): the same one
+	CHECK_EQ(g_czRefPub->sw, sw);
+	cz_ref_save(FALSE);
+	cz_publish(0, GAME_H);
+	CHECK_EQ(g_czRefPub->sw, 0);
+
+	cz_ref_save(TRUE); cz_publish(0, GAME_H);
+	REQUIRE(g_czRefPub->sw == sw);
+	battle_draw_t keepDraw = o_battle_draw;
+	g_back = NULL; o_battle_draw = t_cz_battle_stub;     // (no frame to clear)
+	h_battle_draw(0, 0);
+	o_battle_draw = keepDraw;
+	cz_publish(0, GAME_H);
+	CHECK_EQ(g_czRefPub->sw, 0);
+	g_czRefNew = FALSE;
+	g_back = back;
+	t_county_map_end();
+}
+
+/* The zoomed-out map is drawn on every screen that keeps it. A turn's end redraws the new season once, on screen 36:
+ * drawn even straight after the last draw of the same view (that one is the old season's); with the game's sound
+ * lock taken all along, it says that it isn't drawn. Never on a painting's screen. */
+static int t_czRedraws;
+static void __cdecl t_cz_redraw_stub(void) { t_czRedraws++; }
+TEST(county_zoom_draws_the_new_season_at_once)
+{
+	Surface *back = g_back; BOOL tiles = g_hdTiles, check = g_czCheckAll;
+	void *keepRedraw = *(void **)&o_redraw_map;
+	static Surface sb; static BYTE bits[2048 * GAME_H];
+	t_county_map();
+	sb.pitch = sb.w = 2048; sb.h = GAME_H; sb.bits = bits; sb.org = 960; g_back = &sb;
+	g_hdTiles = FALSE; g_czCheckAll = FALSE;
+	*(void **)&o_redraw_map = (void *)t_cz_redraw_stub; t_czRedraws = 0;
+	MAP_STEP = 60; *(int *)0x0053f65c = 15; MAP_FIRST_COL = 20; *(int *)0x005651b8 = 30; MAP_FIRST_X = 0; *(int *)0x00553244 = 24;
+	volatile LONG *lock = (volatile LONG *)0x004d4764;
+	*lock = 0;
+	InterlockedExchange(&g_czOut, 1); InterlockedIncrement(&g_czGen);
+	REQUIRE(cz_draw());
+	CHECK_EQ(t_czRedraws, 1);
+	CHECK_EQ(*lock, 0);
+	*(BYTE *)0x004eac50 = 36;
+	CHECK(cz_draw());                                    // the new season, however soon
+	CHECK_EQ(t_czRedraws, 2);
+	*(BYTE *)0x004eac50 = 29;                            // siege preparations
+	CHECK(cz_draw());
+	CHECK_EQ(t_czRedraws, 3);
+	*(BYTE *)0x004eac50 = 8;                             // the merchant's painting
+	CHECK(!cz_draw());
+	CHECK_EQ(t_czRedraws, 3);
+	*lock = 1;                                           // the game's sound streams hold it throughout
+	*(BYTE *)0x004eac50 = 36;
+	CHECK(!cz_draw());
+	CHECK_EQ(t_czRedraws, 3);
+	*(BYTE *)0x004eac50 = 29;                            // the same view and screen as the last draw: that one stays
+	CHECK(cz_draw());
+	CHECK_EQ(t_czRedraws, 3);
+	*lock = 0;
+	*(void **)&o_redraw_map = keepRedraw;
+	g_hdTiles = tiles; g_czCheckAll = check; g_back = back; g_czPendNew = FALSE;
+	*(BYTE *)0x004eac50 = 0;
+	t_county_map_end();
+}
+
 // The game's own "Full screen" option (Options scroll, saved in lords2.inf at 0x53f228): off, the game took its
 // windowed DirectDraw path, which the patch never drew (a black window). The patch does the windowing
 // ([Display] Fullscreen), so the game always takes its full-screen path.
