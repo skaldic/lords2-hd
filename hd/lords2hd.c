@@ -7510,7 +7510,8 @@ static BOOL cz_win_spans(int sx, int sw)
 // - CZ_MAP: the map itself, the whole field.
 // - CZ_WINDOW: a window moved to the middle (window_screen).
 // - CZ_OVER: a panel the game draws over the map and leaves there, the map frozen under it: a top menu (50) and
-//   what it opens (Load 53, Save 54, Advanced 57, Sounds 66, Display 67, the two speeds 33), the yes/no box (30),
+//   what it opens (Load 53, Save 54, Advanced 57, Sounds 66, Display 67, the two speeds 33, Game Help 49, About 37),
+//   the yes/no box (30),
 //   the battle question and its result (18, 19), siege preparations (29), the treasury (9) and the other panels
 //   drawn the same way (17, 20, 21, 22, 24, 25).
 // - CZ_FADE: the end of a turn (FUN_004b0cb4, called only there): 35 fades the palette, 36 loads the season and
@@ -7525,7 +7526,7 @@ static int cz_screen(int screen)
 	case 35: case 36: return CZ_FADE;
 	case 57: // (over the map only here: with 0x4f0350 set it is over a window, window_screen)
 	case 9: case 17: case 18: case 19: case 20: case 21: case 22: case 24: case 25:
-	case 29: case 30: case 33: case 50: case 53: case 54: case 66: case 67: return CZ_OVER;
+	case 29: case 30: case 33: case 37: case 49: case 50: case 53: case 54: case 66: case 67: return CZ_OVER;
 	}
 	return CZ_NO;
 }

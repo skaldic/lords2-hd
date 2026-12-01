@@ -978,7 +978,7 @@ TEST(county_zoom_screens_that_keep_it)
 {
 	int under = *(int *)0x004f0350;
 	*(int *)0x004f0350 = 0;
-	static const BYTE over[] = { 50, 53, 54, 57, 66, 67, 33, 30, 18, 19, 29, 9, 17, 20, 21, 22, 24, 25 };
+	static const BYTE over[] = { 50, 53, 54, 57, 66, 67, 33, 30, 37, 49, 18, 19, 29, 9, 17, 20, 21, 22, 24, 25 };
 	for (int i = 0; i < (int)sizeof over; i++) CHECK_EQ(cz_screen(over[i]), CZ_OVER);
 	CHECK_EQ(cz_screen(0), CZ_MAP); CHECK_EQ(cz_screen(16), CZ_MAP);
 	CHECK_EQ(cz_screen(2), CZ_WINDOW); CHECK_EQ(cz_screen(11), CZ_WINDOW);
