@@ -8677,6 +8677,7 @@ static BOOL bc_input(void);
 static BOOL bc_key(WPARAM vk, BOOL repeat);
 static void bc_press(BOOL right);
 static BOOL bc_button(UINT msg, int x, int y);
+static void bc_sent(UINT msg, int x, int y);
 static BOOL bc_waits(void);
 static void bc_list(char *s, int n);
 static BOOL bc_char(WPARAM ch);
@@ -8896,7 +8897,8 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
 	}
-	if (n == 2 || n == 5) bc_press(n == 5);
+	if (n == 2) bc_press(FALSE);
+	bc_sent(mouse[n], fx, fy);   // Modern: the right click
 	if (n == 2) buttons |= MK_LBUTTON; else if (n == 3) buttons &= ~MK_LBUTTON;
 	if (n == 5) buttons |= MK_RBUTTON; else if (n == 6) buttons &= ~MK_RBUTTON;
 	WPARAM held = buttons | ((g_remoteMods & RMOD_SHIFT) ? MK_SHIFT : 0) | ((g_remoteMods & RMOD_CTRL) ? MK_CONTROL : 0);
@@ -8996,7 +8998,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KEYDOWN && bc_key(wp, (lp & 0x40000000) != 0)) return 0;   // Modern battle controls: Esc, 1-9, F2
 	if (msg == WM_CHAR && bc_char(wp)) return 0;                             // and its letters (WASD is off there)
 	if (msg == WM_LBUTTONDBLCLK && bc_waits()) msg = WM_LBUTTONDOWN;         // A's click soon after another: a press (the game has none for it)
-	if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) bc_press(msg == WM_RBUTTONDOWN);
+	if (msg == WM_LBUTTONDOWN) bc_press(FALSE);
 	if (msg == WM_MOUSEWHEEL && (cz_wheel(wp, lp) || wz_wheel(wp, lp))) return 0;   // the county map or a battle's field: the wheel zoom
 	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {   // the army bar's cards: theirs, not the game's (press and release)
 		int px, py, pw;
@@ -9017,6 +9019,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
+		bc_sent(msg, x, y);   // Modern: the right click
 		lp = MAKELPARAM(x, y);
 	}
 	else if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ACTIVATEAPP) {
@@ -12360,8 +12363,10 @@ static void clicklog_frame(void)
 typedef int (__cdecl *logic_steps_t)(void);
 static logic_steps_t o_logic_steps;
 static void mp_order_frame(void);
+static void bc_frame(void);
 static int __cdecl h_logic_steps(void)
 {
+	bc_frame();   // Modern's clicks (each frame, with steps or not)
 	// Old-game habit: "Exit the game?" (screen 30) does not pause a battle (its entry in the
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
@@ -15042,7 +15047,10 @@ static DWORD g_bcClickT; static int g_bcClickType;       // the last click on a 
 #define BC_LINE_MIN 3                // a right drag at least this many cells long: the groups stand along it
 static BOOL g_bcArmed;        // A was pressed: the next click on the field is an attack-move
 static BOOL g_bcTook; static int g_bcTookX, g_bcTookY;   // its left press is ours (bc_button), at this point
-static int g_bcRight;         // the right button let go: 1 no frame has seen it yet, 2 nor has one, and A's click came after it
+static int g_bcRight;         // the right button let go, for the next frame: 1 its click still to do, 2 done (or A's click replaced it)
+static int g_bcRightAge, g_bcRightX, g_bcRightY; static BOOL g_bcRightShift;   // frames since; its place and Shift
+static BOOL g_bcRightDown;    // the game got the right button's press, and no let-go since
+static BOOL g_bcLeft;         // the game got a message of the left button, and no frame has handled it yet
 #define BC_CLICK_PX (0x19 + 16)      // let go less than this from its press (in the game's px): a click, else a drag
 // Modern's letter keys (SC2's): A attack-move (then a click on the field), S stop, H hold, F hold fire on / off,
 // K skirmish on / off, L line and C column (the game's own H and V, which V still is), for every selected group.
@@ -15096,7 +15104,7 @@ static void bc_sync(void)
 	if (now && !g_bcInBattle) {
 		g_bcModern = bc_scheme();
 		g_bcLastKey = 0;
-		g_bcArmed = g_bcTook = FALSE; g_bcRight = 0;
+		g_bcArmed = g_bcTook = g_bcRightDown = g_bcLeft = FALSE; g_bcRight = 0;
 		mp_order_clear();   // no order of the last battle goes out in this one (here, not at the first step: orders
 		                    // given while the new battle is still paused at its start wait for it)
 		if (g_bcSet || g_bcModern) logf_("battle controls this battle: %s%s", g_bcModern ? "Modern" : !g_bcOk ? "Classic (Modern's hooks failed)" : "Classic",
@@ -15469,10 +15477,10 @@ static void bc_send(int g, int x, int y, int target, int fire, int formation, BY
 // The right click on the field: an order for each selected group, sent as the game sends yours (FUN_0043c634:
 // the sound and the mark once, then the order), with the group the only one selected while it gets it (an
 // attack splits a group of archers and soldiers, and the game would make every selected figure the new group).
-static void bc_command(void)
+static void bc_command_shift(BOOL queue)
 {
 	BYTE sel[0x51], after[0x51] = { 0 };
-	BOOL attack = g_bcArmed, queue = bc_shift();   // A before it: an attack-move; Shift: a waypoint after the others
+	BOOL attack = g_bcArmed;   // A before it: an attack-move; queue (Shift): a waypoint after the others
 	g_bcArmed = FALSE;
 	int n = bc_groups(sel);
 	if (!n || *(int *)0x00553c6c) return;
@@ -15513,6 +15521,7 @@ static void bc_command(void)
 	bc_apply(after, FALSE);
 	bc_select_done((unsigned)me);
 }
+static void bc_command(void) { bc_command_shift(bc_shift()); }
 // A waits for its click: the next left press on the field is ours.
 static BOOL bc_waits(void) { return g_bcArmed && bc_input(); }
 // What is under x, y (as the game gets them in a mouse message, scaled as FUN_004b191e does), then back (bc_back).
@@ -15531,7 +15540,6 @@ static void bc_back(int cx, int cy) { *(int *)0x004e65fc = cx; *(int *)0x004e65f
 // TRUE: ours (the game doesn't get it).
 static BOOL bc_button(UINT msg, int x, int y)
 {
-	if (msg == WM_RBUTTONUP) { g_bcRight = 1; return FALSE; }
 	if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONUP) return FALSE;
 	BOOL took = g_bcTook, waits = bc_waits();
 	g_bcTook = FALSE;
@@ -15700,6 +15708,48 @@ static void __cdecl h_bc_box(unsigned player, int final, int vc, int vr, int x0,
 	bc_apply(out, FALSE);
 	if (final) { bc_select_done(player); bc_log(dbl ? "double click, that kind on the screen" : "selection"); }
 }
+// A button message on its way to the game, which gets them all. A right click on the field is done here, as it is let
+// go: its place (a drag's start: where the button went down), Shift and the selection are that moment's. In the
+// game's frame (h_right_click, as for A's click above) a late frame missed it, had the cursor's latest place, or took
+// Shift as it was by then: without it, the move replaced the orders it was to come after.
+// Left to the frame: a right click while the left button is down or the game has yet to see what it did (it may
+// change the selection), one in a box (it ends it) and one off the field. The frame has its place and Shift too.
+// A press the game doesn't get (a double click's second, WM_RBUTTONDBLCLK) starts no click, as before.
+// (No check for a message window: in a battle each frame closes one left open before it reads the clicks, FUN_00472e46.)
+static void bc_sent(UINT msg, int x, int y)
+{
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) g_bcLeft = TRUE;
+	if (msg == WM_RBUTTONDBLCLK) g_bcRightDown = FALSE;
+	if (msg != WM_RBUTTONDOWN && msg != WM_RBUTTONUP) return;
+	int cx = *(int *)0x004e65fc, cy = *(int *)0x004e65f4;
+	BOOL down = g_bcRightDown;
+	g_bcRightDown = msg == WM_RBUTTONDOWN;
+	if (msg == WM_RBUTTONDOWN) {
+		if (!bc_input()) return;
+		bc_look(x, y);
+		bc_press(TRUE);
+		bc_back(cx, cy);
+		return;
+	}
+	if (!down) return;
+	g_bcRight = 1; g_bcRightAge = 0;
+	g_bcRightX = x; g_bcRightY = y; g_bcRightShift = bc_shift();
+	if (!bc_input() || SCREEN_ID != 41 || g_bcLeft || (*(BYTE *)0x004eabc2 & 1)) return;
+	bc_look(x, y);
+	if (BC_ON_FIELD) {
+		g_bcRight = 2;
+		bc_command_shift(g_bcRightShift);
+		g_bcDrag = FALSE;
+	}
+	bc_back(cx, cy);
+}
+// A frame starts (h_logic_steps): it handles the left button's messages so far (the game gets none during a frame).
+// It sees a let-go or no frame does, so g_bcRight ends with it: a later let-go is another one.
+static void bc_frame(void)
+{
+	g_bcLeft = FALSE;
+	if (g_bcRight && ++g_bcRightAge > 1) g_bcRight = 0;
+}
 // FUN_0043c57d: a left click on the ground with something selected is the Classic move order; in Modern it deselects.
 typedef int (__cdecl *bc_int_t)(void);
 static bc_int_t o_click_order, o_right_click;
@@ -15721,13 +15771,17 @@ static int __cdecl h_right_click(void)
 {
 	if (!bc_modern()) return o_right_click();
 	if (*(BYTE *)0x004e6900) {
-		BOOL old = g_bcRight == 2;   // let go before A's click, which replaced it (bc_button)
+		int was = g_bcRight, cx = *(int *)0x004e65fc, cy = *(int *)0x004e65f4, r = 1;
 		g_bcRight = 0;
-		if (old) { g_bcDrag = FALSE; return 1; }
+		if (was == 2) return 1;   // done as it was let go (bc_sent), or A's click replaced it (bc_button)
+		if (was) bc_look(g_bcRightX, g_bcRightY);   // where it was let go
+		if (BC_ON_FIELD) bc_command_shift(was ? g_bcRightShift : bc_shift());
+		else r = o_right_click();
+		g_bcDrag = FALSE;
+		if (was) bc_back(cx, cy);
+		return r;
 	}
-	if (*(BYTE *)0x004e6900 && BC_ON_FIELD) { bc_command(); g_bcDrag = FALSE; return 1; }
-	if (*(BYTE *)0x004e6900) g_bcDrag = FALSE;
-	BOOL left = *(BYTE *)0x004e6900 == 0 && *(BYTE *)0x004eafb4;
+	BOOL left = *(BYTE *)0x004eafb4;
 	if (left && BC_MP) {   // multiplayer: the game sends one man off as its message 0x42, and every PC would then make
 		// the rest of the selection a new group (FUN_00444e3f, action 0x21): the man found as it finds him, his group
 		// off on this PC only
