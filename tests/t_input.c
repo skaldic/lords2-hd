@@ -1194,6 +1194,41 @@ TEST(county_zoom_draws_the_new_season_at_once)
 	t_county_map_end();
 }
 
+/* The zoom stays on under the menus and panels, which are left where the game drew them: the real mouse must reach
+ * them there. The game's point is the same with the zoom showing as without; the zoomed-out map's own point is only
+ * kept beside it, over the map's field, for the cell under the mouse (cz_pick). Remote clicks don't come this way. */
+TEST(county_zoom_real_mouse_reaches_menus_and_panels)
+{
+	HWND hwnd = g_hwnd; int showW = g_showW, showX = g_showX; BOOL integer = g_integerScale; LONG shift = g_winShift;
+	t_county_map();
+	g_hwnd = NULL; g_showW = GAME_W + g_extra; g_showX = g_off - g_extra; g_integerScale = FALSE;
+	InterlockedExchange(&g_winShift, 0);     // (nothing is moved on these screens: present)
+	InterlockedExchange(&g_czOut, 1);
+	RECT v;
+	view_rect(&v);
+	static const BYTE screens[] = { 50, 53, 54, 57, 66, 67, 33, 30, 37, 49, 9, 18, 19, 29 };
+	int field = 0, outside = 0;
+	for (int i = 0; i < (int)sizeof screens; i++) {
+		*(BYTE *)0x004eac50 = screens[i];
+		for (int cy = v.top + 1; cy < v.bottom; cy += 7) for (int cx = v.left + 1; cx < v.right; cx += 7) {
+			int nx = cx, ny = cy, zx = cx, zy = cy;
+			g_czShowing = 0;
+			client_to_game(&nx, &ny);
+			CHECK(!g_czMouse.on);
+			g_czShowing = 1;
+			client_to_game(&zx, &zy);
+			CHECK_EQ(zx, nx); CHECK_EQ(zy, ny);
+			if (g_czMouse.on) { field++; CHECK_EQ(g_czMouse.gx, zx); CHECK_EQ(g_czMouse.gy, zy); }
+			else { outside++; CHECK(zy <= 24 || zx >= PANEL_X - 1); }   // the top bar and the side panel
+		}
+	}
+	CHECK(field > 1000); CHECK(outside > 1000);
+	g_czMouse.on = FALSE;
+	InterlockedExchange(&g_winShift, shift);
+	*(BYTE *)0x004eac50 = 0;
+	t_county_map_end();
+	g_hwnd = hwnd; g_showW = showW; g_showX = showX; g_integerScale = integer;
+}
 // The game's own "Full screen" option (Options scroll, saved in lords2.inf at 0x53f228): off, the game took its
 // windowed DirectDraw path, which the patch never drew (a black window). The patch does the windowing
 // ([Display] Fullscreen), so the game always takes its full-screen path.
