@@ -787,6 +787,8 @@ static void t_gm_one_order(int g, int cx, int cy)
 	CHECK_EQ(t_bc_orders, 1);
 	CHECK_EQ(t_bc_og[0], g); CHECK_EQ(t_bc_ox[0], cx); CHECK_EQ(t_bc_oy[0], cy);
 }
+static int t_gmLooks;   // the game's own look at what is under the cursor
+static void __cdecl t_gm_hover_counted(void) { t_gmLooks++; t_gm_hover(); }
 static int t_gmSent; static mp_order t_gmLast;   // the orders that went out to the other players, and the last one
 static BOOL t_gm_mp_send(const mp_order *o) { t_gmSent++; t_gmLast = *o; return TRUE; }
 static void __cdecl t_gm_mask(unsigned player) { (void)player; }
@@ -981,6 +983,53 @@ static void t_gm_right_clicks(void)
 	*(BYTE *)0x004eabc2 = 0; t_gm_frame();
 	CHECK_EQ(t_bc_orders, 2);
 
+	/* a double click whose first let-go was lost: its second press is none for the game, so the let-go is left to the
+	 * game's frame (the test driver has no such message) */
+	if (t_gmReal) {
+		t_gm_right_start();
+		t_gm_msg(WM_MOUSEMOVE, 100, 100); t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
+		t_gm_msg(WM_RBUTTONDBLCLK, 100, 100); t_gm_msg(WM_RBUTTONUP, 100, 100);
+		CHECK_EQ(t_bc_orders, 0);
+		t_gm_frame(); t_gm_frame();
+		t_gm_one_order(5, 3, 2);
+	}
+
+	/* a right click left to the frame, then A's click before that frame: the attack-move only, not the older move */
+	t_gm_right_start();
+	t_gm_msg(WM_MOUSEMOVE, 100, 100); t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
+	t_gm_msg(WM_MOUSEMOVE, 560, 300); t_gm_msg(WM_LBUTTONDOWN, 560, 300);
+	t_gm_msg(WM_RBUTTONUP, 100, 100);
+	CHECK_EQ(g_bcRight, 1); CHECK_EQ(t_bc_orders, 0);
+	t_gm_msg(WM_LBUTTONUP, 560, 300);
+	CHECK(bc_char('a'));
+	t_gm_button(FALSE, 300, 250);
+	t_gm_frame(); t_gm_frame();
+	t_gm_attack_at(9, 7);
+	CHECK_EQ(t_bc_orders, 0);
+
+	/* with nothing selected: no order, and no drag left behind (done as it was let go, then by the frame) */
+	for (int late = 0; late < 2; late++) {
+		BYTE none[0x51] = { 0 };
+		t_gm_right_start();
+		bc_apply(none, TRUE);
+		t_gm_msg(WM_MOUSEMOVE, 100, 100); t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
+		CHECK(g_bcDrag);
+		if (late) { t_gm_msg(WM_MOUSEMOVE, 560, 300); t_gm_msg(WM_LBUTTONDOWN, 560, 300); }
+		t_gm_msg(WM_RBUTTONUP, 100, 100);
+		if (late) { CHECK_EQ(g_bcRight, 1); t_gm_frame(); }
+		CHECK(!g_bcDrag); CHECK_EQ(t_bc_orders, 0);
+	}
+
+	/* the next battle starts with nothing of the last one's: a let-go there without a press here is no click */
+	t_gm_right_start();
+	g_bcRightDown = g_bcLeft = TRUE; g_bcRight = 1;
+	*(int *)0x0057c8fc = 0; bc_sync();
+	*(int *)0x0057c8fc = 2; bc_sync();
+	CHECK(bc_modern());
+	CHECK(!g_bcRightDown); CHECK(!g_bcLeft); CHECK_EQ(g_bcRight, 0);
+	t_gm_msg(WM_RBUTTONUP, 100, 100);
+	CHECK_EQ(t_bc_orders, 0); CHECK_EQ(g_bcRight, 0);
+
 	/* multiplayer: waiting to go out as soon as it is let go, then sent by the game's frame, once */
 	t_gm_right_start();
 	int mp = *(int *)0x00553030, paused = *(int *)0x0053f238;
@@ -1011,6 +1060,19 @@ static void t_gm_right_clicks(void)
 	CHECK_EQ(t_gmRights, 0);
 	t_gm_frame(); t_gm_frame();
 	CHECK_EQ(t_gmRights, 1); CHECK_EQ(t_gmRightX, 300); CHECK_EQ(t_bc_orders, 0);
+
+	/* outside a Modern battle (Classic, then the map) the patch doesn't look under the cursor: a battle's data isn't there */
+	for (int map = 0; map < 2; map++) {
+		int mode = *(int *)0x0052af94;
+		t_gm_start(map);
+		g_bcArmed = FALSE;
+		if (map) *(int *)0x0052af94 = 2;
+		gp_hover = t_gm_hover_counted; t_gmLooks = 0;
+		t_gm_button(TRUE, 100, 100);
+		CHECK_EQ(t_gmLooks, 0); CHECK_EQ(t_bc_orders, 0);
+		gp_hover = t_gm_hover;
+		*(int *)0x0052af94 = mode;
+	}
 }
 TEST(controls_modern_right_click_as_made_in_a_late_frame)
 {
