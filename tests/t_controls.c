@@ -586,7 +586,7 @@ static void t_gm_frame(void)   // in FUN_004b99c0's order
 	*(BYTE *)0x004e6900 = wasRight && !*right;
 	t_gm_hover();
 	*(int *)0x0053e910 = 0;   // FUN_00472e46: in a battle a message window still open is closed, before the clicks
-	if (t_gmScroll) return;
+	if (t_gmScroll || *(BYTE *)0x004eac50 == 0x1e) return;   // ("Exit the game?" has its own clicks)
 	if (t_gm_box() || h_click_order()) return;
 	if (*(BYTE *)0x004eac50 == ')') h_right_click();
 	else if (*(BYTE *)0x004e6900) *(BYTE *)0x004eac50 = ')';
@@ -787,6 +787,9 @@ static void t_gm_one_order(int g, int cx, int cy)
 	CHECK_EQ(t_bc_orders, 1);
 	CHECK_EQ(t_bc_og[0], g); CHECK_EQ(t_bc_ox[0], cx); CHECK_EQ(t_bc_oy[0], cy);
 }
+static int t_gmSent; static mp_order t_gmLast;   // the orders that went out to the other players, and the last one
+static BOOL t_gm_mp_send(const mp_order *o) { t_gmSent++; t_gmLast = *o; return TRUE; }
+static void __cdecl t_gm_mask(unsigned player) { (void)player; }
 static void t_gm_right_clicks(void)
 {
 	int xs[ORD_QMAX] = { 0 }, ys[ORD_QMAX] = { 0 };
@@ -942,6 +945,23 @@ static void t_gm_right_clicks(void)
 	t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
 	t_gm_msg(WM_RBUTTONUP, 100, 100); t_gm_frame();
 	CHECK_EQ(*(BYTE *)0x004eac50, ')'); CHECK_EQ(t_bc_orders, 0);
+	/* and one still open with the left button up: let go while "Exit the game?" was up, which puts back the screen it
+	 * opened over (FUN_0040e6f2) */
+	t_gm_right_start();
+	t_gm_msg(WM_MOUSEMOVE, 100, 100); t_gm_msg(WM_LBUTTONDOWN, 100, 100); t_gm_frame();
+	CHECK_EQ(*(BYTE *)0x004eac50, '*');
+	*(BYTE *)0x004eac50 = 0x1e;
+	t_gm_msg(WM_LBUTTONUP, 100, 100); t_gm_frame();
+	*(BYTE *)0x004eac50 = '*'; t_gm_frame();
+	CHECK_EQ(*(BYTE *)0x004eac50, '*'); CHECK_EQ(*(BYTE *)0x004eabc2 & 1, 0);
+	t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
+	CHECK(!g_bcLeft);
+	t_gm_msg(WM_RBUTTONUP, 100, 100);
+	CHECK_EQ(t_bc_orders, 0);                     // (only the screen says there is a box)
+	t_gm_frame();
+	CHECK_EQ(*(BYTE *)0x004eac50, ')');
+	t_gm_frame();
+	CHECK_EQ(t_bc_orders, 0); CHECK_EQ(g_bcRight, 0);
 
 	/* let go off the field: the game's, there, though the cursor is on the field by the frame */
 	t_gm_right_start();
@@ -960,6 +980,27 @@ static void t_gm_right_clicks(void)
 	t_gm_msg(WM_RBUTTONDOWN, 100, 100); t_gm_frame();
 	*(BYTE *)0x004eabc2 = 0; t_gm_frame();
 	CHECK_EQ(t_bc_orders, 2);
+
+	/* multiplayer: waiting to go out as soon as it is let go, then sent by the game's frame, once */
+	t_gm_right_start();
+	int mp = *(int *)0x00553030, paused = *(int *)0x0053f238;
+	mp_order_send_fn keepSend = g_mpOrderSend;
+	void (__cdecl *keepMask)(unsigned) = gp_mask;
+	gp_mask = t_gm_mask;                          // (the game's own needs its data)
+	mp_order_clear();
+	g_mpOrderSend = t_gm_mp_send; t_gmSent = 0;
+	*(int *)0x00553030 = 1; *(int *)0x0053f238 = 0;
+	t_gm_button(TRUE, 100, 100);
+	CHECK_EQ(mp_order_pending(), 1); CHECK_EQ(t_gmSent, 0);
+	t_gm_msg(WM_MOUSEMOVE, 300, 250);
+	t_gm_frame(); t_gm_frame(); t_gm_frame();
+	CHECK_EQ(t_gmSent, 1); CHECK_EQ(mp_order_pending(), 0);
+	CHECK_EQ(t_gmLast.group, 5); CHECK_EQ(t_gmLast.x, 3); CHECK_EQ(t_gmLast.y, 2);
+	CHECK_EQ(t_bc_orders, 0);                     // (never given on this PC alone)
+	*(int *)0x00553030 = mp; *(int *)0x0053f238 = paused;
+	g_mpOrderSend = keepSend;
+	gp_mask = keepMask;
+	mp_order_clear();
 
 	/* Classic: the game's own click, in its frame, where its cursor is */
 	t_gm_start(FALSE);
