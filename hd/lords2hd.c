@@ -12726,8 +12726,11 @@ static void clicklog_frame(void)
 
 // Timing=1: how many logic steps the game runs a second (FUN_004bb978 works them out from the
 // clock each frame), to check the frame limit leaves the game's own speed alone.
+// [Debug] BattleSpeed=2..16: battles run that many times the logic steps a frame (single player only), for test
+// battles: the same steps in the same order, so a seeded battle plays out the same, only sooner.
 typedef int (__cdecl *logic_steps_t)(void);
 static logic_steps_t o_logic_steps;
+static int g_battleSpeed = 1;
 static int __cdecl h_logic_steps(void)
 {
 	// Old-game habit: "Exit the game?" (screen 30) does not pause a battle (its entry in the
@@ -12735,6 +12738,7 @@ static int __cdecl h_logic_steps(void)
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
 	if (*(BYTE *)0x004eac50 == 0x1e && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) return 0;
 	int n = o_logic_steps();
+	if (g_battleSpeed > 1 && n > 0 && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) n *= g_battleSpeed;
 	g_frameSteps += n > 0 ? n : 0;
 	if (g_clickLog && n > 0) InterlockedExchangeAdd(&g_clSteps, n);
 	if (!g_timing) return n;
@@ -13602,18 +13606,20 @@ static int ai_fire_release(int g)
 // High ground for the computer's archers (Hard and Legendary, with the high ground rule on and the ground built):
 // from the point x,y it picked, the open cell within AI_HIGH_R that stands highest (the nearer the better), keeping
 // within r of px,py (an enemy to reach, or its own melee to stay behind); it moves there only for AI_HIGH_GAIN or
-// more. The same point gives the same cell, so a group doesn't wander from one think to the next. Returns the
+// more, and never closer to the enemy at ex,ey than x,y (the archers stay behind their melee, out of the enemy's
+// reach). The same point gives the same cell, so a group doesn't wander from one think to the next. Returns the
 // height gained (0: x,y as it was).
 #define AI_HIGH_R 5
 #define AI_HIGH_GAIN (HG_STEP / 2)
-static int ai_high_spot(int *x, int *y, int px, int py, int r)
+static int ai_high_spot(int *x, int *y, int px, int py, int r, int ex, int ey)
 {
 	if (!g_highGround || !g_hgValid) return 0;
 	int cx = max(1, min(78, *x)), cy = max(1, min(78, *y)), bx = cx, by = cy;
 	float base = g_hgCell[cy * 80 + cx], best = -1e9f;
+	int far0 = cheb(cx, cy, ex, ey);
 	for (int yy = max(1, cy - AI_HIGH_R); yy <= min(78, cy + AI_HIGH_R); yy++)
 		for (int xx = max(1, cx - AI_HIGH_R); xx <= min(78, cx + AI_HIGH_R); xx++) {
-			if (BCELL(xx, yy)[1] & 0xf8 || cheb(xx, yy, px, py) > r) continue;   // (stakes, water, moat, gates, castle)
+			if (BCELL(xx, yy)[1] & 0xf8 || cheb(xx, yy, px, py) > r || cheb(xx, yy, ex, ey) < far0) continue;   // (stakes, water, moat, gates, castle)
 			float sc = g_hgCell[yy * 80 + xx] - 6.0f * cheb(xx, yy, cx, cy);
 			if (sc > best) { best = sc; bx = xx; by = yy; }
 		}
@@ -13623,6 +13629,7 @@ static int ai_high_spot(int *x, int *y, int px, int py, int r)
 	return gain;
 }
 
+static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey);
 static void ai_archers_think(int g)
 {
 	ai_view v;
@@ -13643,17 +13650,23 @@ static void ai_archers_think(int g)
 	}
 	else if (v.nearFight < 999 && v.nearFight > v.range - 2) {
 		ai_toward(v.cx, v.cy, v.fx, v.fy, v.nearFight - (v.range - 2), &x, &y);
-		int hi = ai_high_spot(&x, &y, v.fx, v.fy, v.range - 2);
+		int hi = ai_high_spot(&x, &y, v.fx, v.fy, v.range - 2, v.fx, v.fy);
 		if (ai_order(g, x, y)) snprintf(what, sizeof what, "up to the fight at %d,%d (%d cells, %d of %d in range)%s", v.fx, v.fy, v.nearFight, v.inRange, v.members, hi ? ", on high ground" : "");
 	}
 	else if (v.ownMelee && !v.charging && v.enemies) {
-		ai_toward(v.omx, v.omy, v.ex, v.ey, -AI_ARCH_BEHIND, &x, &y);
-		int hi = ai_high_spot(&x, &y, v.omx, v.omy, AI_ARCH_BEHIND + 3);
-		if (cheb(x, y, v.cx, v.cy) > 2 && ai_order(g, x, y)) snprintf(what, sizeof what, "behind the melee at %d,%d%s", v.omx, v.omy, hi ? ", on high ground" : "");
+		int px, py, ex, ey, hi = 0;   // (defending a hill: its top, the melee's line in front of it; ai_hold_hill)
+		if (*(int *)0x004eea98 <= *(int *)0x0057c8b4 && ai_part(AI_MELEE) && ai_side_position(v.side, &px, &py, &ex, &ey)) {
+			if (cheb(px, py, v.cx, v.cy) > 1 && ai_order(g, px, py)) snprintf(what, sizeof what, "on the hill at %d,%d, behind its melee", px, py);
+		}
+		else {
+			ai_toward(v.omx, v.omy, v.ex, v.ey, -AI_ARCH_BEHIND, &x, &y);
+			hi = ai_high_spot(&x, &y, v.omx, v.omy, AI_ARCH_BEHIND + 3, v.ex, v.ey);
+			if (cheb(x, y, v.cx, v.cy) > 2 && ai_order(g, x, y)) snprintf(what, sizeof what, "behind the melee at %d,%d%s", v.omx, v.omy, hi ? ", on high ground" : "");
+		}
 	}
 	else if (v.enemies && v.nearAny > v.range) {
 		ai_toward(v.cx, v.cy, v.nax, v.nay, v.nearAny - (v.range - 2), &x, &y);
-		int hi = ai_high_spot(&x, &y, v.nax, v.nay, v.range - 2);
+		int hi = ai_high_spot(&x, &y, v.nax, v.nay, v.range - 2, v.nax, v.nay);
 		if (ai_order(g, x, y)) snprintf(what, sizeof what, "into range (%d), the nearest enemy %d cells away%s", v.range, v.nearAny, hi ? ", on high ground" : "");
 	}
 	if (!what[0] && freed) snprintf(what, sizeof what, "%d stand down from a target out of reach and shoot what is in range", freed);
@@ -13962,19 +13975,67 @@ static BOOL ai_centre(int side, BOOL enemy, int *x, int *y)
 	int sx = 0, sy = 0, n = 0;
 	for (int i = 1; i < 0x51; i++) {
 		BYTE *f = FIG(i);
-		if (!f[0x2c] || (enemy ? f[0x2c] == side : f[0x2c] != side) || f[0x13] || f[0x31] == 2 || f[0x12] >= 7) continue;
+		if (!f[0x2c] || (enemy ? f[0x2c] == side : f[0x2c] != side || f[0x13]) || f[0x31] == 2 || f[0x12] >= 7) continue;   // (+0x13: a human's unit)
 		sx += FIG_S(i, 0x20); sy += FIG_S(i, 0x22); n++;
 	}
 	if (!n) return FALSE;
 	*x = sx / n; *y = sy / n;
 	return TRUE;
 }
-static float ai_top_height(int x, int y)   // a 3 x 3 top's average (a single high cell is no place for an army)
+// Where the side's units can walk: open cells (no stakes, water, moat, gate or castle) joined to a cell one of
+// them stands on (a hill top or a place in the line inside a wood or across a river is no use).
+static BYTE g_aiReach[6400];
+static BOOL ai_open(int x, int y) { return x >= 1 && x <= 78 && y >= 1 && y <= 78 && !(BCELL(x, y)[1] & 0xf8); }
+static void ai_reach_build(int side)
 {
-	float h = 0;
-	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) h += g_hgCell[max(0, min(79, y + dy)) * 80 + max(0, min(79, x + dx))];
-	return h / 9;
+	static short q[6400];
+	int head = 0, tail = 0;
+	memset(g_aiReach, 0, sizeof g_aiReach);
+	for (int i = 1; i < 0x51; i++) {
+		BYTE *f = FIG(i);
+		if (f[0x2c] != side || f[0x13] || f[0x31] == 2 || f[0x12] >= 7) continue;
+		int x = FIG_S(i, 0x20), y = FIG_S(i, 0x22);
+		if (x < 0 || x > 79 || y < 0 || y > 79 || g_aiReach[y * 80 + x]) continue;
+		g_aiReach[y * 80 + x] = 1; q[tail++] = (short)(y * 80 + x);   // (its own cell, even one that carries flags)
+	}
+	while (head < tail) {
+		int u = q[head++], ux = u % 80, uy = u / 80;
+		for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+			int vx = ux + dx, vy = uy + dy;
+			if (!ai_open(vx, vy) || g_aiReach[vy * 80 + vx]) continue;
+			g_aiReach[vy * 80 + vx] = 1; q[tail++] = (short)(vy * 80 + vx);
+		}
+	}
 }
+// A 3 x 3 top's average height over the cells of it the side can stand on (a single high cell is no place for an
+// army, and the trees of a wood beside it don't count); *open gets how many of the 9 those are.
+static float ai_top_height(int x, int y, int *open)
+{
+	float h = 0, all = 0;
+	int n = 0;
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+		int c = max(0, min(79, y + dy)) * 80 + max(0, min(79, x + dx));
+		all += g_hgCell[c];
+		if (g_aiReach[c]) { h += g_hgCell[c]; n++; }
+	}
+	if (open) *open = n;
+	return n ? h / n : all / 9;
+}
+// The cell the side can reach nearest x,y (within r), else FALSE.
+static BOOL ai_reach_near(int *x, int *y, int r)
+{
+	for (int d = 0; d <= r; d++) {
+		int bx = -1, by = -1, bd = 0x7fffffff;   // (in the ring, the straightest)
+		for (int yy = *y - d; yy <= *y + d; yy++) for (int xx = *x - d; xx <= *x + d; xx++) {
+			int e = (xx - *x) * (xx - *x) + (yy - *y) * (yy - *y);
+			if (cheb(xx, yy, *x, *y) != d || xx < 1 || xx > 78 || yy < 1 || yy > 78 || !g_aiReach[yy * 80 + xx] || e >= bd) continue;
+			bd = e; bx = xx; by = yy;
+		}
+		if (bx >= 0) { *x = bx; *y = by; return TRUE; }
+	}
+	return FALSE;
+}
+#define AI_TOP_OPEN 6   // a top needs this many of its 3 x 3 cells to stand on (the archers' room)
 static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey)
 {
 	int ax, ay;
@@ -13983,19 +14044,32 @@ static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey)
 		*px = g_aiPos[side][0]; *py = g_aiPos[side][1];
 		return g_aiPosSet[side] == 1;
 	}
-	int far0 = cheb(ax, ay, *ex, *ey), bx = ax, by = ay;
-	float base = ai_top_height(ax, ay), best = -1e9f;
+	int far0 = cheb(ax, ay, *ex, *ey), bx = ax, by = ay, open;
+	ai_reach_build(side);
+	float base = ai_top_height(ax, ay, NULL), best = -1e9f;
 	for (int y = max(2, ay - AI_POS_R); y <= min(77, ay + AI_POS_R); y++)
 		for (int x = max(2, ax - AI_POS_R); x <= min(77, ax + AI_POS_R); x++) {
-			if (BCELL(x, y)[1] & 0xf8 || cheb(x, y, *ex, *ey) < far0 - AI_POS_FORWARD) continue;
-			float sc = ai_top_height(x, y) - 4.0f * cheb(x, y, ax, ay);
-			if (sc > best) { best = sc; bx = x; by = y; }
+			if (!g_aiReach[y * 80 + x] || cheb(x, y, *ex, *ey) < far0 - AI_POS_FORWARD) continue;
+			float sc = ai_top_height(x, y, &open) - 4.0f * cheb(x, y, ax, ay);
+			if (open < AI_TOP_OPEN || sc <= best) continue;
+			int lx, ly;   // (and room in front of it for the melee's line)
+			ai_toward(x, y, *ex, *ey, AI_COVER_AHEAD, &lx, &ly);
+			if (!ai_reach_near(&lx, &ly, 1)) continue;
+			best = sc; bx = x; by = y;
 		}
-	g_aiPosSet[side] = ai_top_height(bx, by) - base >= AI_HIGH_GAIN ? 1 : 2;
+	BYTE set = best > -1e9f && ai_top_height(bx, by, NULL) - base >= AI_HIGH_GAIN ? 1 : 2;
+	if (g_aiPosSet[side] == 1) {
+		// Picked again as the enemy came on: the side keeps its hill unless the new one stands AI_HIGH_GAIN above its
+		// top (from the army already on it, a pick finds nothing worth climbing, and the line would break up).
+		int hx = g_aiPos[side][0], hy = g_aiPos[side][1];
+		g_aiPos[side][2] = (short)*ex; g_aiPos[side][3] = (short)*ey;
+		if (set != 1 || ai_top_height(bx, by, NULL) < ai_top_height(hx, hy, NULL) + AI_HIGH_GAIN) { *px = hx; *py = hy; return TRUE; }
+	}
+	g_aiPosSet[side] = set;
 	g_aiPos[side][0] = (short)bx; g_aiPos[side][1] = (short)by; g_aiPos[side][2] = (short)*ex; g_aiPos[side][3] = (short)*ey;
 	if (g_blog) blog("ai %s side %d: %s (army at %d,%d, enemy at %d,%d)", kAiLevel[g_aiLevel], side,
 		g_aiPosSet[side] == 1 ? "takes the high ground" : "no high ground worth taking", ax, ay, *ex, *ey);
-	if (g_aiPosSet[side] == 1 && g_blog) blog("ai %s side %d: the hill at %d,%d, %d higher", kAiLevel[g_aiLevel], side, bx, by, (int)(ai_top_height(bx, by) - base));
+	if (g_aiPosSet[side] == 1 && g_blog) blog("ai %s side %d: the hill at %d,%d, %d higher", kAiLevel[g_aiLevel], side, bx, by, (int)(ai_top_height(bx, by, NULL) - base));
 	*px = bx; *py = by;
 	return g_aiPosSet[side] == 1;
 }
@@ -14009,6 +14083,8 @@ static BOOL ai_hold_hill(int g, int side)
 	if (l < 1) return FALSE;
 	float ux = dx / l, uy = dy / l, off = (k - (n - 1) * 0.5f) * AI_COVER_SPACING;
 	int x = (int)lrintf(px + ux * AI_COVER_AHEAD - uy * off), y = (int)lrintf(py + uy * AI_COVER_AHEAD + ux * off);
+	ai_reach_build(side);
+	if (!ai_reach_near(&x, &y, AI_COVER_SPACING - 1)) return TRUE;   // (its place in a wood or across water: it stays)
 	if (ai_order(g, x, y) && g_blog) blog("ai %s g%d %s: hold at %d,%d, in front of the hill at %d,%d (covering its archers)", kAiLevel[g_aiLevel], g,
 		ai_kind_name(GRP_B(g, 0x08)), x, y, px, py);
 	return TRUE;
@@ -14076,8 +14152,17 @@ static void ai_melee_think(int g)
 		// group, its peasants first (the user's Legendary battle).
 		int left = cheb(GRP_S(g, 0x1e), GRP_S(g, 0x20), GRP_S(g, 0x22), GRP_S(g, 0x24));
 		BOOL walking = left > AI_LEG_LEFT && ai_group_walking(g);
+		BOOL stuck = FALSE;
+		if (!walking && left > AI_LEG_LEFT && g_highGround && g_hgValid) {
+			// (with the high ground rule, after holding a hill) Stuck short of its point, in a wood or across water:
+			// its units couldn't get there, and the next point, as close to it, was never sent (ai_order: already
+			// going there), so the side's whole line waited for it. It goes to the nearest cell the side can reach.
+			ai_reach_build(side);
+			stuck = ai_reach_near(&x, &y, AI_ADVANCE_STEP);
+		}
 		if (walking && cheb(x, y, GRP_S(g, 0x22), GRP_S(g, 0x24)) <= AI_LEG_SAME) return;
 		if (!walking && d - want < AI_LEG_MIN && want > AI_CHARGE_DIST) return;
+		if (stuck) GRP_S(g, 0x22) = GRP_S(g, 0x24) = -99;   // (sent even next to the old point)
 		if (ai_order(g, x, y) && g_blog) blog("ai %s g%d %s: advance to %d,%d (%d cells from the enemy, the rearmost %d)", kAiLevel[g_aiLevel], g,
 			ai_kind_name(GRP_B(g, 0x08)), x, y, want, farthest);
 		return;
@@ -14125,16 +14210,20 @@ static void __cdecl h_ai_melee34(void)   // FUN_0048b02b: maces and swords, knig
 	ai_melee_tick(g);
 }
 
-static void __cdecl h_ai_ranged(void)   // FUN_0048a9d2, the computer archers' handler (current group 0x568458)
+static void ai_ranged_tick(int g)
 {
-	int g = *(int *)0x00568458;
-	if (!ai_part(AI_ARCHERS) || g < 1 || g > 80) { o_ai_ranged(); return; }
 	if (ai_part(AI_MELEE) && (g_btick + g) % 25 == 0) ai_rescue_wake(g);
 	if (++GRP_S(g, 0x1c) > 199 && !GRP_B(g, 0x0d)) {   // a think: every 200 steps, never with a member in melee
 		GRP_S(g, 0x1c) = 0;
 		ai_archers_think(g);
 		GRP_S(g, 0x1a)++;
 	}
+}
+static void __cdecl h_ai_ranged(void)   // FUN_0048a9d2, the computer archers' handler (current group 0x568458)
+{
+	int g = *(int *)0x00568458;
+	if (!ai_part(AI_ARCHERS) || g < 1 || g > 80) { o_ai_ranged(); return; }
+	ai_ranged_tick(g);
 }
 
 // Unit counters (Legendary, both sides, field battles). In a melee the current unit (FIG_CUR) takes its
@@ -16728,6 +16817,8 @@ static void install_game_fixes(void)
 	logf_("Mop-Up fix %s", g_fixMopUp ? "on" : "off");
 
 	g_battleLog = GetPrivateProfileIntA("Debug", "BattleLog", 0, g_iniPath);
+	g_battleSpeed = max(1, min(16, (int)GetPrivateProfileIntA("Debug", "BattleSpeed", 1, g_iniPath)));
+	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
 	g_fixEngage = GetPrivateProfileIntA("Game", "EngageFix", 1, g_iniPath) != 0 && !g_chaseHookFailed;
 	logf_("engage fix %s", g_fixEngage ? "on" : "off");

@@ -1169,21 +1169,31 @@ TEST(high_ground_archers_pick_the_hill_in_reach)
 	for (int y = 8; y <= 12; y++) for (int x = 33; x <= 35; x++) g_hgCell[y * 80 + x] = 100;   // a rise east of 30,10
 	g_hgCell[10 * 80 + 34] = 150;                              // its top
 	int x = 30, y = 10;
-	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 150);            // up the rise, still within 8 of the enemy at 40,10
-	CHECK_EQ(x, 34); CHECK_EQ(y, 10);
-	x = 30; y = 10;
-	CHECK_EQ(ai_high_spot(&x, &y, 20, 10, 12), 0);             // too far from what it has to reach: stays
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8, 40, 10), 0);      // towards the enemy at 40,10: no, it would leave its melee
 	CHECK_EQ(x, 30);
-	t_flags(33, 8, 35, 12, FL_WATER);                          // not into water
+	g_hgCell[6 * 80 + 29] = 150;                               // a knoll to the side, as far from the enemy
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 11, 40, 10), 150);
+	CHECK_EQ(x, 29); CHECK_EQ(y, 6);
+	g_hgCell[6 * 80 + 29] = 0;
+	for (int y2 = 8; y2 <= 12; y2++) for (int x2 = 33; x2 <= 35; x2++) g_hgCell[y2 * 80 + x2] = 0;
+	for (int y2 = 8; y2 <= 12; y2++) for (int x2 = 25; x2 <= 27; x2++) g_hgCell[y2 * 80 + x2] = 100;   // the rise behind it instead
+	g_hgCell[10 * 80 + 26] = 150;
 	x = 30; y = 10;
-	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 14, 40, 10), 150);   // back up the rise, still within 14 of the enemy
+	CHECK_EQ(x, 26); CHECK_EQ(y, 10);
+	x = 30; y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 20, 10, 12, 20, 10), 0);             // too far from what it has to reach: stays
+	CHECK_EQ(x, 30);
+	t_flags(25, 8, 27, 12, FL_WATER);                          // not into water
+	x = 30; y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 14, 40, 10), 0);
 	t_clear_flags();
-	for (int y2 = 8; y2 <= 12; y2++) for (int x2 = 33; x2 <= 35; x2++) g_hgCell[y2 * 80 + x2] = 40;   // a small rise: not worth it
+	for (int y2 = 8; y2 <= 12; y2++) for (int x2 = 25; x2 <= 27; x2++) g_hgCell[y2 * 80 + x2] = 40;   // a small rise: not worth it
 	x = 30; y = 10;
-	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 14, 40, 10), 0);
 	g_highGround = FALSE;                                      // the rule off: as before
-	g_hgCell[10 * 80 + 34] = 300;
-	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	g_hgCell[10 * 80 + 26] = 300;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 14, 40, 10), 0);
 	g_hgValid = FALSE;
 }
 TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
@@ -1191,7 +1201,7 @@ TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
 	g_highGround = TRUE; g_hgValid = TRUE; g_blog = 0;
 	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	for (int i = 1; i <= 4; i++) t_unit(i, 2, 20 + i, 40, 1);       // the computer's army about 22,40
-	for (int i = 5; i <= 8; i++) t_unit(i, 1, 60, 36 + i, 2);       // the enemy about 60,42
+	for (int i = 5; i <= 8; i++) { t_unit(i, 1, 60, 36 + i, 2); FIG(i)[0x13] = 1; }   // the enemy about 60,42: the player's units
 	for (int y = 39; y <= 41; y++) for (int x = 13; x <= 15; x++) g_hgCell[y * 80 + x] = 200;   // a hill behind it
 	for (int y = 39; y <= 41; y++) for (int x = 31; x <= 33; x++) g_hgCell[y * 80 + x] = 300;   // a higher one 10 cells towards the enemy
 	int px, py, ex, ey;
@@ -1205,5 +1215,37 @@ TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
 	CHECK(!ai_side_position(2, &px, &py, &ex, &ey));                 // flat: no hill worth it
 	CHECK_EQ(g_aiPosSet[2], 2);
 	g_highGround = FALSE; g_hgValid = FALSE; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
+	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
+}
+TEST(high_ground_side_takes_open_ground_not_the_wood_beside_it)
+{
+	g_highGround = TRUE; g_hgValid = TRUE; g_blog = 0;
+	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
+	for (int i = 1; i <= 4; i++) t_unit(i, 2, 20 + i, 40, 1);       // the computer's army about 22,40
+	for (int i = 5; i <= 8; i++) { t_unit(i, 1, 60, 36 + i, 2); FIG(i)[0x13] = 1; }   // the player's, about 60,42
+	for (int y = 36; y <= 44; y++) for (int x = 10; x <= 16; x++) g_hgCell[y * 80 + x] = 300;   // a wood on the high ground
+	t_flags(10, 36, 16, 44, FL_BLOCKED);
+	for (int y = 30; y <= 32; y++) for (int x = 17; x <= 19; x++) g_hgCell[y * 80 + x] = 150;   // an open knoll
+	int px, py, ex, ey;
+	REQUIRE(ai_side_position(2, &px, &py, &ex, &ey));
+	CHECK_EQ(px, 18); CHECK_EQ(py, 31);                              // the knoll: the trees are no place for archers
+	for (int i = 1; i <= 4; i++) t_unit(i, 2, 17 + i % 3, 31 + i / 3, 1);    // the army on it, the enemy coming on (picked again)
+	for (int i = 5; i <= 8; i++) { t_unit(i, 1, 40, 36 + i, 2); FIG(i)[0x13] = 1; }
+	CHECK(ai_side_position(2, &px, &py, &ex, &ey));                  // keeps its hill: from on top nothing is worth climbing
+	CHECK_EQ(px, 18); CHECK_EQ(py, 31); CHECK_EQ(g_aiPosSet[2], 1);
+	for (int i = 5; i <= 8; i++) t_unit(i, 1, 60, 36 + i, 2);        // (moved on again) a far higher top close by: it goes there
+	for (int y = 25; y <= 27; y++) for (int x = 17; x <= 19; x++) g_hgCell[y * 80 + x] = 150 + 2 * HG_STEP;
+	CHECK(ai_side_position(2, &px, &py, &ex, &ey));
+	CHECK_EQ(px, 18); CHECK_EQ(py, 26);
+	t_flags(33, 36, 40, 46, FL_BLOCKED);                             // the reach: round a wood, not into it
+	t_flags(50, 10, 54, 10, FL_BLOCKED); t_flags(50, 14, 54, 14, FL_BLOCKED); t_flags(50, 10, 50, 14, FL_BLOCKED); t_flags(54, 10, 54, 14, FL_BLOCKED);
+	ai_reach_build(2);
+	CHECK(g_aiReach[40 * 80 + 30]); CHECK(!g_aiReach[40 * 80 + 36]); CHECK(!g_aiReach[12 * 80 + 52]);   // (52,12: walled in)
+	int x = 36, y = 41;
+	REQUIRE(ai_reach_near(&x, &y, 4));
+	CHECK_EQ(x, 32); CHECK_EQ(y, 41);                                // the line's place in the wood: its edge
+	x = 52; y = 12;
+	CHECK(!ai_reach_near(&x, &y, 1));
+	g_highGround = FALSE; g_hgValid = FALSE; memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
 	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
 }
