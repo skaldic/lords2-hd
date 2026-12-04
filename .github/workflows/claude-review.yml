@@ -39,7 +39,7 @@ jobs:
           if [ -n "$TOKEN" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
           else echo "::notice::CLAUDE_CODE_OAUTH_TOKEN is not set, skipping the Claude review"; fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.token.outputs.ok == 'true'
         with:
           fetch-depth: 1

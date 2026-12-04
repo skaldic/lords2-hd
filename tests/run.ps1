@@ -35,6 +35,12 @@ Build-Part "the host" @('-O2', '-Wall', '-o', "$out\l2hd_tests.exe", "$PSScriptR
     '-Wl,--image-base,0x300000', '-Wl,--disable-dynamicbase')
 # The packer, as tools\make_pak.ps1 builds it (the pack tests run it).
 Build-Part "l2pak" @('-O2', '-Wall', '-o', "$out\l2pak.exe", "$PSScriptRoot\..\tools\l2pak.c")
+# A DLL that needs another DLL from its own folder (the Run as administrator test loads it, as Steam's DLLs).
+New-Item -ItemType Directory -Force "$out\dlls" | Out-Null
+Build-Part "l2hd_dep.dll" @('-O2', '-Wall', '-shared', '-o', "$out\dlls\l2hd_dep.dll", "$PSScriptRoot\dll_dep.c",
+    "-Wl,--out-implib,$out\l2hd_dep.a")
+Build-Part "l2hd_needs_dep.dll" @('-O2', '-Wall', '-shared', '-DNEEDS_DEP', '-o', "$out\dlls\l2hd_needs_dep.dll",
+    "$PSScriptRoot\dll_dep.c", "$out\l2hd_dep.a")
 # The patch's source with the tests, at the release build's optimisation.
 Build-Part "the tests" @('-O2', '-Wall', '-Wno-unused-function', '-shared', '-o', "$out\l2hd_tests.dll", "$PSScriptRoot\tests.c",
     '-luser32', '-lgdi32', '-lwinmm', '-lole32', '-lmfuuid', '-lwindowscodecs', '-luuid', '-lshell32')

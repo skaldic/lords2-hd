@@ -159,6 +159,11 @@ static BOOL g_letters;   // [Display] Letters: fresh diplomatic letters (h_edit_
 static BOOL g_armyPanel; // [Display] ArmyPanel: the selected army's scroll (army_panel_keep)
 static BOOL g_resounded; // [Display] Resounded: the restored voices (Lords2Resounded) instead of the game's (h_mmioOpenA)
 static BOOL g_cycleOn;   // [Display] CycleKeys: , and . cycle counties and armies (cycle_key)
+static BOOL g_qtyOn = TRUE;   // [Display] QuantityKeys: typed numbers and Shift/Ctrl clicks on the game's quantity arrows (qty_key)
+static void qty_fields_draw(DWORD *px, int pw, int dx);
+static BOOL qty_key(int vk, BOOL shift, BOOL ctrl);
+static BOOL qty_blink_due(DWORD now);
+static BOOL qty_mouse(UINT msg, int x, int y);
 static BOOL cycle_key(int dir);
 static int army_cell(int id);
 static int cycle_button_at(int x, int y);
@@ -176,6 +181,8 @@ static int g_fsrFinal;
 static float g_rcasSharp;
 static int g_gpuWanted;         // [Display] Renderer: gpu (1, gpu_present) or cpu (0), as this session started
 static BOOL g_gpuWantedSet;     // the F10 Drawing line, saved for the next start
+static BOOL g_runAsAdmin, g_runAsAdminSet; // [Display] RunAsAdmin (run_as_admin.h): as the game started, and the F10 System line
+static BOOL g_daNoWrite;        // run_as_admin.h: Steam's copy started as administrator in a folder the player can't write to
 static int g_repeatOn;          // [Display] RepeatFrames: refreshes with nothing new get the last picture again (gpu_repeat)
 static int g_monClockOn;        // [Display] MonitorClock: the pacing follows the refreshes of the game's own monitor (vclock)
 static BOOL gpu_drawing(void);  // the GPU draws the window (or is about to try)
@@ -245,9 +252,11 @@ static void read_settings(void)
 	g_wasdOn = GetPrivateProfileIntA("Display", "WASD", 1, g_iniPath) != 0;
 	g_letters = GetPrivateProfileIntA("Display", "Letters", 1, g_iniPath) != 0;
 	g_cycleOn = GetPrivateProfileIntA("Display", "CycleKeys", 1, g_iniPath) != 0;
+	g_qtyOn = GetPrivateProfileIntA("Display", "QuantityKeys", 1, g_iniPath) != 0;
 	g_arrowsOn = GetPrivateProfileIntA("Display", "ArrowKeys", 1, g_iniPath) != 0;
 	g_armyPanel = GetPrivateProfileIntA("Display", "ArmyPanel", 1, g_iniPath) != 0;
 	g_resounded = GetPrivateProfileIntA("Display", "Resounded", 1, g_iniPath) != 0;
+	g_runAsAdmin = g_runAsAdminSet = GetPrivateProfileIntA("Display", "RunAsAdmin", 1, g_iniPath) != 0;
 	GetPrivateProfileStringA("Display", "Renderer", "gpu", s, sizeof s, g_iniPath);
 	g_gpuWanted = g_gpuWantedSet = lstrcmpiA(s, "cpu") != 0;
 	g_repeatOn = GetPrivateProfileIntA("Display", "RepeatFrames", 1, g_iniPath) != 0;
@@ -2119,10 +2128,36 @@ static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
 static struct { BOOL on; int x, y, gx, gy; } g_czMouse;   // the mouse over it: its point there, and the game's x, y for it (client_to_game)
+// The wide map (normal view) as the game last redrew it while zoomed out, before anything was drawn over it:
+// what differs from it in a later frame is what lies over the map (cz_over_find). Two of them: the one being
+// saved and the one whose frame is on the screen surface (cz_publish; read under g_lock).
+typedef struct {
+	BYTE pix[MAX_W * GAME_H];   // sw wide
+	int sx, sw;                 // the frame's columns it is of (sw 0: none)
+	LONG gen;                   // g_czGen when saved
+} cz_ref;
+static cz_ref g_czRefs[2];
+static cz_ref *g_czRefPend = &g_czRefs[0], *g_czRefPub = &g_czRefs[1];
+static BOOL g_czRefNew;             // (game thread) g_czRefPend is saved, its frame not copied yet
+// (The game thread, after its redraw.) drawn: cz_draw drew that map too; FALSE: there is none to compare with.
+static void cz_ref_save(BOOL drawn)
+{
+	if (!g_czOut) return;
+	cz_ref *r = g_czRefPend;
+	int sx = g_off - g_extra, sw = GAME_W + g_extra;
+	r->sw = 0;
+	if (drawn && g_back && sx >= 0 && sw <= MAX_W && sx + sw <= g_back->w) {
+		for (int y = 24; y < GAME_H; y++) memcpy(r->pix + y * sw, g_back->bits + y * g_back->pitch + sx, sw);
+		r->sx = sx; r->sw = sw; r->gen = g_czGen;
+	}
+	g_czRefNew = TRUE;
+}
 // The copy of rows y0..y1 of g_back to the screen surface (g_lock held): its map's zoomed-out picture goes with it.
 static void cz_publish(int y0, int y1)
 {
-	if (!g_czPendNew || y1 <= 24 || y0 >= GAME_H) return;
+	if (y1 <= 24 || y0 >= GAME_H) return;
+	if (g_czRefNew) { cz_ref *r = g_czRefPub; g_czRefPub = g_czRefPend; g_czRefPend = r; g_czRefNew = FALSE; }
+	if (!g_czPendNew) return;
 	cz_buf *t = g_czReady; g_czReady = g_czPend; g_czPend = t;
 	g_czLastPub = g_czReady;
 	if (g_czReady->changed) InterlockedExchange(&g_czReadyChanged, 1);
@@ -4490,7 +4525,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 14
+#define MENU_TABS 15
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5137,7 +5172,7 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_DARKTOWN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
+	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
 	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -5150,22 +5185,23 @@ static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LA
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
 static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_LAST; }
 #define MENU_ROWS 8 // the most rows a tab has: the panel's height
-// Three panels share the tabs: F10's, the patch's own settings (tabs 0 to 2); F9's, the battle settings (TAB_BATTLES to
+// Three panels share the tabs: F10's, the patch's own settings (tabs 0 to TAB_SYSTEM); F9's, the battle settings (TAB_BATTLES to
 // TAB_CONTROLS; also the link on the HD panel and HD > Battles on the menu bar); and the Jen With a B's Mods panel (F11,
 // Mods > Mod Menu on the menu bar, or the link on Quality of life while Jen With a B's Mods is on), with its mods in
 // the groups of Jen's Mod Menu - Game, Economy, Building and Unit Mods - and its fixes (MODS_TAB0 on).
-#define TAB_BATTLES 3
-#define TAB_BSCREEN 4
-#define TAB_MOVEMENT 5
-#define TAB_CONTROLS 6   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
-#define MODS_TAB0 7
-#define TAB_GAME 7
-#define TAB_ECONOMY 8
-#define TAB_BUILDINGS 9
-#define TAB_UNITS 10
-#define TAB_STATS 11
-#define TAB_COSTS 12
-#define TAB_FIXES 13
+#define TAB_SYSTEM 3     // F10's last: Run as administrator, with why (kSystemNote)
+#define TAB_BATTLES 4
+#define TAB_BSCREEN 5
+#define TAB_MOVEMENT 6
+#define TAB_CONTROLS 7   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
+#define MODS_TAB0 8
+#define TAB_GAME 8
+#define TAB_ECONOMY 9
+#define TAB_BUILDINGS 10
+#define TAB_UNITS 11
+#define TAB_STATS 12
+#define TAB_COSTS 13
+#define TAB_FIXES 14
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5173,12 +5209,13 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 #define PANEL_BATTLE 2
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
-static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "Battles", "Battle screen",
+static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
 	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
+	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
 	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
 	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
@@ -5279,6 +5316,8 @@ static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= 
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
+// Run as administrator Off, in a game no restart can apply it to (g_daNoWrite): the System tab says why.
+static BOOL menu_system_cant_apply(void) { return !g_runAsAdminSet && g_daNoWrite; }
 static void menu_value(int i, char *v, int n, BOOL *restart)
 {
 	*restart = FALSE;
@@ -5305,6 +5344,10 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_ARMY: snprintf(v, n, "%s", g_armyPanel ? "On" : "Off"); break;
 	case M_LETTERS: snprintf(v, n, "%s", g_letters ? "On" : "Off"); break;
 	case M_RESOUND: snprintf(v, n, "%s", g_resounded ? "On" : "Off"); break;
+	case M_RUNASADMIN:
+		snprintf(v, n, "%s", g_runAsAdminSet ? "On" : menu_system_cant_apply() ? "Off (can't apply here)" : "Off");
+		*restart = g_runAsAdminSet != g_runAsAdmin && !menu_system_cant_apply();
+		break;
 	case M_RENDERER: // a restart: once the GPU has drawn into the window, Windows no longer shows the CPU's drawing there
 		snprintf(v, n, "%s", g_gpuWantedSet ? (g_gpuWanted && !gpu_drawing() ? "Graphics card (failed)" : "Graphics card") : "Processor");
 		*restart = g_gpuWantedSet != g_gpuWanted;
@@ -5354,10 +5397,30 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
 	}
 }
+// An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
+static BOOL menu_value_shown(int i, char *v, int n)
+{
+	BOOL restart;
+	menu_value(i, v, n, &restart);
+	if (restart) strncat(v, " (restart to apply)", n - strlen(v) - 1);
+	return restart;
+}
+// Under the System tab's row: why it matters.
+static const char *const kSystemNote[] = {   // (the scroll's lines: 50 letters at most, or they touch its edges)
+	"Running as administrator can be insecure,",
+	"especially in multiplayer games. You might still",
+	"be prompted by UAC if this is disabled." };
+#define SYSTEM_NOTE_LINES ((int)(sizeof kSystemNote / sizeof *kSystemNote))
+static const char *const kSystemNoWrite[] = {   // and after it, when Off can't apply (menu_system_cant_apply)
+	"Windows doesn't let your account write to the",
+	"game's folder, so the game can't restart as you:",
+	"it runs as administrator." };
+#define SYSTEM_NOWRITE_LINES ((int)(sizeof kSystemNoWrite / sizeof *kSystemNoWrite))
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center", "Army bar", "Strength gauge", "Battle report",
+	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
+	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
@@ -5425,6 +5488,7 @@ static void resound_sample(void)
 	case M_ARMY: g_armyPanel = !g_armyPanel; ini_set("Display", "ArmyPanel", g_armyPanel); break;
 	case M_LETTERS: g_letters = !g_letters; ini_set("Display", "Letters", g_letters); break;
 	case M_RESOUND: g_resounded = !g_resounded; ini_set("Display", "Resounded", g_resounded); resound_sample(); break;
+	case M_RUNASADMIN: g_runAsAdminSet = !g_runAsAdminSet; ini_set("Display", "RunAsAdmin", g_runAsAdminSet); break;
 	case M_RENDERER:
 		g_gpuWantedSet = !g_gpuWantedSet;
 		WritePrivateProfileStringA("Display", "Renderer", g_gpuWantedSet ? "gpu" : "cpu", g_iniPath);
@@ -5695,13 +5759,12 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		RECT row = { bx + pad / 2, y, bx + bw - pad / 2, y + rowH };
 		if (i == g_menuSel) FillRect(dc, &row, hi);
 		SetRect(&g_menuRowW[i], ox + row.left, oy + row.top, ox + row.right, oy + row.bottom);
-		char v[64]; BOOL restart;
-		menu_value(item, v, sizeof v, &restart);
+		char v[96];
+		BOOL restart = menu_value_shown(item, v, sizeof v);
 		SelectObject(dc, font);
 		SetTextColor(dc, RGB(40, 24, 10));
 		RECT a = { bx + pad, y, bx + pad + labelW, y + rowH };
 		DrawTextA(dc, kMenuLabel[item], -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		if (restart) strncat(v, "  (restart)", sizeof v - strlen(v) - 1);
 		SetTextColor(dc, restart ? RGB(150, 60, 20) : RGB(20, 60, 20));
 		RECT b = { bx + pad + labelW, y, bx + bw - pad, y + rowH };
 		DrawTextA(dc, v, -1, &b, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -5712,6 +5775,22 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		}
 	}
 	SetRectEmpty(&g_helpBtnW[0]); SetRectEmpty(&g_helpBtnW[1]);
+	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its one row: why (one paragraph, rows 2 to 4)
+		char note[400] = "";
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNote[k]); }
+		int top = ty + th + rowH / 2 + rowH;
+		RECT r = { bx + pad, top, bx + bw - pad, top + rowH * 3 };
+		SelectObject(dc, small);
+		SetTextColor(dc, RGB(80, 56, 30));
+		DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
+		if (menu_system_cant_apply()) { // rows 5 to 7: why Off does nothing here
+			note[0] = 0;
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNoWrite[k]); }
+			OffsetRect(&r, 0, rowH * 3);
+			SetTextColor(dc, RGB(150, 60, 20));
+			DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
+		}
+	}
 	if (g_menuTab == TAB_CONTROLS) { // a page of Modern's controls, as the rows, and the way to the others
 		int top = ty + th + rowH / 2, kw = 0;
 		SelectObject(dc, font);
@@ -5756,11 +5835,11 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == 3 || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
-			: g_menuTab == 3 ? "* after a restart; the fixes from the next battle, off in multiplayer games"
+			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -7480,6 +7559,103 @@ static BOOL cz_win_spans(int sx, int sw)
 	}
 	return TRUE;
 }
+// What the zoomed-out county map does on each screen. One list for the draw (cz_draw) and the picture (present):
+// - CZ_MAP: the map itself, the whole field.
+// - CZ_WINDOW: a window moved to the middle (window_screen).
+// - CZ_OVER: a panel the game draws over the map and leaves there, the map frozen under it: a top menu (50) and
+//   what it opens (Load 53, Save 54, Advanced 57, Sounds 66, Display 67, the two speeds 33, Game Help 49, About 37),
+//   the yes/no box (30),
+//   the battle question and its result (18, 19), siege preparations (29), the treasury (9) and the other panels
+//   drawn the same way (17, 20, 21, 22, 24, 25).
+// - CZ_FADE: the end of a turn (FUN_004b0cb4, called only there): 35 fades the palette, 36 loads the season and
+//   redraws the map once. The map itself, as just before.
+// - CZ_NO: everything else (the paintings, the battles): never zoomed out.
+enum { CZ_NO, CZ_MAP, CZ_WINDOW, CZ_OVER, CZ_FADE };
+static int cz_screen(int screen)
+{
+	if (map_screen(screen)) return CZ_MAP;
+	if (window_screen(screen)) return CZ_WINDOW;
+	switch (screen) {
+	case 35: case 36: return CZ_FADE;
+	case 57: // (over the map only here: with 0x4f0350 set it is over a window, window_screen)
+	case 9: case 17: case 18: case 19: case 20: case 21: case 22: case 24: case 25:
+	case 29: case 30: case 33: case 37: case 49: case 50: case 53: case 54: case 66: case 67: return CZ_OVER;
+	}
+	return CZ_NO;
+}
+// The zoomed-out map shows: kind (cz_screen), a message is up and its scroll is found (msg_spans_end), the
+// reference (g_czRefPub) is of this frame, the map kept under the window (g_snap8) is of this width.
+static BOOL cz_shows(int kind, BOOL msgUp, BOOL msgSpans, BOOL ref, BOOL snap)
+{
+	if (kind == CZ_OVER) return ref;   // (with a message up too: its scroll is found like the panel)
+	if (msgUp) return msgSpans;
+	if (kind == CZ_FADE) return ref;
+	if (kind == CZ_WINDOW) return snap || ref;
+	return kind == CZ_MAP;
+}
+// What lies over the map in the frame (g_frame8): what differs from the reference ref. A menu stays up beside the
+// window it opens, so there can be several shapes: what differs in 8 x 8 blocks that touch is one shape, and each
+// row of it is filled from its first to its last such pixel (parchment the colour of the map behind it, or black
+// over unexplored black, leaves no hole). 1 in g_czOver: left as the game drew it. Nothing differing is fine (the
+// menu isn't drawn yet). FALSE: most of the field differs, so the map moved or isn't what is behind.
+#define CZ_BL 8
+static BYTE g_czOver[MAX_W * GAME_H];
+static BOOL cz_over_find(const BYTE *ref, int sx, int sw)
+{
+	enum { BW = MAX_W / CZ_BL + 1, BH = (GAME_H - 24 + CZ_BL - 1) / CZ_BL, IDS = 64 };
+	static BYTE mark[BH][BW];   // 0 nothing, 1 differs, 2 + id of its shape
+	static short stack[BH * BW][2];
+	int x1 = min(g_off - sx + PANEL_X, sw), diff = 0, ids = 0;   // (the map's field: frame columns 0 .. x1)
+	if (x1 <= 0) return FALSE;
+	memset(mark, 0, sizeof mark);
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw;
+		BYTE *m = mark[(y - 24) / CZ_BL];
+		if (!memcmp(a, b, x1)) continue;
+		for (int x = 0; x < x1; x++) if (a[x] != b[x]) { diff++; m[x / CZ_BL] = 1; }
+	}
+	if (diff > x1 * (GAME_H - 24) / 4 * 3) return FALSE;
+	for (int by = 0; by < BH; by++) for (int bx = 0; bx < BW; bx++) {
+		if (mark[by][bx] != 1) continue;
+		int id = min(ids, IDS - 1), n = 0;
+		ids++;
+		mark[by][bx] = (BYTE)(2 + id);
+		stack[n][0] = (short)bx; stack[n++][1] = (short)by;
+		while (n) {
+			int cx = stack[--n][0], cy = stack[n][1];
+			for (int ny = max(0, cy - 1); ny <= min(BH - 1, cy + 1); ny++)
+				for (int nx = max(0, cx - 1); nx <= min(BW - 1, cx + 1); nx++)
+					if (mark[ny][nx] == 1) { mark[ny][nx] = (BYTE)(2 + id); stack[n][0] = (short)nx; stack[n++][1] = (short)ny; }
+		}
+	}
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw, *m = mark[(y - 24) / CZ_BL];
+		BYTE *o = g_czOver + y * sw;
+		int lo[IDS], hi[IDS];
+		memset(o, 0, sw);
+		if (!memcmp(a, b, x1)) continue;
+		for (int i = 0; i < IDS; i++) lo[i] = -1;
+		for (int x = 0; x < x1; x++) {
+			if (a[x] == b[x]) continue;
+			int id = m[x / CZ_BL] - 2;
+			if (id == IDS - 1) { o[x] = 1; continue; }   // (more shapes than counted: these not filled)
+			if (lo[id] < 0) lo[id] = x;
+			hi[id] = x + 1;
+		}
+		for (int i = 0; i < IDS; i++) if (lo[i] >= 0) memset(o + lo[i], 1, hi[i] - lo[i]);
+	}
+	return TRUE;
+}
+// The screen's palette is the map's (g_tilePal): a turn's end fades all but the first and last ten entries. The
+// zoomed-out map's HD art is already in the map's colours, so in a fade its own pixels are shown, which fade.
+static BOOL cz_map_pal(const PALETTEENTRY *pal)
+{
+	int other = 0;
+	for (int i = 10; i < 246; i++)
+		other += pal[i].peRed >> 2 != g_tilePal[i * 3] || pal[i].peGreen >> 2 != g_tilePal[i * 3 + 1] || pal[i].peBlue >> 2 != g_tilePal[i * 3 + 2];
+	return other <= 32;
+}
+static BOOL g_czHdPal = TRUE;   // (presenter) cz_map_pal of this picture's palette
 // A message from the game's queue over the zoomed-out county map (an envoy's letter, an event, a report): every
 // frame the game redraws the map under it, then the scroll (h_redraw_map, then draw_msg). What the scroll's draw
 // changes is the scroll, so each row's span of that change (frame columns g_msgA[y] .. g_msgB[y] of the wide map,
@@ -7587,7 +7763,7 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	x0 = max(0, x0); x1 = min(x1, cz->w);
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
-	const DWORD *h = g_showTiles && cz->hd ? cz->hd + y * cz->w : NULL;
+	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -7598,6 +7774,19 @@ static void cz_field(const cz_buf *cz, int sw, BOOL win)
 		int a = win ? 2 * g_czWinA[Y / 2] : 0, b = win ? 2 * g_czWinB[Y / 2] : 0;
 		if (a < b) { cz_span(cz, sw, Y, 0, a); cz_span(cz, sw, Y, b, cz->w); }
 		else cz_span(cz, sw, Y, 0, cz->w);
+	}
+}
+// The same round what cz_over_find found: its pixels are left as the game drew them.
+static void cz_field_over(const cz_buf *cz, int sw)
+{
+	for (int Y = 48; Y < 48 + cz->h && Y < 2 * GAME_H; Y++) {
+		const BYTE *o = g_czOver + Y / 2 * sw;
+		for (int x = 0; x < sw && 2 * x < cz->w; ) {
+			int a = x;
+			while (x < sw && !o[x]) x++;
+			if (x > a) cz_span(cz, sw, Y, 2 * a, 2 * x);
+			while (x < sw && o[x]) x++;
+		}
 	}
 }
 
@@ -7671,8 +7860,14 @@ static BOOL present(void)
 	BOOL czNew = czTake && InterlockedExchange(&g_czReadyChanged, 0) != 0;   // (a picture like the last forces nothing)
 	if (czTake) { cz_buf *t = g_czShown; g_czShown = g_czReady; g_czReady = t; }
 	// A message over the map: where its scroll is (msg_spans_end), for cz_field to leave it.
-	BOOL msgUp = map_message_up(), msgSpans = msgUp && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
+	// (Under a menu or another panel, CZ_OVER, the scroll is one of the shapes cz_over_find finds.)
+	int czKind = cz_screen(screen);
+	BOOL msgUp = map_message_up(), msgSpans = msgUp && czKind != CZ_OVER && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
 	if (msgSpans) { memcpy(g_czWinA, g_msgA, sizeof g_czWinA); memcpy(g_czWinB, g_msgB, sizeof g_czWinB); }
+	// The map as redrawn for this frame (g_czRefPub), kept for cz_over_find.
+	static BYTE czRefPix[MAX_W * GAME_H];
+	BOOL czRef = g_czOut && czKind >= CZ_WINDOW && !IN_BATTLE_NOW() && g_czRefPub->sw == sw && g_czRefPub->sx == sx && g_czRefPub->gen == g_czGen;
+	if (czRef && czKind != CZ_FADE) memcpy(czRefPix, g_czRefPub->pix, sw * GAME_H);
 	LeaveCriticalSection(&g_lock);
 	// The county map zoomed out: its own picture takes the map's field (cz_field).
 	const cz_buf *cz = g_czShown;
@@ -7680,7 +7875,8 @@ static BOOL present(void)
 	// stays as the game drew it, moved to the middle as ever, the zoomed-out map round it. czWin below.)
 	// (A message from the game's queue over the map: its scroll as the game drew it, the zoomed-out map round it;
 	// the normal view while it is up when the scroll wasn't found, so it always shows.)
-	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && (!msgUp || msgSpans) && (map_screen(screen) || msgSpans || (window_screen(screen) && g_snapW == sw)) &&
+	// (A menu, a question or another panel over the map, and the end of a turn: cz_screen.)
+	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && cz_shows(czKind, msgUp, msgSpans, czRef, g_snapW == sw) &&
 		g_wideScreen && MAP_ZOOM_NOW() == 0 && cz->sw == sw && cz->w <= 2 * sw && g_scale == SCALE_SMOOTH;
 	InterlockedExchange(&g_czShowing, czOn);
 	static BOOL czWas;
@@ -7759,20 +7955,28 @@ static BOOL present(void)
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
-		BOOL czWin = czOn && (msgSpans || !map_screen(screen));
-		if (czWin && !msgSpans && !cz_win_spans(sx, sw)) { czOn = czWin = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		// (A panel, or a window not found against the kept map: found against the reference, and left in its place.)
+		BOOL czWin = czOn && (msgSpans || (czKind == CZ_WINDOW && g_snapW == sw && cz_win_spans(sx, sw)));
+		BOOL czOver = czOn && !czWin && (czKind == CZ_OVER || czKind == CZ_WINDOW);
+		if (czOver && !(czRef && cz_over_find(czRefPix, sx, sw))) { czOn = czOver = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		g_czHdPal = cz_map_pal(pal);
 		scroll_overlays_catch(sx, sw);
-		if (czOn) cz_field(cz, sw, czWin);
+		if (czOver) cz_field_over(cz, sw);
+		else if (czOn) cz_field(cz, sw, czWin);
 		scroll_overlays_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
-		if (g_wideScreen && !(czOn && (map_screen(screen) || msgSpans))) window_shift(screen, sx, sw, czOn ? cz : NULL);
+		if (g_wideScreen && !(czOn && (czKind != CZ_WINDOW || msgSpans || czOver))) window_shift(screen, sx, sw, czOn ? cz : NULL);
 		else InterlockedExchange(&g_winShift, 0);
 		room = room && g_room.on && g_hdPic.on && !g_hdPic.gone && g_showScreens;
 		if (room) room_compose(pal, roomW);
+		// (after the window moved, and on the picture shown: the room's keeps the game's pixels only where the game
+		// drew over its painting, with the game's columns from extra / 2 above its bar, room_col)
+		if (room) qty_fields_draw(g_room.out, roomW, g_room.extra / 2);
+		else qty_fields_draw(g_frame2x, sw, g_off - sx - g_winShift);
 		LeaveCriticalSection(&g_lock);
 		// Below 4x, as at 1080p (2.25x), a plain stretch of the 2x frame drops rows and columns
 		// unevenly: use GDI's smooth mode, affordable at those sizes. Larger stays fast.
@@ -7891,8 +8095,9 @@ static DWORD WINAPI presenter(void *unused)
 		double nowMs = perf_now();
 		BOOL statsOnly = !repeatCap && !dirty && !bench && g_statsOn && nowMs - g_perf.lastShown > 250 && nowMs - lastStats > 250;
 		if (statsOnly) lastStats = nowMs;
-		if (bench || statsOnly) InterlockedExchange(&g_forcePresent, 1);
-		if (!dirty && !bench && !statsOnly && !g_dumpPalettes && !g_waveActive) continue; // DumpPalettes: lets a palette that stays put be logged
+		BOOL qtyBlink = !dirty && qty_blink_due(GetTickCount());   // a quantity field's caret blinking on a still screen
+		if (bench || statsOnly || qtyBlink) InterlockedExchange(&g_forcePresent, 1);
+		if (!dirty && !bench && !statsOnly && !qtyBlink && !g_dumpPalettes && !g_waveActive) continue; // DumpPalettes: lets a palette that stays put be logged
 		// A picture for the shore waves alone, while the game has a finished frame on its way (it copies it
 		// within 2 ms of being allowed, pending_copy): that frame is waited for, or it reached the screen a
 		// refresh late (a scrolling map).
@@ -8850,6 +9055,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
+		if (qty_key((int)wp, FALSE, FALSE)) return 0;   // (as window_proc)
 		if (bc_key(wp, FALSE)) return 0;
 		CallWindowProcA(g_gameProc, hwnd, WM_KEYDOWN, wp, 1);
 		return CallWindowProcA(g_gameProc, hwnd, WM_KEYUP, wp, 0xC0000001);
@@ -8896,6 +9102,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
+		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
 	}
 	if (n == 2) bc_press(FALSE);
 	bc_sent(mouse[n], fx, fy);   // Modern: the right click
@@ -8951,6 +9158,703 @@ static BOOL keep_running(void)
 	return sessionOpen && sessionOpen();
 }
 
+// ---------------------------------------------------------------------------------------------
+// Quantity selectors: the game's up/down arrows (the merchant's quantity, the armoury's men for a weapon, splitting
+// an army, supplies, a gift of gold, tax, rations, siege engines, a custom battle's troops) take a typed number, in a
+// box on the number they show (not the rations: a word), or a Shift/Ctrl click. The value only ever moves through the game's own arrow functions, so its limits, prices, sounds
+// and multiplayer messages stay the game's.
+
+// Clicks an arrow (step, towards dir +1 or -1) until read gives target, or the nearest value the arrow reaches when
+// it moves more than one at a time; stops where a click changes nothing (the game's limit), or after maxSteps.
+static int qty_step_to(int target, int (*read)(void *), void (*step)(void *, int), void *ctx, int maxSteps)
+{
+	int v = read(ctx);
+	for (int n = 0; n < maxSteps && v != target; n++) {
+		int dir = target > v ? 1 : -1;
+		step(ctx, dir);
+		int w = read(ctx);
+		if (w == v) break;
+		if ((w - target) * dir > 0) {   // past it: one click back if that was nearer
+			if (abs(w - target) > abs(v - target)) { step(ctx, -dir); w = read(ctx); }
+			return w;
+		}
+		v = w;
+	}
+	return v;
+}
+
+// The number being typed, edited as in a text box: up to 7 digits, a minus only first (selling at the merchant); the
+// caret, and the selection from anchor to caret.
+typedef struct { char s[9]; int n, caret, anchor; } QtyBuf;
+enum { QE_LEFT = 1, QE_RIGHT, QE_HOME, QE_END, QE_WORD_LEFT, QE_WORD_RIGHT, QE_BACK, QE_DEL, QE_WORD_BACK, QE_WORD_DEL, QE_ALL };
+static void qty_buf_set(QtyBuf *b, const char *s)   // the text, the caret at its end
+{
+	lstrcpynA(b->s, s, sizeof b->s);
+	b->n = lstrlenA(b->s);
+	b->caret = b->anchor = b->n;
+}
+static void qty_buf_sel(const QtyBuf *b, int *a, int *z) { *a = min(b->caret, b->anchor); *z = max(b->caret, b->anchor); }
+static void qty_buf_cut(QtyBuf *b, int a, int z)   // characters a .. z out, the caret at a
+{
+	memmove(b->s + a, b->s + z, b->n - z + 1);
+	b->n -= z - a;
+	b->caret = b->anchor = a;
+}
+// A digit or a minus at the caret, in place of the selection; FALSE (nothing changed) where the number can't take it.
+static BOOL qty_buf_insert(QtyBuf *b, char c, BOOL minusOk)
+{
+	int a, z, n = 0, digits = 0;
+	char t[16];
+	qty_buf_sel(b, &a, &z);
+	for (int i = 0; i < a; i++) t[n++] = b->s[i];
+	t[n++] = c;
+	for (int i = z; i < b->n; i++) t[n++] = b->s[i];
+	t[n] = 0;
+	for (int i = 0; i < n; i++) {
+		if (t[i] >= '0' && t[i] <= '9') digits++;
+		else if (t[i] != '-' || i || !minusOk) return FALSE;
+	}
+	if (digits > 7) return FALSE;
+	memcpy(b->s, t, n + 1);
+	b->n = n;
+	b->caret = b->anchor = a + 1;
+	return TRUE;
+}
+// Ctrl's jumps: the minus and the digits are the two words.
+static int qty_word_left(const QtyBuf *b, int c) { int m = b->n && b->s[0] == '-'; return c > m ? m : 0; }
+static int qty_word_right(const QtyBuf *b, int c) { int m = b->n && b->s[0] == '-'; return c < m ? m : b->n; }
+// A key's edit (QE_...): a move selects from the anchor with extend (Shift); a deletion takes the selection if any.
+static void qty_buf_key(QtyBuf *b, int op, BOOL extend)
+{
+	int a, z, c = b->caret;
+	qty_buf_sel(b, &a, &z);
+	switch (op) {
+	case QE_BACK: case QE_DEL: case QE_WORD_BACK: case QE_WORD_DEL:
+		if (a < z) qty_buf_cut(b, a, z);
+		else if (op == QE_BACK) qty_buf_cut(b, max(c - 1, 0), c);
+		else if (op == QE_DEL) qty_buf_cut(b, c, min(c + 1, b->n));
+		else if (op == QE_WORD_BACK) qty_buf_cut(b, qty_word_left(b, c), c);
+		else qty_buf_cut(b, c, qty_word_right(b, c));
+		return;
+	case QE_ALL: b->anchor = 0; b->caret = b->n; return;
+	case QE_LEFT: c = a < z && !extend ? a : max(c - 1, 0); break;
+	case QE_RIGHT: c = a < z && !extend ? z : min(c + 1, b->n); break;
+	case QE_HOME: c = 0; break;
+	case QE_END: c = b->n; break;
+	case QE_WORD_LEFT: c = qty_word_left(b, c); break;
+	case QE_WORD_RIGHT: c = qty_word_right(b, c); break;
+	}
+	b->caret = c;
+	if (!extend) b->anchor = c;
+}
+// The number held: none while empty or a lone minus.
+static BOOL qty_buf_value(const QtyBuf *b, int *v)
+{
+	if (!b->n || (b->n == 1 && b->s[0] == '-')) return FALSE;
+	*v = atoi(b->s);
+	return TRUE;
+}
+
+// Shift: 10 clicks, Ctrl: 100, both: 1000.
+static int qty_mult(BOOL shift, BOOL ctrl) { return ctrl ? (shift ? 1000 : 100) : (shift ? 10 : 1); }
+
+// The selectors. Their arrows are type-4 entries of the game's button tables (24 bytes: x, y, frame, size, the
+// function, state bytes, type at +0xf, arg1 at +0x10, arg2 at +0x14), hit-tested by FUN_0040da1e(x offset, y offset,
+// table, count) on their screen (DAT_004eac50).
+enum {
+	QK_MERCHANT,    // 12: quantity to buy (negative: sell), DAT_00554170
+	QK_ARMOURY,     // 13: men for the weapon DAT_00553f20, from the men raised (row 0)
+	QK_DIVISION_L,  // 17: splitting an army, row arg: the left number (the right arrow pointed at: QK_DIVISION_R)
+	QK_DIVISION_R,
+	QK_SUPPLY_L,    // 24: sending supplies, row arg: the left number (QK_SUPPLY_R: the right)
+	QK_SUPPLY_R,
+	QK_GIFT,        // 26: a letter's gift of gold, DAT_0057a0f8 (one function, arg 1 up, 0 down, 10 crowns a click)
+	QK_TAX,         // 21: the county's tax rate
+	QK_RATION,      // 25: the county's ration
+	QK_SIEGE,       // 29: catapults, siege towers, battering rams (row arg)
+	QK_SETUP,       // 31 (sub-screens 11, 12): a custom battle's troops (row arg)
+};
+typedef struct {
+	BYTE kind, screen;
+	DWORD table; int count; const int *countVar; int xoff, yoff;
+	DWORD inc, dec, aux1, aux2;   // the arrows raising and lowering the number; aux: its max/min arrows
+	int lastRow;                  // rows past it take no number (-1: no rows)
+} QtySel;
+static const QtySel kQtySel[] = {
+	{ QK_MERCHANT, 0x0c, 0x004dd838, 0, (const int *)0x00553f58, 0x30, 0x50, 0x00435339, 0x0043543d, 0x004355db, 0x00435541, -1 },
+	{ QK_ARMOURY, 0x0d, 0x004dd8c8, 4, NULL, 0x60, 4, 0x0043593a, 0x004359bc, 0x00435a0c, 0x00435a61, -1 },
+	{ QK_DIVISION_L, 0x11, 0x004dd388, 0, (const int *)0x0055321c, 0, 0, 0x00437d65, 0x00437e9e, 0, 0, 6 },
+	{ QK_DIVISION_R, 0x11, 0x004dd388, 0, (const int *)0x0055321c, 0, 0, 0x00437e9e, 0x00437d65, 0, 0, 6 },
+	{ QK_SUPPLY_L, 0x18, 0x004dd538, 6, NULL, 0, 0, 0x0043b1ca, 0x0043b27a, 0, 0, 2 },
+	{ QK_SUPPLY_R, 0x18, 0x004dd538, 6, NULL, 0, 0, 0x0043b27a, 0x0043b1ca, 0, 0, 2 },
+	{ QK_GIFT, 0x1a, 0x004dd9d0, 4, NULL, 0, 0, 0x00436372, 0x00436372, 0, 0, -1 },
+	{ QK_TAX, 0x15, 0x004dd790, 2, NULL, 0, 0, 0x0043aa32, 0x0043aad5, 0, 0, -1 },
+	{ QK_RATION, 0x19, 0x004dd7c0, 2, NULL, 0, 0, 0x0043a1e9, 0x0043a2b2, 0, 0, -1 },
+	{ QK_SIEGE, 0x1d, 0x004ddf10, 6, NULL, 0, 0, 0x0043b681, 0x0043b741, 0, 0, 2 },
+	{ QK_SETUP, 0x1f, 0x004de000, 0, (const int *)0x0056d5c0, 0, 0, 0x0043d6a7, 0x0043d78b, 0x0043d882, 0x0043d8b9, 10 },
+};
+// The selector's screen is up: the gift only on the letter's first page (DAT_005651cc 0), siege engines only in a
+// single player game, the troops only on the custom battle's setup (sub-screen DAT_005530f0 11 or 12, with
+// DAT_0056899c 1).
+static BOOL qty_screen_on(const QtySel *s)
+{
+	if (*(BYTE *)0x004eac50 != s->screen) return FALSE;
+	if (s->kind == QK_GIFT) return *(int *)0x005651cc == 0;
+	if (s->kind == QK_SIEGE) return !*(int *)0x00553030;   // multiplayer: an arrow only asks the host (message 55)
+	if (s->kind == QK_SETUP) return (*(int *)0x005530f0 == 0x0b || *(int *)0x005530f0 == 0x0c) && *(int *)0x0056899c == 1;
+	return TRUE;
+}
+
+// A game function, called as the game calls it (stand-ins in the tests). A button's own arguments go in
+// DAT_0059154c / DAT_00591550 first; arg is for the functions that take a county.
+static void __cdecl qty_call_game(DWORD fn, int arg) { ((void (__cdecl *)(int))fn)(arg); }
+static void (__cdecl *g_qtyCall)(DWORD, int) = qty_call_game;
+// The game's message sender, FUN_0043eda0(type, to): to 0 = every player, as the game's own arrows send their messages.
+static void (__cdecl *g_qtySend)(int, int) = (void (__cdecl *)(int, int))0x0043eda0;
+
+typedef struct { const QtySel *sel; int arg, arg2, index; } QtyHit;
+// The field on a selector's number, where its screen's draw function puts it, in game pixels (a row: the row's own).
+// Where a word follows the number it is as wide as chars characters. Rations show a word, not a number: no field.
+static BOOL qty_field_box(int kind, int row, int chars, RECT *r)
+{
+	int x, y, w, h = 19;
+	switch (kind) {
+	case QK_MERCHANT: x = 92; y = 221; w = 48; break;               // FUN_0041635f: at 96,224
+	case QK_ARMOURY: x = 232; y = 10; w = 10 + 17 * chars; h = 28; break;   // FUN_00418e2d: 236,13, the big font, then the men's name
+	case QK_DIVISION_L: x = 210; y = 125 + 32 * row; w = 42; break; // FUN_00419354: 216 and 392, 128 + 32 a row
+	case QK_DIVISION_R: x = 388; y = 125 + 32 * row; w = 48; break;
+	case QK_SUPPLY_L: x = 156; y = 265 + 18 * row; w = 56; break;   // FUN_0041aea2: 160 and 336, 268 (row 0), 304 (row 2)
+	case QK_SUPPLY_R: x = 332; y = 265 + 18 * row; w = 56; break;
+	case QK_GIFT: x = 252; y = 245; w = 11 + 9 * chars; break;      // FUN_00417960: 256,248, then "Crowns"
+	case QK_TAX: x = 252; y = 165; w = 40; break;                   // FUN_0041152f: 256,168
+	case QK_SIEGE: x = 140; y = 214 + 68 * row; w = 48; break;      // FUN_00421f14: 144, 217 + 68 a row
+	case QK_SETUP: x = 167; y = 105 + 30 * row; w = 40; break;      // digits from 170 (seen), up to 4; the panel edge at 208
+	default: return FALSE;
+	}
+	SetRect(r, x, y, x + w, y + h);
+	return TRUE;
+}
+typedef struct { QtyHit hit; RECT r; } QtyField;
+// The field being typed into, for the presenter (qty_fields_draw) and the field's width: what is typed, which field.
+static struct { volatile char s[12]; volatile LONG on; volatile int kind, arg, caret, anchor; volatile DWORD since; } g_qtyShow;
+static BOOL qty_shown(const QtyHit *h) { return g_qtyShow.on && g_qtyShow.kind == h->sel->kind && g_qtyShow.arg == h->arg; }
+static int qty_read(const QtyHit *h);
+// The characters the field holds: the number shown, or what is typed and the caret.
+static int qty_chars(const QtyHit *h)
+{
+	char s[16];
+	int n = wsprintfA(s, "%d", qty_read(h));
+	if (qty_shown(h)) {
+		int t = 1;
+		while (t <= (int)sizeof g_qtyShow.s && g_qtyShow.s[t - 1]) t++;
+		if (t > n) n = t;
+	}
+	return n;
+}
+// The fields on screen (at most max): one for each row of a selector, found by the row's raising arrow.
+static int qty_fields(QtyField *out, int max)
+{
+	int n = 0;
+	for (int k = 0; k < (int)(sizeof kQtySel / sizeof kQtySel[0]); k++) {
+		const QtySel *s = &kQtySel[k];
+		if (!qty_screen_on(s)) continue;
+		int count = s->countVar ? *s->countVar : s->count;
+		if (count <= 0 || count > 64) continue;
+		for (int i = 0; i < count && n < max; i++) {
+			const BYTE *e = (const BYTE *)s->table + i * 24;
+			int arg = *(const int *)(e + 0x10);
+			if (e[0xf] != 4 || *(const DWORD *)(e + 8) != s->inc) continue;
+			if (s->lastRow >= 0 && (arg < 0 || arg > s->lastRow)) continue;
+			QtyHit h = { s, arg, *(const int *)(e + 0x14), i };
+			if (!qty_field_box(s->kind, s->lastRow >= 0 ? arg : 0, qty_chars(&h), &out[n].r)) break;
+			out[n++].hit = h;
+			if (s->lastRow < 0) break;   // one number
+		}
+	}
+	return n;
+}
+// The field at game x, y.
+static BOOL qty_field_at(int x, int y, QtyField *f)
+{
+	QtyField all[40];
+	POINT p = { x, y };
+	for (int i = 0, n = qty_fields(all, 40); i < n; i++)
+		if (PtInRect(&all[i].r, p)) { *f = all[i]; return TRUE; }
+	return FALSE;
+}
+
+// The number the selector shows (the one being typed).
+static int qty_read(const QtyHit *h)
+{
+	int pl = *(int *)0x0057c8cc, cty = *(int *)0x0057c93c, a = h->arg;
+	switch (h->sel->kind) {
+	case QK_MERCHANT: return *(int *)0x00554170;
+	case QK_ARMOURY: return *(int *)(0x0053f6a0 + *(int *)0x00553f20 * 0x10 + pl * 0x80);
+	case QK_DIVISION_L: return *(int *)(0x0053f6a0 + pl * 0x80 + a * 0x10);
+	case QK_DIVISION_R: return *(int *)(0x0053f6a4 + pl * 0x80 + a * 0x10);
+	case QK_SUPPLY_L: return *(int *)(0x005678c0 + pl * 0x18 + a * 8);
+	case QK_SUPPLY_R: return *(int *)(0x005678c4 + pl * 0x18 + a * 8);
+	case QK_GIFT: return *(int *)0x0057a0f8;
+	case QK_TAX: return *(BYTE *)(0x0053fa69 + cty * 0x300);
+	case QK_RATION: return *(signed char *)(0x0053fb0e + cty * 0x300);
+	case QK_SIEGE: return *(short *)(0x0052f232 + a * 6 + *(int *)0x00568ed0 * 0x1a4);
+	case QK_SETUP: return *(short *)(0x0052f21c + a * 2 + *(int *)0x00553efc * 0x1a4);
+	}
+	return 0;
+}
+// One click of the arrow raising (dir 1) or lowering the number, as a fresh click (hold counter 0: the merchant's
+// steps of one). Tax and a custom battle's troops change by the game's own step without its multiplayer message:
+// qty_done sends one for the lot.
+static void qty_click(const QtyHit *h, int dir)
+{
+	const QtySel *s = h->sel;
+	int cty = *(int *)0x0057c93c;
+	*(int *)0x0059154c = h->arg; *(int *)0x00591550 = h->arg2;
+	*(int *)0x00591554 = 0; *(int *)0x00591558 = 0;
+	switch (s->kind) {
+	case QK_GIFT: *(int *)0x0059154c = dir > 0; g_qtyCall(0x00436372, 0); break;
+	case QK_TAX: g_qtyCall(dir > 0 ? 0x0043aa83 : 0x0043ab25, cty); break;
+	case QK_SETUP: g_qtyCall(dir > 0 ? 0x0043d6c3 : 0x0043d7a7, 0); break;
+	default: g_qtyCall(dir > 0 ? s->inc : s->dec, 0); break;
+	}
+}
+static void qty_done(const QtyHit *h, BOOL changed)
+{
+	if (!changed || !*(int *)0x00553030) return;
+	if (h->sel->kind == QK_TAX) g_qtySend(0x23, 0);   // (as FUN_0043aa32)
+	if (h->sel->kind == QK_SETUP) { *(int *)0x0059154c = h->arg; g_qtySend(0x52, 0); }   // (as FUN_0043d6a7)
+}
+static int qty_read_cb(void *c) { return qty_read(c); }
+static void qty_click_cb(void *c, int dir) { qty_click(c, dir); }
+// Supplies: clicks one way (dir) until the number is goal. FALSE when a click goes past it or moves nothing, which
+// the game's rule (qty_supply_to) never does.
+static BOOL qty_supply_pass(const QtyHit *h, int goal, int dir, int limit)
+{
+	for (int n = 0; n <= limit; n++) {
+		int v = qty_read(h);
+		if (v == goal) return TRUE;
+		if ((goal - v) * dir < 0 || n == limit) return FALSE;
+		qty_click(h, dir);
+		if (qty_read(h) == v) return FALSE;
+	}
+	return FALSE;
+}
+// Supplies (FUN_0043b1ca, FUN_0043b27a): an arrow moves 10 while the side it takes from holds 11 or more, else 1, so
+// clicking straight towards a typed number can step over it (9 typed from 0 of 15 gave 3). Every number can be
+// reached: down to 0 (the last clicks are ones); for a number not ending in 0, one click up (10, with 11 or more in
+// all) and down by ones to its last digit; then up, 10 or 1 a click, which passes through the number.
+static int qty_supply_to(const QtyHit *h, int target)
+{
+	const int *pair = (const int *)(0x005678c0 + *(int *)0x0057c8cc * 0x18 + h->arg * 8);   // left, right
+	int total = pair[0] + pair[1], limit = total / 10 + 12;   // the most clicks a pass takes
+	target = max(0, min(target, total));
+	BOOL ok = qty_supply_pass(h, 0, -1, limit);
+	if (ok && target % 10 && total >= 11) {
+		qty_click(h, 1);
+		ok = qty_supply_pass(h, target % 10, -1, limit);
+	}
+	if (ok && qty_supply_pass(h, target, 1, limit)) return target;
+	return qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);   // (not the rule above: the nearest)
+}
+// A typed number: the arrows clicked until the selector shows it (or the nearest the game allows).
+static int qty_set(const QtyHit *h, int target)
+{
+	int was = qty_read(h);
+	int v = h->sel->kind == QK_SUPPLY_L || h->sel->kind == QK_SUPPLY_R ? qty_supply_to(h, target)
+		: qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);
+	qty_done(h, v != was);
+	logf_("quantity: screen %d, selector %d, row %d: %d typed, %d -> %d", *(BYTE *)0x004eac50, h->sel->kind, h->arg, target, was, v);
+	return v;
+}
+static void qty_steps(const QtyHit *h, int dir, int n);
+// A Shift/Ctrl click: the game made the click on entry index of table; mult - 1 more of the same arrow.
+static void qty_more_clicks(const BYTE *table, int index, int mult)
+{
+	if (mult <= 1) return;
+	const BYTE *e = table + index * 24;
+	DWORD fn = *(const DWORD *)(e + 8);
+	for (int k = 0; k < (int)(sizeof kQtySel / sizeof kQtySel[0]); k++) {
+		const QtySel *s = &kQtySel[k];
+		if ((DWORD)s->table != (DWORD)table || !qty_screen_on(s) || e[0xf] != 4) continue;
+		if (fn != s->inc && fn != s->dec) continue;
+		QtyHit h = { s, *(const int *)(e + 0x10), *(const int *)(e + 0x14), index };
+		if (s->lastRow >= 0 && (h.arg < 0 || h.arg > s->lastRow)) return;
+		qty_steps(&h, s->kind == QK_GIFT ? (h.arg ? 1 : -1) : fn == s->inc ? 1 : -1, mult - 1);
+		return;
+	}
+}
+
+
+// The field being typed into: opened by a click on it (from the number it shows, the caret where clicked), a digit
+// typed on it, or Tab from another; given by Enter, Tab or a click elsewhere; dropped by Esc or its screen closing.
+// On the game's thread (window_proc); the presenter draws g_qtyShow.
+static struct { QtyBuf b, undo; QtyField f; BOOL on, drag; DWORD lastDown; } g_qty;
+static void qty_show(void)
+{
+	for (int i = 0; i < (int)sizeof g_qtyShow.s; i++) g_qtyShow.s[i] = i < g_qty.b.n ? g_qty.b.s[i] : 0;
+	g_qtyShow.kind = g_qty.f.hit.sel ? g_qty.f.hit.sel->kind : -1; g_qtyShow.arg = g_qty.f.hit.arg;
+	g_qtyShow.caret = g_qty.b.caret; g_qtyShow.anchor = g_qty.b.anchor;
+	g_qtyShow.since = GetTickCount();   // the caret shows straight after a change
+	InterlockedExchange(&g_qtyShow.on, g_qty.on);
+	InterlockedExchange(&g_forcePresent, 1);
+	mark_dirty();
+}
+static void qty_open(const QtyField *f, BOOL fromShown, BOOL selectAll)
+{
+	memset(&g_qty, 0, sizeof g_qty);
+	g_qty.f = *f;
+	g_qty.on = TRUE;
+	int v = qty_read(&f->hit);
+	char s[16];
+	if (fromShown && v) { wsprintfA(s, "%d", v); qty_buf_set(&g_qty.b, s); }
+	if (selectAll) g_qty.b.anchor = 0;
+	g_qty.undo = g_qty.b;
+	qty_show();
+}
+static void qty_cancel(void)
+{
+	BOOL was = g_qty.on;
+	memset(&g_qty, 0, sizeof g_qty);
+	if (was) qty_show();
+	else { InterlockedExchange(&g_qtyShow.on, 0); g_qtyShow.s[0] = 0; }
+}
+// The field being typed into closed, its number given (none typed: nothing), as long as its screen is up.
+static void qty_commit(void)
+{
+	if (!g_qty.on) return;
+	int v = 0;
+	QtyHit h = g_qty.f.hit;
+	BOOL give = qty_buf_value(&g_qty.b, &v) && qty_screen_on(h.sel);
+	qty_cancel();
+	if (give) qty_set(&h, v);
+}
+// The open field as on screen now (its width follows what is typed).
+static BOOL qty_open_field(QtyField *out)
+{
+	QtyField all[40];
+	for (int i = 0, n = qty_fields(all, 40); i < n; i++)
+		if (all[i].hit.sel == g_qty.f.hit.sel && all[i].hit.arg == g_qty.f.hit.arg) { *out = all[i]; return TRUE; }
+	return FALSE;
+}
+
+// The field's font, H pixels tall in the doubled frame: one for each thread that measures or draws.
+typedef struct { HDC dc; HFONT font; int h; } QtyGdi;
+static HDC qty_gdi(QtyGdi *g, int H)
+{
+	if (!g->dc && !(g->dc = CreateCompatibleDC(NULL))) return NULL;
+	if (g->h != H) {
+		HFONT f = CreateFontA(-(H * 2 / 3), 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+		if (!f) return NULL;
+		SelectObject(g->dc, f);
+		if (g->font) DeleteObject(g->font);
+		g->font = f; g->h = H;
+	}
+	return g->dc;
+}
+// Where each character of the text starts in a field W x H (doubled frame): x[0 .. n], scrolled so the caret shows.
+static void qty_layout(HDC dc, const QtyBuf *b, int W, int H, int *x)
+{
+	int dx[16] = { 0 }, pad = H / 5, scroll;
+	SIZE sz;
+	if (b->n) GetTextExtentExPointA(dc, b->s, b->n, 0, NULL, dx, &sz);
+	x[0] = 0;
+	for (int i = 1; i <= b->n; i++) x[i] = dx[i - 1];
+	scroll = max(0, pad + x[b->caret] - (W - pad));
+	for (int i = 0; i <= b->n; i++) x[i] += pad - scroll;
+}
+// The caret for a click at game x in the open field r: by the nearest character.
+static QtyGdi g_qtyMeasure;   // (the game's thread)
+static int qty_caret_at(const RECT *r, int gx)
+{
+	int W = 2 * (r->right - r->left), H = 2 * (r->bottom - r->top), x[16], best = 0, fx = 2 * (gx - r->left);
+	HDC dc = qty_gdi(&g_qtyMeasure, H);
+	if (!dc) return g_qty.b.n;
+	qty_layout(dc, &g_qty.b, W, H, x);
+	for (int i = 1; i <= g_qty.b.n; i++) if (abs(x[i] - fx) < abs(x[best] - fx)) best = i;
+	return best;
+}
+// A left click at game x, y (shift: Shift held; ms: its time): TRUE when it was on a field (the game doesn't get it):
+// the first selects its number; in the open field the caret goes there, Shift selects from the caret, a double click
+// selects it all. Any click gives the number of
+// the field being typed into first, unless it is in that field.
+// The fields take clicks and keys where they are drawn: Scale=smooth (qty_fields_draw, as the patch's other pictures
+// over the game's). Shift/Ctrl clicks on the arrows work in every mode.
+static BOOL qty_typing_on(void) { return g_qtyOn && !g_menuOpen && g_scale == SCALE_SMOOTH; }
+static BOOL qty_mouse_down(int x, int y, BOOL shift, DWORD ms)
+{
+	QtyField f;
+	BOOL hit = qty_typing_on() && qty_field_at(x, y, &f);
+	BOOL same = hit && g_qty.on && g_qty.f.hit.sel == f.hit.sel && g_qty.f.hit.arg == f.hit.arg;
+	if (!same) {   // the first click selects the number shown: typing replaces it (7% clicked, 15 typed: 15, not 715)
+		qty_commit();
+		if (!hit) return FALSE;
+		qty_open(&f, TRUE, TRUE);
+	}
+	else if (ms - g_qty.lastDown <= GetDoubleClickTime()) qty_buf_key(&g_qty.b, QE_ALL, FALSE);
+	else {
+		g_qty.b.caret = qty_caret_at(&f.r, x);
+		if (!shift) g_qty.b.anchor = g_qty.b.caret;
+	}
+	g_qty.lastDown = ms;
+	g_qty.drag = same;   // (a drag from the first click would undo its selection)
+	qty_show();
+	return TRUE;
+}
+// A mouse message at game x, y (window_proc, remote_message): TRUE when it is the field's (with the release of its
+// click). A move with the button held from a click in the field selects; a right click elsewhere gives the number.
+static BOOL qty_mouse(UINT msg, int x, int y)
+{
+	static BOOL down;
+	QtyField f;
+	// (the window has CS_DBLCLKS: a double click's second press comes as WM_LBUTTONDBLCLK, and selects it all)
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) return down = qty_mouse_down(x, y, GetKeyState(VK_SHIFT) < 0, GetTickCount());
+	if (msg == WM_MOUSEMOVE && g_qty.on && g_qty.drag && qty_open_field(&f)) {
+		int c = qty_caret_at(&f.r, x);
+		if (c != g_qty.b.caret) { g_qty.b.caret = c; qty_show(); }
+	}
+	if (msg == WM_LBUTTONUP) {
+		g_qty.drag = FALSE;
+		if (down) { down = FALSE; return TRUE; }
+	}
+	if (msg == WM_RBUTTONDOWN) qty_commit();
+	return FALSE;
+}
+
+// n clicks of the arrow raising (dir 1) or lowering the number, as far as the game goes.
+static void qty_steps(const QtyHit *h, int dir, int n)
+{
+	int was = qty_read(h);
+	for (int k = 0; k < n; k++) {
+		int v = qty_read(h);
+		qty_click(h, dir);
+		if (qty_read(h) == v) break;   // the game's limit
+	}
+	qty_done(h, qty_read(h) != was);
+}
+// Up / Down in the field: its number given, then the arrow mult times; the field shows the result.
+static void qty_spin(int dir, int mult)
+{
+	QtyHit h = g_qty.f.hit;
+	int v;
+	char s[16];
+	if (qty_buf_value(&g_qty.b, &v) && v != qty_read(&h)) qty_set(&h, v);
+	qty_steps(&h, dir, mult);
+	wsprintfA(s, "%d", qty_read(&h));
+	g_qty.undo = g_qty.b;
+	qty_buf_set(&g_qty.b, s);
+}
+// Tab: the number given, the next field on the screen opened (reading order; dir -1: the one before), all selected.
+static void qty_tab(int dir)
+{
+	QtyField all[40];
+	int top = g_qty.f.r.top, left = g_qty.f.r.left, k0 = top * 4096 + left, best = -1, wrap = -1;
+	qty_commit();
+	int n = qty_fields(all, 40);
+	for (int i = 0; i < n; i++) {
+		int k = all[i].r.top * 4096 + all[i].r.left, kb = best >= 0 ? all[best].r.top * 4096 + all[best].r.left : 0;
+		int kw = wrap >= 0 ? all[wrap].r.top * 4096 + all[wrap].r.left : 0;
+		if (dir > 0 ? k > k0 && (best < 0 || k < kb) : k < k0 && (best < 0 || k > kb)) best = i;
+		if (wrap < 0 || (dir > 0 ? k < kw : k > kw)) wrap = i;
+	}
+	if (best < 0) best = wrap;
+	if (best >= 0) qty_open(&all[best], TRUE, TRUE);
+}
+// The clipboard's text (Windows'; stand-ins in the tests).
+static int qty_clip_get(char *s, int n)
+{
+	int len = 0;
+	if (!OpenClipboard(g_hwnd)) return 0;
+	HANDLE h = GetClipboardData(CF_TEXT);
+	const char *p = h ? (const char *)GlobalLock(h) : NULL;
+	if (p) { lstrcpynA(s, p, n); len = lstrlenA(s); GlobalUnlock(h); }
+	CloseClipboard();
+	return len;
+}
+static void qty_clip_set(const char *s)
+{
+	if (!OpenClipboard(g_hwnd)) return;
+	EmptyClipboard();
+	int n = lstrlenA(s) + 1;
+	HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n);
+	char *p = g ? (char *)GlobalLock(g) : NULL;
+	if (p) { memcpy(p, s, n); GlobalUnlock(g); if (!SetClipboardData(CF_TEXT, g)) GlobalFree(g); }
+	else if (g) GlobalFree(g);
+	CloseClipboard();
+}
+static int (*g_qtyClipGet)(char *, int) = qty_clip_get;
+static void (*g_qtyClipSet)(const char *) = qty_clip_set;
+// A key press (WM_KEYDOWN, with Shift and Ctrl): TRUE when the field took it (the game doesn't get it, nor its
+// WM_CHAR). A digit (or the merchant's minus) with the mouse on a field opens it; while a field is open every key but
+// the F keys is its own, as in a text box: the arrows, Home, End, Backspace, Delete (Ctrl: a word), Shift to select,
+// Ctrl+A, C, X, V, Z; Enter gives the number, Esc drops it, Tab goes on to the next field, Up and Down spin it.
+static BOOL qty_key(int vk, BOOL shift, BOOL ctrl)
+{
+	if (!qty_typing_on()) return FALSE;
+	int ch = 0, a, z;
+	if (vk >= '0' && vk <= '9' && !shift && !ctrl) ch = vk;
+	else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ch = '0' + vk - VK_NUMPAD0;
+	else if ((vk == VK_OEM_MINUS && !shift && !ctrl) || vk == VK_SUBTRACT) ch = '-';
+	if (g_qty.on && !qty_screen_on(g_qty.f.hit.sel)) qty_cancel();   // its screen went
+	if (!g_qty.on) {
+		QtyField f;
+		if (!ch || !qty_field_at(*(int *)0x004e65fc, *(int *)0x004e65f4, &f)) return FALSE;
+		if (ch == '-' && f.hit.sel->kind != QK_MERCHANT) return FALSE;
+		qty_open(&f, FALSE, FALSE);
+	}
+	QtyBuf before = g_qty.b;
+	BOOL minusOk = g_qty.f.hit.sel->kind == QK_MERCHANT;
+	char clip[64];
+	qty_buf_sel(&g_qty.b, &a, &z);
+	if (ch) qty_buf_insert(&g_qty.b, (char)ch, minusOk);
+	else if (ctrl && vk == 'A') qty_buf_key(&g_qty.b, QE_ALL, FALSE);
+	else if (ctrl && (vk == 'C' || vk == 'X')) {
+		if (a < z) {
+			lstrcpynA(clip, g_qty.b.s + a, z - a + 1);
+			g_qtyClipSet(clip);
+			if (vk == 'X') qty_buf_key(&g_qty.b, QE_DEL, FALSE);
+		}
+	}
+	else if (ctrl && vk == 'V') {
+		if (g_qtyClipGet(clip, sizeof clip))
+			for (const char *p = clip; *p; p++)
+				if ((*p >= '0' && *p <= '9') || *p == '-') qty_buf_insert(&g_qty.b, *p, minusOk);   // others skipped
+	}
+	else if (ctrl && vk == 'Z') { QtyBuf t = g_qty.b; g_qty.b = g_qty.undo; g_qty.undo = t; before = g_qty.b; }
+	else switch (vk) {
+	case VK_LEFT: qty_buf_key(&g_qty.b, ctrl ? QE_WORD_LEFT : QE_LEFT, shift); break;
+	case VK_RIGHT: qty_buf_key(&g_qty.b, ctrl ? QE_WORD_RIGHT : QE_RIGHT, shift); break;
+	case VK_HOME: qty_buf_key(&g_qty.b, QE_HOME, shift); break;
+	case VK_END: qty_buf_key(&g_qty.b, QE_END, shift); break;
+	case VK_BACK: qty_buf_key(&g_qty.b, ctrl ? QE_WORD_BACK : QE_BACK, FALSE); break;
+	case VK_DELETE: qty_buf_key(&g_qty.b, ctrl ? QE_WORD_DEL : QE_DEL, FALSE); break;
+	case VK_UP: case VK_DOWN: qty_spin(vk == VK_UP ? 1 : -1, qty_mult(shift, ctrl)); before = g_qty.b; break;
+	case VK_RETURN: qty_commit(); return TRUE;
+	case VK_ESCAPE: qty_cancel(); return TRUE;
+	case VK_TAB: qty_tab(shift ? -1 : 1); return TRUE;
+	default: return vk < VK_F1 || vk > VK_F24;   // the F keys stay the game's (and the patch's)
+	}
+	if (strcmp(before.s, g_qty.b.s)) g_qty.undo = before;   // one step of undo: the text before the last change
+	qty_show();
+	return TRUE;
+}
+// The caret blinks (530 ms on, 530 off), on from the field's last change; qty_blink_due: the presenter's refresh of a
+// still screen when the blink changes, while a field is open.
+static BOOL qty_caret_shown(DWORD now) { return g_qtyShow.on && (now - g_qtyShow.since) / 530 % 2 == 0; }
+static BOOL qty_blink_due(DWORD now)
+{
+	static LONG last = -1;
+	if (!g_qtyShow.on || g_menuOpen) { last = -1; return FALSE; }   // (under the settings panel: not drawn)
+	LONG phase = (LONG)((now - g_qtyShow.since) / 530);
+	if (phase == last) return FALSE;
+	last = phase;
+	return TRUE;
+}
+// c moved num/den of the way to colour to.
+static DWORD qty_mix(DWORD c, DWORD to, int num, int den)
+{
+	DWORD out = 0;
+	for (int sh = 0; sh < 24; sh += 8) {
+		int a = (int)(c >> sh) & 0xff, b = (int)(to >> sh) & 0xff;
+		out |= (DWORD)(a + (b - a) * num / den) << sh;
+	}
+	return out;
+}
+// The open field's text on its W x H pixels (its fill already there): Georgia in the game's ink, the selection cream
+// on dark brown, the caret.
+static QtyGdi g_qtyPaint;   // (the presenter's thread)
+static void qty_text(DWORD *px, int W, int H, const QtyBuf *b, BOOL caret)
+{
+	enum { BW = 256, BH = 96 };
+	static HBITMAP bmp;
+	static DWORD *bits;
+	int x[16], a, z;
+	if (W > BW || H > BH) return;
+	HDC dc = qty_gdi(&g_qtyPaint, H);
+	if (!dc) return;
+	if (!bmp) {
+		BITMAPINFO bi = { { sizeof bi.bmiHeader, BW, -BH, 1, 32, BI_RGB } };
+		if (!(bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0))) return;
+		SelectObject(dc, bmp);
+		SetBkMode(dc, TRANSPARENT);
+	}
+	qty_layout(dc, b, W, H, x);
+	qty_buf_sel(b, &a, &z);
+	TEXTMETRICA tm;
+	GetTextMetricsA(dc, &tm);
+	int ty = (H - tm.tmHeight) / 2;
+	RECT in = { 2, 2, W - 2, H - 2 };
+	for (int y = 0; y < H; y++) memcpy(bits + y * BW, px + y * W, W * sizeof *px);
+	SetTextColor(dc, RGB(40, 24, 8));
+	ExtTextOutA(dc, x[0], ty, ETO_CLIPPED, &in, b->s, b->n, NULL);
+	GdiFlush();
+	if (a < z) {
+		RECT s = { max(x[a], 2), H / 6, min(x[z], W - 2), H - H / 6 };
+		for (int y = s.top; y < s.bottom; y++) for (int i = s.left; i < s.right; i++) bits[y * BW + i] = 0x6a4420;
+		SetTextColor(dc, RGB(252, 242, 218));
+		ExtTextOutA(dc, x[0], ty, ETO_CLIPPED, &s, b->s, b->n, NULL);
+		GdiFlush();
+	}
+	for (int y = 0; y < H; y++) memcpy(px + y * W, bits + y * BW, W * sizeof *px);
+	if (caret && a == z)
+		for (int y = H / 5; y < H - H / 5; y++)
+			for (int i = x[b->caret]; i < x[b->caret] + 2; i++) if (i >= 2 && i < W - 2) px[y * W + i] = 0x281808;
+}
+// The fields in the doubled frame, after the window's move to the middle of a wide map (window_shift) and with it: a
+// sunken box on each number, the game's number showing through, lit under the mouse; the one being typed into
+// opaque, holding what is typed. A sale at the merchant gets its minus (the game draws the number without it).
+// px: the doubled picture shown, pw game columns wide; dx: where game column 0 is in it (in game columns).
+static void qty_fields_draw(DWORD *px, int pw, int dx)
+{
+	enum { BW = 256, BH = 96 };
+	static DWORD box[BW * BH];
+	if (!g_qtyOn || g_menuOpen) return;   // the settings panel is over everything (an open field stays open under it)
+	QtyField f[40];
+	QtyBuf typed = { 0 };
+	for (int i = 0; i < (int)sizeof g_qtyShow.s && g_qtyShow.s[i]; i++) typed.s[typed.n++] = g_qtyShow.s[i];
+	typed.caret = max(0, min(g_qtyShow.caret, typed.n)); typed.anchor = max(0, min(g_qtyShow.anchor, typed.n));
+	BOOL caret = qty_caret_shown(GetTickCount());
+	POINT m = { *(int *)0x004e65fc, *(int *)0x004e65f4 };
+	for (int i = 0, n = qty_fields(f, 40); i < n; i++) {
+		const RECT *r = &f[i].r;
+		BOOL open = qty_shown(&f[i].hit);
+		BOOL lit = !open && PtInRect(r, m);
+		int X0 = 2 * (r->left + dx), Y0 = 2 * r->top, W = 2 * (r->right - r->left), H = 2 * (r->bottom - r->top);
+		if (W > BW || H > BH) continue;
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				int fx = X0 + x, fy = Y0 + y;
+				DWORD c = fx >= 0 && fx < 2 * pw && fy >= 0 && fy < 2 * GAME_H ? px[fy * 2 * pw + fx] : 0;
+				BOOL edge = x < 2 || y < 2 || x >= W - 2 || y >= H - 2, shade = x < 2 || y < 2;   // shade above and left: sunken
+				if (open) c = edge ? 0x503018 : 0xfcf2da;
+				else if (edge) c = lit ? 0xe8b040 : shade ? 0x604020 : 0xf4e4bc;
+				else c = lit ? qty_mix(c, 0xfff8e8, 2, 5) : qty_mix(c, 0, 1, 8);
+				box[y * W + x] = c;
+			}
+		if (open) qty_text(box, W, H, &typed, caret);
+		else if (f[i].hit.sel->kind == QK_MERCHANT && qty_read(&f[i].hit) < 0)   // game 93..99, 230..231
+			for (int y = 2 * (230 - r->top); y < 2 * (232 - r->top) && y < H; y++)
+				for (int x = 3; x < 14 && x < W; x++) box[y * W + x] = 0x281808;
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				int fx = X0 + x, fy = Y0 + y;
+				if (fx >= 0 && fx < 2 * pw && fy >= 0 && fy < 2 * GAME_H) px[fy * 2 * pw + fx] = box[y * W + x];
+			}
+	}
+}
+
+// The game's button routine (FUN_0040da1e(x offset, y offset, table, count): the entry it clicked + 1, or 0). A
+// Shift/Ctrl click's first frame on a selector's arrow: the game's own click, then the rest (qty_more_clicks).
+typedef int (__cdecl *buttons_t)(int, int, short *, int);
+static buttons_t o_qty_buttons;
+static int __cdecl h_qty_buttons(int xoff, int yoff, short *table, int count)
+{
+	BOOL press = *(char *)0x004eafb4 || *(char *)0x004eabc5;   // (as the routine: a click's first frame)
+	int r = o_qty_buttons(xoff, yoff, table, count);
+	if (g_qtyOn && press && r > 0 && r <= count)
+		qty_more_clicks((const BYTE *)table, r - 1, qty_mult(GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_CONTROL) < 0));
+	return r;
+}
+
 static void mp_rules_sync(void);
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -8974,6 +9878,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
+	// A number typed into a quantity field (qty_key): the keys it takes, and their WM_CHAR, aren't the game's
+	static BOOL qtyAte;
+	if (msg == WM_KEYDOWN) {
+		qtyAte = qty_key((int)wp, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_CONTROL) < 0);
+		if (qtyAte) return 0;
+	}
+	if (msg == WM_CHAR && qtyAte) { qtyAte = FALSE; return 0; }
 	// WASD and the arrow keys: held keys scroll (wasd_edges); on the map or battlefield the game doesn't
 	// get them (the letters aren't typed)
 	if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && wasd_bit(wp)) {
@@ -9019,6 +9930,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
+		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
 		bc_sent(msg, x, y);   // Modern: the right click
 		lp = MAKELPARAM(x, y);
 	}
@@ -9862,11 +10774,14 @@ _Static_assert(sizeof(bar_title_t) == 16 && sizeof(bar_item_t) == 12, "the game'
 #define BAR_BOX_ADD 0x0040c677
 static bar_title_t g_bar[BAR_TITLES];
 #define MODS_LINES 7 // the Mods list: one line for each tab of the Jen With a B's Mods panel
-static bar_item_t g_helpItems[8], g_hdItems[4], g_modsItems[MODS_LINES];
+#define HD_LINES 5   // the HD list: one line for each F10 tab, then Battles (the F9 panel)
+static bar_item_t g_helpItems[8], g_hdItems[HD_LINES], g_modsItems[MODS_LINES];
 static bar_title_t g_barFile, g_barOptions, g_barHelp, g_barMods, g_barHd; // the titles the layouts take from
 static BOOL g_barOk, g_helpAsMods;
 static int g_barShown = BAR_TITLES; // titles in the layout drawn last
-static volatile LONG g_menuPending; // a panel the menu bar asked for: 1-4 the F10 tabs, 5 the Mods panel, 6-12 its tabs
+static volatile LONG g_menuPending; // a panel the menu bar asked for: 1 to HD_LINES the HD list's lines, ASK_MOD_MENU
+                                    // the Mods panel, then its tabs
+#define ASK_MOD_MENU (HD_LINES + 1)
 static int g_menuPendingWait;
 static BOOL left_button_down(void)
 {
@@ -9874,18 +10789,19 @@ static BOOL left_button_down(void)
 	return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0; // (the physical button)
 }
 static void menu_ask(int what) { InterlockedExchange(&g_menuPending, what); g_menuPendingWait = 0; }
-static void __cdecl bar_mod_menu(void) { menu_ask(5); }
+static void __cdecl bar_mod_menu(void) { menu_ask(ASK_MOD_MENU); }
 static void __cdecl bar_hd0(void) { menu_ask(1); }
 static void __cdecl bar_hd1(void) { menu_ask(2); }
 static void __cdecl bar_hd2(void) { menu_ask(3); }
 static void __cdecl bar_hd3(void) { menu_ask(4); }
-static void __cdecl bar_mods0(void) { menu_ask(6); }
-static void __cdecl bar_mods1(void) { menu_ask(7); }
-static void __cdecl bar_mods2(void) { menu_ask(8); }
-static void __cdecl bar_mods3(void) { menu_ask(9); }
-static void __cdecl bar_mods4(void) { menu_ask(10); }
-static void __cdecl bar_mods5(void) { menu_ask(11); }
-static void __cdecl bar_mods6(void) { menu_ask(12); }
+static void __cdecl bar_hd4(void) { menu_ask(5); }
+static void __cdecl bar_mods0(void) { menu_ask(ASK_MOD_MENU + 1); }
+static void __cdecl bar_mods1(void) { menu_ask(ASK_MOD_MENU + 2); }
+static void __cdecl bar_mods2(void) { menu_ask(ASK_MOD_MENU + 3); }
+static void __cdecl bar_mods3(void) { menu_ask(ASK_MOD_MENU + 4); }
+static void __cdecl bar_mods4(void) { menu_ask(ASK_MOD_MENU + 5); }
+static void __cdecl bar_mods5(void) { menu_ask(ASK_MOD_MENU + 6); }
+static void __cdecl bar_mods6(void) { menu_ask(ASK_MOD_MENU + 7); }
 // The Mods list's lines: Jen's names for the groups (the panel's tabs say them shorter)
 static const char *const kModsLine[MODS_LINES] = { "Game Mods", "Economy Mods", "Building Mods", "Unit Mods", "Unit Stats", "Unit Costs", "Fixes" };
 static const char *menu_bar_text(int group, int index)
@@ -9894,7 +10810,7 @@ static const char *menu_bar_text(int group, int index)
 	if (group == TXT_HELP && index == 0 && g_helpAsMods) return "Mods";
 	if (group == TXT_HELP && index == TXT_MOD_MENU) return "Mod Menu";
 	if (group == TXT_MODS) return index >= 1 && index <= MODS_LINES ? kModsLine[index - 1] : "Mods";
-	if (group == TXT_HD) return index >= 1 && index <= 4 ? kMenuTab[index - 1] : "HD";
+	if (group == TXT_HD) return index >= 1 && index <= HD_LINES ? kMenuTab[index - 1] : "HD";
 	return NULL;
 }
 typedef void (__cdecl *text_lookup_t)(int, int, int, int, void *, int);
@@ -9945,14 +10861,14 @@ static void menu_pending_tick(void)
 	int what = g_menuPending;
 	if (!what || left_button_down() || g_menuOpen || ++g_menuPendingWait < 4) return;
 	InterlockedExchange(&g_menuPending, 0);
-	if (what >= 5) {
+	if (what >= ASK_MOD_MENU) {
 		if (!g_jenMods) return;
-		if (what > 5) g_tabOf[1] = MODS_TAB0 + what - 6;
+		if (what > ASK_MOD_MENU) g_tabOf[1] = MODS_TAB0 + what - ASK_MOD_MENU - 1;
 		menu_show_panel(PANEL_MODS);
 	}
 	else if (what - 1 >= TAB_BATTLES) { g_tabOf[PANEL_BATTLE] = what - 1; menu_show_panel(PANEL_BATTLE); }   // (Battles: its own panel)
 	else { g_tabOf[PANEL_HD] = what - 1; menu_show_panel(PANEL_HD); }
-	logf_("menu bar: %s", what == 5 ? "Mod Menu" : what > 5 ? kModsLine[what - 6] : kMenuTab[what - 1]);
+	logf_("menu bar: %s", what == ASK_MOD_MENU ? "Mod Menu" : what > ASK_MOD_MENU ? kModsLine[what - ASK_MOD_MENU - 1] : kMenuTab[what - 1]);
 }
 static void menu_bar_install(void)
 {
@@ -9969,12 +10885,12 @@ static void menu_bar_install(void)
 	if (!ok) { logf_("not hooked: unexpected code or data at the menu bar (0x004dc428): no Mods and HD titles"); return; }
 	g_barFile = game[0]; g_barOptions = game[1]; g_barHelp = game[2];
 	g_barMods = (bar_title_t){ 0, 0, game[0].y, TXT_MODS, g_modsItems, MODS_LINES, 0 };
-	g_barHd = (bar_title_t){ 0, 0, game[0].y, TXT_HD, g_hdItems, 4, 0 };
+	g_barHd = (bar_title_t){ 0, 0, game[0].y, TXT_HD, g_hdItems, HD_LINES, 0 };
 	g_helpItems[0] = (bar_item_t){ 0, TXT_MOD_MENU, bar_mod_menu, 0 };
 	memcpy(g_helpItems + 1, (const void *)0x004dc3d0, 7 * sizeof *g_helpItems);
 	for (int i = 1; i < 8; i++) g_helpItems[i].y = (short)(i * 20);
-	void (__cdecl *const hd[4])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3 };
-	for (int i = 0; i < 4; i++) g_hdItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), hd[i], 0 };
+	void (__cdecl *const hd[HD_LINES])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3, bar_hd4 };
+	for (int i = 0; i < HD_LINES; i++) g_hdItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), hd[i], 0 };
 	void (__cdecl *const mods[MODS_LINES])(void) = { bar_mods0, bar_mods1, bar_mods2, bar_mods3, bar_mods4, bar_mods5, bar_mods6 };
 	for (int i = 0; i < MODS_LINES; i++) g_modsItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), mods[i], 0 };
 	g_bar[0].x = game[0].x;
@@ -10620,9 +11536,8 @@ static void menu_scroll_draw(void)
 	for (int i = 0; i < n; i++) vx = max(vx, 32 + width(kMenuLabel[kMenuTabItems[g_menuTab][i]], small) + 14);
 	for (int i = 0; i < n; i++) {
 		int item = kMenuTabItems[g_menuTab][i], y = y0 + 74 + i * 15, c = i == g_menuSel ? red : ink;
-		char v[64]; BOOL restart;
-		menu_value(item, v, sizeof v, &restart);
-		if (restart) strncat(v, " (restart)", sizeof v - strlen(v) - 1);
+		char v[96];
+		BOOL restart = menu_value_shown(item, v, sizeof v);
 		if (i == g_menuSel) // a pointer before the chosen line
 			for (int k = 0; k < 4; k++) line(x0 + 22 + k, y + 4 - (3 - k), x0 + 22 + k, y + 4 + (3 - k), red);
 		text(kMenuLabel[item], x0 + 32, y, small, c); // the small lettering: the body's is too large for a list
@@ -10657,6 +11572,12 @@ static void menu_scroll_draw(void)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
 	}
+	if (g_menuTab == TAB_SYSTEM) { // under its one row (it ends at y0 + 89): why
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 100 + k * 13, MS_W, small, ink);
+		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 186)
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
+		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
+	}
 	if (g_menuTab == TAB_BSCREEN) { // under its 5 rows (the last ends at y0 + 147)
 		ctext("Battle controls from the next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
 		ctext("Battle speed keys in single player only", x0, y0 + 214, MS_W, small, ink);
@@ -10665,7 +11586,7 @@ static void menu_scroll_draw(void)
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("All of them stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == 3) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
+	if (g_menuTab == TAB_BATTLES) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
 		ctext("* after a restart; the fixes from the next battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("The fixes stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
 	}
@@ -10946,6 +11867,7 @@ typedef void (__cdecl *battle_draw_t)(int, int);
 static battle_draw_t o_battle_draw;
 static void __cdecl h_battle_draw(int col, int row)
 {
+	cz_ref_save(FALSE);   // (the frame's map is the battlefield's now)
 	if (g_off && g_back && GAME_MODE == 3) {
 		if (!g_mapSticky || *(int *)0x0053e9ac) {
 			BYTE *frame = g_back->bits + g_back->org;
@@ -11470,33 +12392,35 @@ static void cz_hd(cz_buf *b, int pitch)
 	g_czHdBuf = b; g_czHdPitch = pitch;
 	pool_run((b->h + CZ_BAND - 1) / CZ_BAND, cz_hd_job);
 }
-// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw).
-static void cz_draw(void)
+// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw). FALSE: not drawn,
+// and the last one drawn isn't of this view and screen either.
+static BOOL cz_draw(void)
 {
-	// (Under a window, or a message from the game's queue: the map as the game redraws it there, every frame -
-	// the scroll is laid over it by the presenter, msg_spans_end.)
+	// (Under a window, a panel (cz_screen) or a message from the game's queue: the map as the game redraws it
+	// there - the scroll is laid over it by the presenter, msg_spans_end.)
 	if (!g_countyZoom || !g_czOut || !g_battleZoom || !g_back || !g_off || !o_redraw_map || IN_BATTLE || MAP_ZOOM != 0 ||
-		(!map_screen(SCREEN_ID) && !window_screen(SCREEN_ID) && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return;
+		(cz_screen(SCREEN_ID) == CZ_NO && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return FALSE;
 	int pitch = g_back->pitch, mapW = g_extra + PANEL_X, W = 2 * mapW, H = 2 * (GAME_H - 24);
 	int rowsAll = CZ_M + 24 + H + CZ_BELOW;
-	if (pitch - W < 2 * CZ_M + 64) return;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
+	if (pitch - W < 2 * CZ_M + 64) return FALSE;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
 	static int bufPitch;
 	static BYTE *snap;
 	if (!g_czB[0].pix) {
-		if (!(snap = malloc(CZ_HI - CZ_LO))) return;
+		if (!(snap = malloc(CZ_HI - CZ_LO))) return FALSE;
 		for (int i = 0; i < 4; i++) {   // (kept: the presenter may read one)
-			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return;
+			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return FALSE;
 			g_czB[i].hd = calloc((size_t)W * H, 4);
 		}
 		bufPitch = pitch;
 	}
-	if (pitch != bufPitch || !snap) return;
+	if (pitch != bufPitch || !snap) return FALSE;
 	int cam = MAP_FIRST_COL, camRow = *(int *)0x005651b8, firstX = MAP_FIRST_X, firstY = *(int *)0x00553244;
-	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved.
-	static int lastCam = -1, lastRow = -1; static LONG lastGen; static double lastT;
+	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved or the screen
+	// changed: most panels, and the new season at a turn's end (36), get a single redraw.
+	static int lastCam = -1, lastRow = -1, lastScreen = -1; static LONG lastGen; static double lastT;
 	double now = perf_now();
-	if (cam == lastCam && camRow == lastRow && g_czGen == lastGen && now - lastT < 15) return;
-	lastCam = cam; lastRow = camRow; lastGen = g_czGen; lastT = now;
+	BOOL same = cam == lastCam && camRow == lastRow && g_czGen == lastGen && SCREEN_ID == lastScreen;
+	if (same && now - lastT < 15) return TRUE;
 	cz_buf *b = g_czDraw;
 	// The normal view's middle on the field's middle: game x, y is at x + D, y + E here.
 	int D = W / 2 - (PANEL_X - g_extra) / 2, E = 24 + H / 2 - (24 + (GAME_H - 24) / 2);
@@ -11513,7 +12437,12 @@ static void cz_draw(void)
 	// The game's sound streams are refilled by a timer callback on another thread (FUN_00426dd5), which writes
 	// its records (0x522bb0 on) under a lock of its own, 0x4d4764: it skips a tick while the lock is taken. Held
 	// here from the copy to the put-back, so no write of it is undone. (It is running: drawn at the next redraw.)
-	if (InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0) { lastCam = -1; return; }
+	// (A panel's redraw, or the new season's, is the only one: the lock is waited for a little there.)
+	for (int i = 0; InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0; i++) {
+		if (same || cz_screen(SCREEN_ID) < CZ_OVER || i == 10) return same;
+		Sleep(1);
+	}
+	lastCam = cam; lastRow = camRow; lastScreen = SCREEN_ID; lastGen = g_czGen; lastT = now;
 	// the game's data as it is; then what the last zoomed-out draw left (still the game's own underneath)
 	BYTE *data = (BYTE *)CZ_LO;
 	memcpy(snap, data, CZ_HI - CZ_LO);
@@ -11577,6 +12506,7 @@ static void cz_draw(void)
 			sum = sumR = sumH = 0; n = nk = ns = 0; last = GetTickCount();
 		}
 	}
+	return TRUE;
 }
 
 static void __cdecl h_redraw_map(void)
@@ -11597,6 +12527,7 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		cz_ref_save(FALSE);
 		return;
 	}
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
@@ -11657,7 +12588,7 @@ static void __cdecl h_redraw_map(void)
 		g_snapPendW = g_showW;
 		if (window_screen(SCREEN_ID)) InterlockedExchange(&g_snapPending, 1);
 	}
-	cz_draw();
+	cz_ref_save(cz_draw());
 }
 
 // "y * 640" compiled as LEA r,[r+r*4] ; SHL r,7 (tools\find_mul640.ps1), in the rectangle
@@ -17371,7 +18302,7 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // lords2hd.ini at once under the key the patch reads at start-up. The battle screen's bar, gauge and report, the
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
-// off then) says "(restart)" when turned on.
+// off then) says "(restart to apply)" when turned on.
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
 static void menu18_value(int i, char *v, int n, BOOL *restart)
 {
@@ -19727,6 +20658,8 @@ static void install(void)
 	// The battle minimap's click in every mode too: in a Modern battle it only moves the view (h_mini_click).
 	static const BYTE kMiniClickPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }; // push ebp; mov ebp,esp; sub esp,8
 	hook_code((BYTE *)0x00432443, kMiniClickPrologue, sizeof kMiniClickPrologue, h_mini_click, &o_mini_click);
+	// The button routine of the arrows: Shift/Ctrl clicks on the quantity arrows (h_qty_buttons), in every mode.
+	hook_code((BYTE *)0x0040da1e, kRedrawPrologue, sizeof kRedrawPrologue, h_qty_buttons, &o_qty_buttons);
 	menu_bar_install(); // (before install_wide: its title moves use the new table)
 	install_wide();
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
@@ -19765,6 +20698,8 @@ static const char *game_dir(char *dir, int size)
 	return game_dir_of(w, dir, size);
 }
 
+#include "run_as_admin.h"   // Run as administrator off: the game restarts as the player
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 {
 	if (reason != DLL_PROCESS_ATTACH) return TRUE;
@@ -19772,7 +20707,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	const char *dirHow = game_dir(g_gameDir, sizeof g_gameDir);
 	snprintf(g_iniPath, sizeof g_iniPath, "%s\\lords2hd.ini", g_gameDir);
 	snprintf(g_logPath, sizeof g_logPath, "%s\\lords2hd.log", g_gameDir);
-	DeleteFileA(g_logPath);
+	BOOL restarted = run_as_admin_restarted();   // restarted by an administrator copy (run_as_admin.h)
+	if (!restarted) DeleteFileA(g_logPath);      // (the restarted game adds to its administrator copy's log)
 	InitializeCriticalSection(&g_lock);
 	InitializeCriticalSection(&g_composeLock);
 	InitializeCriticalSection(&g_recentLock);
@@ -19782,23 +20718,30 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	GetLocalTime(&t);
 	logf_("Lords of the Realm II HD, %04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 	if (dirHow) logf_("game folder: its name has letters outside the Windows code page, so the patch uses %s (%s)", dirHow, g_gameDir);
+	if (run_as_admin_arm(restarted)) return TRUE;   // started as administrator: the game restarts as the player's account
+	mod_start();
+	return TRUE;
+}
+
+/* The patch's setup: from DllMain, or from run_as_admin.h's da_entry when the game ends up running as administrator. */
+static void mod_start(void)
+{
 	pak_open();
 	if (known_build()) ini_add_missing();
 	read_settings();
 	if (!known_build()) {
 		logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
 		g_emulate = FALSE;
-		return TRUE;
+		return;
 	}
 	AddVectoredExceptionHandler(1, crash_logger);
 	if (!g_emulate) {
 		logf_("[Display] Enabled=0: stock DirectDraw");
-		return TRUE;
+		return;
 	}
 	// The window is drawn at the monitor's real pixels; without this Windows would stretch it
 	// again on displays with scaling above 100%.
 	BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
 	if (aware) aware();
 	install();
-	return TRUE;
 }
