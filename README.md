@@ -271,6 +271,8 @@ Legendary plays like Hard, and also:
 - units counter each other, for both sides: pikemen hit knights twice as hard and knights hit pikemen softer,
   swordsmen are strong against pikemen and maces against knights, and knights and swordsmen cut down the
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
+- on the campaign map, a computer lord besieges a castle only with three times the men inside it, or a full
+  army (1500) when three times is more than that; too weak, its army goes for another county or back home.
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
