@@ -179,8 +179,9 @@ The screenshots are hosted on the release: this repository holds no game art.
 - Fresh diplomatic letters where the game left the letter empty
 - Numbers can be typed: the number beside a quantity's arrows is a box (the merchant, the armoury,
   splitting an army, sending supplies, a gift of gold, taxes, siege engines, a custom battle's troops);
-  click it (or point at it), type the number and press Enter or click elsewhere (Esc drops it); a sale
-  at the merchant shows its minus. It edits like a text box: the caret by clicking or the arrow keys,
+  click it (or point at it), type the number (it replaces the one shown) and press Enter or click
+  elsewhere (Esc drops it); a sale at the merchant shows its minus. The boxes need Scale=smooth (the
+  default). It edits like a text box: a second click places the caret, as do the arrow keys,
   Home/End, Backspace/Delete, Shift or a drag to select, a double click or Ctrl+A for the whole number,
   Ctrl+arrows and Ctrl+Backspace/Delete by word, Ctrl+C/X/V/Z; Up/Down step the number (Shift, Ctrl:
   10, 100, 1000), Tab goes to the next box. A click on an arrow with Shift, Ctrl or both counts 10, 100
