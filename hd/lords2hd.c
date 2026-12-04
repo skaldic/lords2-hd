@@ -176,6 +176,8 @@ static int g_fsrFinal;
 static float g_rcasSharp;
 static int g_gpuWanted;         // [Display] Renderer: gpu (1, gpu_present) or cpu (0), as this session started
 static BOOL g_gpuWantedSet;     // the F10 Drawing line, saved for the next start
+static BOOL g_runAsAdmin, g_runAsAdminSet; // [Display] RunAsAdmin (run_as_admin.h): as the game started, and the F10 System line
+static BOOL g_daNoWrite;        // run_as_admin.h: Steam's copy started as administrator in a folder the player can't write to
 static int g_repeatOn;          // [Display] RepeatFrames: refreshes with nothing new get the last picture again (gpu_repeat)
 static int g_monClockOn;        // [Display] MonitorClock: the pacing follows the refreshes of the game's own monitor (vclock)
 static BOOL gpu_drawing(void);  // the GPU draws the window (or is about to try)
@@ -248,6 +250,7 @@ static void read_settings(void)
 	g_arrowsOn = GetPrivateProfileIntA("Display", "ArrowKeys", 1, g_iniPath) != 0;
 	g_armyPanel = GetPrivateProfileIntA("Display", "ArmyPanel", 1, g_iniPath) != 0;
 	g_resounded = GetPrivateProfileIntA("Display", "Resounded", 1, g_iniPath) != 0;
+	g_runAsAdmin = g_runAsAdminSet = GetPrivateProfileIntA("Display", "RunAsAdmin", 1, g_iniPath) != 0;
 	GetPrivateProfileStringA("Display", "Renderer", "gpu", s, sizeof s, g_iniPath);
 	g_gpuWanted = g_gpuWantedSet = lstrcmpiA(s, "cpu") != 0;
 	g_repeatOn = GetPrivateProfileIntA("Display", "RepeatFrames", 1, g_iniPath) != 0;
@@ -4490,7 +4493,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 14
+#define MENU_TABS 15
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5137,7 +5140,7 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_DARKTOWN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
+	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
 	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -5150,22 +5153,23 @@ static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LA
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
 static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_LAST; }
 #define MENU_ROWS 8 // the most rows a tab has: the panel's height
-// Three panels share the tabs: F10's, the patch's own settings (tabs 0 to 2); F9's, the battle settings (TAB_BATTLES to
+// Three panels share the tabs: F10's, the patch's own settings (tabs 0 to TAB_SYSTEM); F9's, the battle settings (TAB_BATTLES to
 // TAB_CONTROLS; also the link on the HD panel and HD > Battles on the menu bar); and the Jen With a B's Mods panel (F11,
 // Mods > Mod Menu on the menu bar, or the link on Quality of life while Jen With a B's Mods is on), with its mods in
 // the groups of Jen's Mod Menu - Game, Economy, Building and Unit Mods - and its fixes (MODS_TAB0 on).
-#define TAB_BATTLES 3
-#define TAB_BSCREEN 4
-#define TAB_MOVEMENT 5
-#define TAB_CONTROLS 6   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
-#define MODS_TAB0 7
-#define TAB_GAME 7
-#define TAB_ECONOMY 8
-#define TAB_BUILDINGS 9
-#define TAB_UNITS 10
-#define TAB_STATS 11
-#define TAB_COSTS 12
-#define TAB_FIXES 13
+#define TAB_SYSTEM 3     // F10's last: Run as administrator, with why (kSystemNote)
+#define TAB_BATTLES 4
+#define TAB_BSCREEN 5
+#define TAB_MOVEMENT 6
+#define TAB_CONTROLS 7   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
+#define MODS_TAB0 8
+#define TAB_GAME 8
+#define TAB_ECONOMY 9
+#define TAB_BUILDINGS 10
+#define TAB_UNITS 11
+#define TAB_STATS 12
+#define TAB_COSTS 13
+#define TAB_FIXES 14
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5173,12 +5177,13 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 #define PANEL_BATTLE 2
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
-static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "Battles", "Battle screen",
+static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
 	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
+	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
 	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
 	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
@@ -5279,6 +5284,8 @@ static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= 
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
+// Run as administrator Off, in a game no restart can apply it to (g_daNoWrite): the System tab says why.
+static BOOL menu_system_cant_apply(void) { return !g_runAsAdminSet && g_daNoWrite; }
 static void menu_value(int i, char *v, int n, BOOL *restart)
 {
 	*restart = FALSE;
@@ -5305,6 +5312,10 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_ARMY: snprintf(v, n, "%s", g_armyPanel ? "On" : "Off"); break;
 	case M_LETTERS: snprintf(v, n, "%s", g_letters ? "On" : "Off"); break;
 	case M_RESOUND: snprintf(v, n, "%s", g_resounded ? "On" : "Off"); break;
+	case M_RUNASADMIN:
+		snprintf(v, n, "%s", g_runAsAdminSet ? "On" : menu_system_cant_apply() ? "Off (can't apply here)" : "Off");
+		*restart = g_runAsAdminSet != g_runAsAdmin && !menu_system_cant_apply();
+		break;
 	case M_RENDERER: // a restart: once the GPU has drawn into the window, Windows no longer shows the CPU's drawing there
 		snprintf(v, n, "%s", g_gpuWantedSet ? (g_gpuWanted && !gpu_drawing() ? "Graphics card (failed)" : "Graphics card") : "Processor");
 		*restart = g_gpuWantedSet != g_gpuWanted;
@@ -5354,10 +5365,30 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
 	}
 }
+// An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
+static BOOL menu_value_shown(int i, char *v, int n)
+{
+	BOOL restart;
+	menu_value(i, v, n, &restart);
+	if (restart) strncat(v, " (restart to apply)", n - strlen(v) - 1);
+	return restart;
+}
+// Under the System tab's row: why it matters.
+static const char *const kSystemNote[] = {   // (the scroll's lines: 50 letters at most, or they touch its edges)
+	"Running as administrator can be insecure,",
+	"especially in multiplayer games. You might still",
+	"be prompted by UAC if this is disabled." };
+#define SYSTEM_NOTE_LINES ((int)(sizeof kSystemNote / sizeof *kSystemNote))
+static const char *const kSystemNoWrite[] = {   // and after it, when Off can't apply (menu_system_cant_apply)
+	"Windows doesn't let your account write to the",
+	"game's folder, so the game can't restart as you:",
+	"it runs as administrator." };
+#define SYSTEM_NOWRITE_LINES ((int)(sizeof kSystemNoWrite / sizeof *kSystemNoWrite))
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center", "Army bar", "Strength gauge", "Battle report",
+	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
+	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
@@ -5425,6 +5456,7 @@ static void resound_sample(void)
 	case M_ARMY: g_armyPanel = !g_armyPanel; ini_set("Display", "ArmyPanel", g_armyPanel); break;
 	case M_LETTERS: g_letters = !g_letters; ini_set("Display", "Letters", g_letters); break;
 	case M_RESOUND: g_resounded = !g_resounded; ini_set("Display", "Resounded", g_resounded); resound_sample(); break;
+	case M_RUNASADMIN: g_runAsAdminSet = !g_runAsAdminSet; ini_set("Display", "RunAsAdmin", g_runAsAdminSet); break;
 	case M_RENDERER:
 		g_gpuWantedSet = !g_gpuWantedSet;
 		WritePrivateProfileStringA("Display", "Renderer", g_gpuWantedSet ? "gpu" : "cpu", g_iniPath);
@@ -5695,13 +5727,12 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		RECT row = { bx + pad / 2, y, bx + bw - pad / 2, y + rowH };
 		if (i == g_menuSel) FillRect(dc, &row, hi);
 		SetRect(&g_menuRowW[i], ox + row.left, oy + row.top, ox + row.right, oy + row.bottom);
-		char v[64]; BOOL restart;
-		menu_value(item, v, sizeof v, &restart);
+		char v[96];
+		BOOL restart = menu_value_shown(item, v, sizeof v);
 		SelectObject(dc, font);
 		SetTextColor(dc, RGB(40, 24, 10));
 		RECT a = { bx + pad, y, bx + pad + labelW, y + rowH };
 		DrawTextA(dc, kMenuLabel[item], -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		if (restart) strncat(v, "  (restart)", sizeof v - strlen(v) - 1);
 		SetTextColor(dc, restart ? RGB(150, 60, 20) : RGB(20, 60, 20));
 		RECT b = { bx + pad + labelW, y, bx + bw - pad, y + rowH };
 		DrawTextA(dc, v, -1, &b, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -5712,6 +5743,22 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		}
 	}
 	SetRectEmpty(&g_helpBtnW[0]); SetRectEmpty(&g_helpBtnW[1]);
+	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its one row: why (one paragraph, rows 2 to 4)
+		char note[400] = "";
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNote[k]); }
+		int top = ty + th + rowH / 2 + rowH;
+		RECT r = { bx + pad, top, bx + bw - pad, top + rowH * 3 };
+		SelectObject(dc, small);
+		SetTextColor(dc, RGB(80, 56, 30));
+		DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
+		if (menu_system_cant_apply()) { // rows 5 to 7: why Off does nothing here
+			note[0] = 0;
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNoWrite[k]); }
+			OffsetRect(&r, 0, rowH * 3);
+			SetTextColor(dc, RGB(150, 60, 20));
+			DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
+		}
+	}
 	if (g_menuTab == TAB_CONTROLS) { // a page of Modern's controls, as the rows, and the way to the others
 		int top = ty + th + rowH / 2, kw = 0;
 		SelectObject(dc, font);
@@ -5756,11 +5803,11 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == 3 || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
-			: g_menuTab == 3 ? "* after a restart; the fixes from the next battle, off in multiplayer games"
+			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -9859,11 +9906,14 @@ _Static_assert(sizeof(bar_title_t) == 16 && sizeof(bar_item_t) == 12, "the game'
 #define BAR_BOX_ADD 0x0040c677
 static bar_title_t g_bar[BAR_TITLES];
 #define MODS_LINES 7 // the Mods list: one line for each tab of the Jen With a B's Mods panel
-static bar_item_t g_helpItems[8], g_hdItems[4], g_modsItems[MODS_LINES];
+#define HD_LINES 5   // the HD list: one line for each F10 tab, then Battles (the F9 panel)
+static bar_item_t g_helpItems[8], g_hdItems[HD_LINES], g_modsItems[MODS_LINES];
 static bar_title_t g_barFile, g_barOptions, g_barHelp, g_barMods, g_barHd; // the titles the layouts take from
 static BOOL g_barOk, g_helpAsMods;
 static int g_barShown = BAR_TITLES; // titles in the layout drawn last
-static volatile LONG g_menuPending; // a panel the menu bar asked for: 1-4 the F10 tabs, 5 the Mods panel, 6-12 its tabs
+static volatile LONG g_menuPending; // a panel the menu bar asked for: 1 to HD_LINES the HD list's lines, ASK_MOD_MENU
+                                    // the Mods panel, then its tabs
+#define ASK_MOD_MENU (HD_LINES + 1)
 static int g_menuPendingWait;
 static BOOL left_button_down(void)
 {
@@ -9871,18 +9921,19 @@ static BOOL left_button_down(void)
 	return GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) < 0; // (the physical button)
 }
 static void menu_ask(int what) { InterlockedExchange(&g_menuPending, what); g_menuPendingWait = 0; }
-static void __cdecl bar_mod_menu(void) { menu_ask(5); }
+static void __cdecl bar_mod_menu(void) { menu_ask(ASK_MOD_MENU); }
 static void __cdecl bar_hd0(void) { menu_ask(1); }
 static void __cdecl bar_hd1(void) { menu_ask(2); }
 static void __cdecl bar_hd2(void) { menu_ask(3); }
 static void __cdecl bar_hd3(void) { menu_ask(4); }
-static void __cdecl bar_mods0(void) { menu_ask(6); }
-static void __cdecl bar_mods1(void) { menu_ask(7); }
-static void __cdecl bar_mods2(void) { menu_ask(8); }
-static void __cdecl bar_mods3(void) { menu_ask(9); }
-static void __cdecl bar_mods4(void) { menu_ask(10); }
-static void __cdecl bar_mods5(void) { menu_ask(11); }
-static void __cdecl bar_mods6(void) { menu_ask(12); }
+static void __cdecl bar_hd4(void) { menu_ask(5); }
+static void __cdecl bar_mods0(void) { menu_ask(ASK_MOD_MENU + 1); }
+static void __cdecl bar_mods1(void) { menu_ask(ASK_MOD_MENU + 2); }
+static void __cdecl bar_mods2(void) { menu_ask(ASK_MOD_MENU + 3); }
+static void __cdecl bar_mods3(void) { menu_ask(ASK_MOD_MENU + 4); }
+static void __cdecl bar_mods4(void) { menu_ask(ASK_MOD_MENU + 5); }
+static void __cdecl bar_mods5(void) { menu_ask(ASK_MOD_MENU + 6); }
+static void __cdecl bar_mods6(void) { menu_ask(ASK_MOD_MENU + 7); }
 // The Mods list's lines: Jen's names for the groups (the panel's tabs say them shorter)
 static const char *const kModsLine[MODS_LINES] = { "Game Mods", "Economy Mods", "Building Mods", "Unit Mods", "Unit Stats", "Unit Costs", "Fixes" };
 static const char *menu_bar_text(int group, int index)
@@ -9891,7 +9942,7 @@ static const char *menu_bar_text(int group, int index)
 	if (group == TXT_HELP && index == 0 && g_helpAsMods) return "Mods";
 	if (group == TXT_HELP && index == TXT_MOD_MENU) return "Mod Menu";
 	if (group == TXT_MODS) return index >= 1 && index <= MODS_LINES ? kModsLine[index - 1] : "Mods";
-	if (group == TXT_HD) return index >= 1 && index <= 4 ? kMenuTab[index - 1] : "HD";
+	if (group == TXT_HD) return index >= 1 && index <= HD_LINES ? kMenuTab[index - 1] : "HD";
 	return NULL;
 }
 typedef void (__cdecl *text_lookup_t)(int, int, int, int, void *, int);
@@ -9942,14 +9993,14 @@ static void menu_pending_tick(void)
 	int what = g_menuPending;
 	if (!what || left_button_down() || g_menuOpen || ++g_menuPendingWait < 4) return;
 	InterlockedExchange(&g_menuPending, 0);
-	if (what >= 5) {
+	if (what >= ASK_MOD_MENU) {
 		if (!g_jenMods) return;
-		if (what > 5) g_tabOf[1] = MODS_TAB0 + what - 6;
+		if (what > ASK_MOD_MENU) g_tabOf[1] = MODS_TAB0 + what - ASK_MOD_MENU - 1;
 		menu_show_panel(PANEL_MODS);
 	}
 	else if (what - 1 >= TAB_BATTLES) { g_tabOf[PANEL_BATTLE] = what - 1; menu_show_panel(PANEL_BATTLE); }   // (Battles: its own panel)
 	else { g_tabOf[PANEL_HD] = what - 1; menu_show_panel(PANEL_HD); }
-	logf_("menu bar: %s", what == 5 ? "Mod Menu" : what > 5 ? kModsLine[what - 6] : kMenuTab[what - 1]);
+	logf_("menu bar: %s", what == ASK_MOD_MENU ? "Mod Menu" : what > ASK_MOD_MENU ? kModsLine[what - ASK_MOD_MENU - 1] : kMenuTab[what - 1]);
 }
 static void menu_bar_install(void)
 {
@@ -9966,12 +10017,12 @@ static void menu_bar_install(void)
 	if (!ok) { logf_("not hooked: unexpected code or data at the menu bar (0x004dc428): no Mods and HD titles"); return; }
 	g_barFile = game[0]; g_barOptions = game[1]; g_barHelp = game[2];
 	g_barMods = (bar_title_t){ 0, 0, game[0].y, TXT_MODS, g_modsItems, MODS_LINES, 0 };
-	g_barHd = (bar_title_t){ 0, 0, game[0].y, TXT_HD, g_hdItems, 4, 0 };
+	g_barHd = (bar_title_t){ 0, 0, game[0].y, TXT_HD, g_hdItems, HD_LINES, 0 };
 	g_helpItems[0] = (bar_item_t){ 0, TXT_MOD_MENU, bar_mod_menu, 0 };
 	memcpy(g_helpItems + 1, (const void *)0x004dc3d0, 7 * sizeof *g_helpItems);
 	for (int i = 1; i < 8; i++) g_helpItems[i].y = (short)(i * 20);
-	void (__cdecl *const hd[4])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3 };
-	for (int i = 0; i < 4; i++) g_hdItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), hd[i], 0 };
+	void (__cdecl *const hd[HD_LINES])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3, bar_hd4 };
+	for (int i = 0; i < HD_LINES; i++) g_hdItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), hd[i], 0 };
 	void (__cdecl *const mods[MODS_LINES])(void) = { bar_mods0, bar_mods1, bar_mods2, bar_mods3, bar_mods4, bar_mods5, bar_mods6 };
 	for (int i = 0; i < MODS_LINES; i++) g_modsItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), mods[i], 0 };
 	g_bar[0].x = game[0].x;
@@ -10617,9 +10668,8 @@ static void menu_scroll_draw(void)
 	for (int i = 0; i < n; i++) vx = max(vx, 32 + width(kMenuLabel[kMenuTabItems[g_menuTab][i]], small) + 14);
 	for (int i = 0; i < n; i++) {
 		int item = kMenuTabItems[g_menuTab][i], y = y0 + 74 + i * 15, c = i == g_menuSel ? red : ink;
-		char v[64]; BOOL restart;
-		menu_value(item, v, sizeof v, &restart);
-		if (restart) strncat(v, " (restart)", sizeof v - strlen(v) - 1);
+		char v[96];
+		BOOL restart = menu_value_shown(item, v, sizeof v);
 		if (i == g_menuSel) // a pointer before the chosen line
 			for (int k = 0; k < 4; k++) line(x0 + 22 + k, y + 4 - (3 - k), x0 + 22 + k, y + 4 + (3 - k), red);
 		text(kMenuLabel[item], x0 + 32, y, small, c); // the small lettering: the body's is too large for a list
@@ -10654,6 +10704,12 @@ static void menu_scroll_draw(void)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
 	}
+	if (g_menuTab == TAB_SYSTEM) { // under its one row (it ends at y0 + 89): why
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 100 + k * 13, MS_W, small, ink);
+		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 186)
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
+		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
+	}
 	if (g_menuTab == TAB_BSCREEN) { // under its 5 rows (the last ends at y0 + 147)
 		ctext("Battle controls from the next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
 		ctext("Battle speed keys in single player only", x0, y0 + 214, MS_W, small, ink);
@@ -10662,7 +10718,7 @@ static void menu_scroll_draw(void)
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("All of them stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == 3) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
+	if (g_menuTab == TAB_BATTLES) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
 		ctext("* after a restart; the fixes from the next battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("The fixes stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
 	}
@@ -17317,7 +17373,7 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // lords2hd.ini at once under the key the patch reads at start-up. The battle screen's bar, gauge and report, the
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
-// off then) says "(restart)" when turned on.
+// off then) says "(restart to apply)" when turned on.
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
 static void menu18_value(int i, char *v, int n, BOOL *restart)
 {
@@ -19711,6 +19767,8 @@ static const char *game_dir(char *dir, int size)
 	return game_dir_of(w, dir, size);
 }
 
+#include "run_as_admin.h"   // Run as administrator off: the game restarts as the player
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 {
 	if (reason != DLL_PROCESS_ATTACH) return TRUE;
@@ -19718,7 +19776,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	const char *dirHow = game_dir(g_gameDir, sizeof g_gameDir);
 	snprintf(g_iniPath, sizeof g_iniPath, "%s\\lords2hd.ini", g_gameDir);
 	snprintf(g_logPath, sizeof g_logPath, "%s\\lords2hd.log", g_gameDir);
-	DeleteFileA(g_logPath);
+	BOOL restarted = run_as_admin_restarted();   // restarted by an administrator copy (run_as_admin.h)
+	if (!restarted) DeleteFileA(g_logPath);      // (the restarted game adds to its administrator copy's log)
 	InitializeCriticalSection(&g_lock);
 	InitializeCriticalSection(&g_composeLock);
 	InitializeCriticalSection(&g_recentLock);
@@ -19728,23 +19787,30 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	GetLocalTime(&t);
 	logf_("Lords of the Realm II HD, %04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 	if (dirHow) logf_("game folder: its name has letters outside the Windows code page, so the patch uses %s (%s)", dirHow, g_gameDir);
+	if (run_as_admin_arm(restarted)) return TRUE;   // started as administrator: the game restarts as the player's account
+	mod_start();
+	return TRUE;
+}
+
+/* The patch's setup: from DllMain, or from run_as_admin.h's da_entry when the game ends up running as administrator. */
+static void mod_start(void)
+{
 	pak_open();
 	if (known_build()) ini_add_missing();
 	read_settings();
 	if (!known_build()) {
 		logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
 		g_emulate = FALSE;
-		return TRUE;
+		return;
 	}
 	AddVectoredExceptionHandler(1, crash_logger);
 	if (!g_emulate) {
 		logf_("[Display] Enabled=0: stock DirectDraw");
-		return TRUE;
+		return;
 	}
 	// The window is drawn at the monitor's real pixels; without this Windows would stretch it
 	// again on displays with scaling above 100%.
 	BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
 	if (aware) aware();
 	install();
-	return TRUE;
 }

@@ -168,7 +168,7 @@ VIDEOS AND MUSIC
   Lords2Resounded tool (github.com/gqzomer/Lords2Resounded) into lords2hd\music.
 
 SETTINGS
-Press F10 in the game for the settings panel (Display, Performance and Quality of life; Tab
+Press F10 in the game for the settings panel (Display, Performance, Quality of life and System; Tab
 switches them; a right-click closes it), F9 for the battle settings (Battles, Battle screen and Movement;
 with the Modern battle controls on, Controls lists their mouse buttons and keys):
 most changes apply at once and are saved, the battle fixes from the next battle. F8 is the
@@ -215,6 +215,11 @@ CycleKeys=0     , and . (and the < > buttons) do not jump through your counties 
 ArmyPanel=0     no army scroll beside the side panel while one of your armies is selected
 Letters=0       diplomatic letters start empty, as the original (default: a fresh letter each time)
 Resounded=0     the game's own voices instead of the ones restored by Lords2Resounded
+RunAsAdmin=0    Steam's copy restarts as your own account instead of running as administrator (F10, System;
+                after a restart). It takes RUNASADMIN and WINXPSP3 out of Windows' compatibility settings for
+                Lords2.exe, which Steam writes again at each launch; if the restart fails they are put back and
+                the game runs as administrator. So it does when your account can't write to the game's folder
+                (its saves and settings would go elsewhere). Other copies (GOG's) are never restarted
 
 ABOUT THE ART
 The HD art and the videos' frames are the game's own, enlarged with an AI upscaler. Some sides of the

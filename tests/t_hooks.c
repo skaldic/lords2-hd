@@ -209,6 +209,9 @@ TEST(hooks_menu_bar_mods_and_hd)   // the menu bar: Help named Mods (Mod Menu fi
 	CHECK(!strcmp(menu_bar_text(TXT_MODS, 3), "Building Mods")); CHECK(!strcmp(menu_bar_text(TXT_MODS, 7), "Fixes"));
 	CHECK(!strcmp(menu_bar_text(TXT_HD, 0), "HD"));
 	CHECK(!strcmp(menu_bar_text(TXT_HD, 3), "Quality of life"));
+	CHECK(!strcmp(menu_bar_text(TXT_HD, 4), "System")); CHECK(!strcmp(menu_bar_text(TXT_HD, 5), "Battles"));
+	CHECK(g_barHd.items == g_hdItems && g_barHd.count == HD_LINES && HD_LINES == 5);
+	CHECK(g_hdItems[4].fn == bar_hd4 && g_hdItems[4].y == 80);
 	// the 4:3 county map (the shields from x 270): Help named Mods, Mod Menu first, then HD; the fifth unclickable
 	*(int *)0x0057c8fc = 0;
 	CHECK_EQ(menu_bar_layout(), 4);
@@ -246,7 +249,11 @@ TEST(hooks_menu_bar_mods_and_hd)   // the menu bar: Help named Mods (Mod Menu fi
 	for (int i = 0; i < 6; i++) menu_pending_tick();
 	CHECK(g_menuOpen && !g_menuMods); CHECK_EQ(g_menuTab, 2);
 	menu_toggle();
-	bar_hd3();                                                // HD > Battles: the battle settings panel
+	bar_hd3();                                                // HD > System: the F10 panel's fourth tab
+	for (int i = 0; i < 6; i++) menu_pending_tick();
+	CHECK(g_menuOpen && !g_menuBattle && !g_menuMods); CHECK_EQ(g_menuTab, TAB_SYSTEM);
+	menu_toggle();
+	bar_hd4();                                                // HD > Battles: the battle settings panel
 	for (int i = 0; i < 6; i++) menu_pending_tick();
 	CHECK(g_menuOpen && g_menuBattle); CHECK_EQ(g_menuTab, TAB_BATTLES);
 	menu_toggle();

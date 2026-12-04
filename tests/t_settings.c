@@ -21,28 +21,31 @@ static char *t_slurp(const char *rel)   // a repository file as one string (free
 typedef struct { char sec[16], key[32], def[32]; BOOL isInt; } t_key;
 static int t_scan_keys(t_key *out, int max)
 {
-	char *src = t_slurp("hd\\lords2hd.c");
-	if (!src) return -1;
+	static const char *const files[] = { "hd\\lords2hd.c", "hd\\run_as_admin.h" };
 	int n = 0;
-	static const char *const pat[2] = { "GetPrivateProfileIntA(\"", "GetPrivateProfileStringA(\"" };
-	for (int k = 0; k < 2; k++)
-		for (char *p = strstr(src, pat[k]); p; p = strstr(p + 1, pat[k])) {
-			t_key t = { { 0 }, { 0 }, { 0 }, k == 0 };
-			const char *q = p + strlen(pat[k]);
-			int i = 0;
-			while (*q && *q != '"' && i < 15) t.sec[i++] = *q++;
-			if (strncmp(q, "\", \"", 4)) continue;
-			q += 4; i = 0;
-			while (*q && *q != '"' && i < 31) t.key[i++] = *q++;
-			if (strncmp(q, "\", ", 3)) continue;
-			q += 3; i = 0;
-			if (!t.isInt) { if (*q != '"') continue; q++; while (*q && *q != '"' && i < 31) t.def[i++] = *q++; }
-			else while (*q && *q != ',' && i < 31) t.def[i++] = *q++;
-			BOOL dup = FALSE;
-			for (int j = 0; j < n; j++) if (!strcmp(out[j].sec, t.sec) && !strcmp(out[j].key, t.key)) dup = TRUE;
-			if (!dup && n < max) out[n++] = t;
-		}
-	free(src);
+	for (int f = 0; f < (int)(sizeof files / sizeof *files); f++) {
+		char *src = t_slurp(files[f]);
+		if (!src) return -1;
+		static const char *const pat[2] = { "GetPrivateProfileIntA(\"", "GetPrivateProfileStringA(\"" };
+		for (int k = 0; k < 2; k++)
+			for (char *p = strstr(src, pat[k]); p; p = strstr(p + 1, pat[k])) {
+				t_key t = { { 0 }, { 0 }, { 0 }, k == 0 };
+				const char *q = p + strlen(pat[k]);
+				int i = 0;
+				while (*q && *q != '"' && i < 15) t.sec[i++] = *q++;
+				if (strncmp(q, "\", \"", 4)) continue;
+				q += 4; i = 0;
+				while (*q && *q != '"' && i < 31) t.key[i++] = *q++;
+				if (strncmp(q, "\", ", 3)) continue;
+				q += 3; i = 0;
+				if (!t.isInt) { if (*q != '"') continue; q++; while (*q && *q != '"' && i < 31) t.def[i++] = *q++; }
+				else while (*q && *q != ',' && i < 31) t.def[i++] = *q++;
+				BOOL dup = FALSE;
+				for (int j = 0; j < n; j++) if (!strcmp(out[j].sec, t.sec) && !strcmp(out[j].key, t.key)) dup = TRUE;
+				if (!dup && n < max) out[n++] = t;
+			}
+		free(src);
+	}
 	return n;
 }
 /* Read by the patch but left out of the shipped ini on purpose (and the [Debug], [Tutorial] and [Patch] sections). */
@@ -71,12 +74,13 @@ TEST(settings_found_in_the_source)
 	t_key k[128];
 	int n = t_scan_keys(k, 128);
 	CHECK(n >= 50);                             // (the scan itself works: the patch reads about 60)
-	BOOL wide = FALSE, mop = FALSE;
+	BOOL wide = FALSE, mop = FALSE, runAsAdmin = FALSE;
 	for (int i = 0; i < n; i++) {
 		if (!strcmp(k[i].key, "Wide") && k[i].isInt && !strcmp(k[i].def, "1")) wide = TRUE;
 		if (!strcmp(k[i].sec, "Game") && !strcmp(k[i].key, "MopUpFix")) mop = TRUE;
+		if (!strcmp(k[i].key, "RunAsAdmin")) runAsAdmin = TRUE;   // (read in run_as_admin.h)
 	}
-	CHECK(wide); CHECK(mop);
+	CHECK(wide); CHECK(mop); CHECK(runAsAdmin);
 }
 
 TEST(settings_every_one_is_in_the_shipped_ini)
@@ -384,6 +388,45 @@ TEST(f10_readme_table_matches_the_panel)
 }
 
 
+TEST(f10_system_tab_run_as_administrator)
+{
+	t_shipped_settings();
+	g_menuMods = g_menuBattle = FALSE;
+	CHECK_EQ(TAB_SYSTEM, 3);                    // F10's fourth tab, after Quality of life
+	REQUIRE(!strcmp(kMenuTab[TAB_SYSTEM], "System"));
+	CHECK(menu_tab_shown(TAB_SYSTEM));
+	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], -1);
+	CHECK(!strcmp(kMenuLabel[M_RUNASADMIN], "Run as administrator *"));
+	char v[96]; BOOL rs;
+	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);    // as it ships: as Windows starts it
+	menu_change(M_RUNASADMIN);                  // from the next start: the panel asks for a restart
+	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(rs);
+	char shown[96]; menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off (restart to apply)"));
+	CHECK_EQ(GetPrivateProfileIntA("Display", "RunAsAdmin", -1, g_iniPath), 0);
+	menu_change(M_RUNASADMIN);                  // back to how the game started: nothing to restart for
+	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
+	CHECK_EQ(GetPrivateProfileIntA("Display", "RunAsAdmin", -1, g_iniPath), 1);
+	t_shipped_settings();
+}
+TEST(f10_run_as_administrator_off_says_when_it_cant_apply)
+{
+	// Steam's copy started as administrator in a folder the player can't write to: Off can't restart it (run_as_admin.h)
+	t_shipped_settings();
+	g_menuMods = g_menuBattle = FALSE;
+	g_daNoWrite = TRUE;
+	char shown[96];
+	menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "On"));   // On: as it is, nothing to say
+	CHECK(!menu_system_cant_apply());
+	menu_change(M_RUNASADMIN);
+	CHECK(!menu_value_shown(M_RUNASADMIN, shown, sizeof shown));     // Off: no restart would apply it
+	CHECK(!strcmp(shown, "Off (can't apply here)"));
+	CHECK(menu_system_cant_apply());                                  // and the System tab says why
+	for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) CHECK(strlen(kSystemNoWrite[k]) <= 50);   // (the scroll's width)
+	g_daNoWrite = FALSE;
+	menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off (restart to apply)"));
+	CHECK(!menu_system_cant_apply());
+	t_shipped_settings();
+}
 TEST(settings_blue_shield)
 {
 	// [Display] BlueShield: the blue lord's battle shield, recoloured in memory as misc_bat.pl8 is read
@@ -575,7 +618,7 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES);   // F10: the patch's 3 tabs (the battle ones: F9)
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES);   // F10: the patch's 4 tabs (the battle ones: F9)
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
@@ -945,9 +988,13 @@ TEST(f10_restart_marks)
 	g_bcOk = bcOk;
 	t_shipped_settings();
 	menu_change(M_WIDE); menu_value(M_WIDE, v, sizeof v, &rs); CHECK(rs);       // widescreen: after a restart
+	char shown[96];
+	CHECK(menu_value_shown(M_WIDE, shown, sizeof shown));                       // the panel says what to do
+	CHECK(!strcmp(shown, "Off (restart to apply)"));
 	menu_change(M_WIDE); menu_value(M_WIDE, v, sizeof v, &rs); CHECK(!rs);
 	menu_change(M_RENDERER); menu_value(M_RENDERER, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_TEXT); menu_value(M_TEXT, v, sizeof v, &rs); CHECK(!rs);       // the rest at once
+	CHECK(!menu_value_shown(M_TEXT, shown, sizeof shown)); CHECK(!strcmp(shown, v));   // no mark
 	g_bfOk[BF_ENGAGE] = FALSE;                  // its hooks never went in: switching it on needs a restart
 	menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_BF_ENGAGE); menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(!rs);   // off: nothing to wait for

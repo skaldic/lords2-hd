@@ -355,21 +355,21 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on three tabs, Display, Performance and Quality
-of life (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
+Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
+of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
 tabs, Battles, Battle screen and Movement; with the Modern battle controls on, a fourth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
 too, and F10 goes back. Click a line (or use the arrow keys
 and Enter) to change it, right-click to close. Most changes apply at once; those marked * (widescreen,
-battle zoom-out, drawing on the graphics card or the processor) after a restart, and the battle fixes,
+battle zoom-out, drawing on the graphics card or the processor, run as administrator) after a restart, and the battle fixes,
 the battle controls, A* routes, group speed and the waits after chokes from the next battle. A switch
-that was off when the game started says "(restart)" when turned on. **Ctrl+F10** switches the FPS
+that was off when the game started says "(restart to apply)" when turned on. **Ctrl+F10** switches the FPS
 counter: off, frames a second, or detailed timings.
 
 The same can be reached with the mouse from the menu bar at the top of the county map and battles,
-which reads File, Options, Help, **Mods**, **HD**: HD opens the scroll at Display, Performance or
-Quality of life, or the battle settings at Battles, and
+which reads File, Options, Help, **Mods**, **HD**: HD opens the scroll at Display, Performance,
+Quality of life or System, or the battle settings at Battles, and
 Mods (while Jen With a B's Mods is on) opens that panel at any of its groups. On the county map at 4:3
 the rival lords' shields leave room for four titles only: there Help is named Mods and its list starts
 with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
@@ -396,6 +396,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Fresh letters | On, Off | On | `Letters` |
 | Quality of life | Lords2Resounded | On, Off | On | `Resounded` |
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
+| System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
 | Battles | Group cohesion | On, Off | On | `GroupMoveFix` |
@@ -447,6 +448,19 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Unit costs | Buy price | Original (sell price + the merchant's share), or a price (never below the sell price) | Original | `<Unit>BuyPrice` in `[Units]` |
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
+
+**Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
+administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
+your own account before any of its code runs; Steam's overlay and play time keep working, and you might
+still be prompted by UAC. It applies from the next start. To restart, the game takes RUNASADMIN and
+WINXPSP3 out of Windows' compatibility settings for Lords2.exe (on a standard account where an administrator's
+password was typed, the player's own settings too); Steam writes them again at each launch, so
+nothing is left to undo when you turn it back on or uninstall. If the restart fails, they are put back and
+the game runs as administrator, as without the patch (`lords2hd.log` says why). It also runs as administrator
+when your account can't write to the game's folder (a Steam library in Program Files, say): restarted, the
+game's saves and settings would end up in Windows' VirtualStore folder, where the game doesn't look when it runs as
+administrator; F10 then shows Off as "Off (can't apply here)" and says why. Other copies, GOG's or any outside a
+Steam library, are never restarted: running them as administrator stays your choice.
 
 The four battle fixes stay off in multiplayer. The campaign fixes (the food ration fix, the wheat fix, the
 castle cap fix and the siege garrison fix) run in a multiplayer game when the host has them on and every
