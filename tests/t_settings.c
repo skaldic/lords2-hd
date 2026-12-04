@@ -174,6 +174,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 		"GetPrivateProfileIntA(\"Display\", \"BattleReport\", 1,", "GetPrivateProfileIntA(\"Game\", \"BattleSpeedKeys\", 1,",
 		"GetPrivateProfileStringA(\"Game\", \"BattleControls\", \"Classic\",", "GetPrivateProfileIntA(\"Game\", \"PathAStar\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupSpeed\", 1,", "GetPrivateProfileIntA(\"Game\", \"ChokeWait\", 1,",
+		"GetPrivateProfileIntA(\"Game\", \"GroupLanes\", 0,",
 		"GetPrivateProfileIntA(\"Game\", \"CatapultStop\", 1,", "GetPrivateProfileIntA(\"Game\", \"MopUpArchers\", 0," };
 	char *src = t_slurp("hd\\lords2hd.c");
 	for (int k = 0; k < (int)(sizeof k18 / sizeof *k18); k++) {
@@ -194,6 +195,7 @@ static void t_ini18(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 0, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 }
@@ -278,7 +280,7 @@ static int t_panel(int i)
 	case M_ABAR: return g_abBar;          case M_AGAUGE: return g_abGauge;      case M_AREPORT: return g_abReport;
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
-	case M_MUARCH: return g_fixMopUpArchers;
+	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
 	case M_JEN_DOOR_IN: return g_jenDoorIn; case M_JEN_DOOR_OUT: return g_jenDoorOut;

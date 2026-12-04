@@ -5174,7 +5174,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5219,7 +5219,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
 	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
-	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
+	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -5423,7 +5423,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -17170,6 +17170,7 @@ static int g_grPlannedThisStep;
 static BOOL g_grSolo;                 // gr_plan for one unit alone: no lane costs, nothing marked
 static int g_grAvoid = -1;            // a cell gr_plan must not use (a friend standing in the way)
 static int *g_grOut, g_grOutMax;      // set: gr_plan only hands back the cells (goal first), at most this many
+static const BYTE *g_grExtra;         // set: a cost added for each cell (group lanes: other groups' lanes)
 
 static BOOL gr_line_clear(int x0, int y0, int x1, int y1)
 {
@@ -17224,7 +17225,7 @@ static int gr_plan(int me, int gx, int gy)
 			int v = vy * 80 + vx;
 			if (!dm_step_ok(u, v)) continue;
 			if (v == g_grAvoid) continue;
-			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0));
+			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0)) + (g_grExtra ? g_grExtra[v] : 0);
 			if (stamp[v] != cur) { stamp[v] = cur; closed[v] = 0; g[v] = 0x7fffffff; }
 			if (closed[v] || cost >= g[v]) continue;
 			g[v] = cost; from[v] = u;
@@ -17380,6 +17381,223 @@ static void gr_route(int me)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// Group lanes ([Game] GroupLanes=1, off by default; needs GroupMoveFix; single player only, both sides, decided at a
+// battle's start). The user's report: a group sent somewhere walked in one long file and waited in line, through a gap
+// between two lakes with room to spread, and worst of all onto and along castle walls. Two causes: with a clear straight
+// line every unit walks straight at its own place, so a block of units closes into a column; and with GroupMoveFix the
+// followers' shifted way was pushed onto the leader's own cells wherever the cell beside it was blocked (A* ways hug the
+// obstacle they go round). Now every unit of an ordered group that has LN_MIN cells or more to go is planned with its
+// group at once:
+// - one way (A*, the game's movement rules) from the unit nearest the group's middle to the group's destination;
+// - lanes along it side by side: as many as the group is wide across the way at the start (its units' places across
+//   it), and at least one for every 3 of its units (a group strung out along the way fans out too), at most LN_MAX. At each cell of the way the lanes lie across it (8 directions: a
+//   diagonal way gets diagonal lanes), shifted together away from a forest, lake or wall the way hugs, and squeezed onto
+//   fewer cells where the open ground across the way is narrower, down to one at a bridge, a gate or a wall walk one cell
+//   wide (on a wall, height 2 and up, the lanes stay on the wall's own level);
+// - each unit takes the lane on its side of the group (by its place across the way, an equal share to a lane, the front
+//   first), joins it at the lane's cell nearest to it, leaves it at the cell nearest its own place and walks there.
+// Whole numbers only, from game state alone: the same on every PC. A unit the plan can't serve (no way, it can't reach
+// its lane) gets GroupMoveFix's own route instead.
+#define LN_MIN 6        // cells to its place: nearer units walk there the game's way
+#define LN_MAX 4        // lanes at most
+#define LN_W 3          // cells looked at across the way on each side
+#define LN_SPINE 400    // way cells planned at most
+static BOOL g_fixGroupLanes, g_lnOn;
+static int g_lnSpine[LN_SPINE], g_lnSpineN;
+static int g_lnLane[LN_MAX][LN_SPINE * 3], g_lnLaneN[LN_MAX];
+static int g_lnNarrow, g_lnNarrowAt;   // (the last plan: the fewest lanes along it, and where)
+// Other groups of the same side planned in the last LN_SHARE steps (several groups sent to one place at once): their
+// lanes cost LN_COST a cell and the cells beside them half that, so the next group's way goes beside them instead of
+// laying its lanes over theirs; where the ground is narrow they still share it.
+#define LN_SHARE 164
+#define LN_COST 6
+static BYTE g_lnUsed[3][6400];
+static unsigned g_lnUsedT[3];
+static BOOL g_lnUsedAny[3];
+
+static void ln_quant(int dx, int dy, int *ux, int *uy)   // a direction as one of 8
+{
+	if (!dx && !dy) { *ux = 0; *uy = 1; return; }
+	int ax = abs(dx), ay = abs(dy);
+	*ux = ax * 2 < ay ? 0 : (dx > 0) - (dx < 0);
+	*uy = ay * 2 < ax ? 0 : (dy > 0) - (dy < 0);
+}
+static void ln_dir(int i, int *ux, int *uy)   // the way's direction at its cell i (over 3 cells each side)
+{
+	int a = g_lnSpine[i - 3 < 0 ? 0 : i - 3], b = g_lnSpine[i + 3 >= g_lnSpineN ? g_lnSpineN - 1 : i + 3];
+	ln_quant(b % 80 - a % 80, b / 80 - a / 80, ux, uy);
+}
+
+// How far the open ground goes across the way from (x, y), in steps of (nx, ny), at most LN_W: each step a legal move
+// from the last, and on a wall (height 2 and up) on its level.
+static int ln_extent(int x, int y, int nx, int ny)
+{
+	int h = BCELL(x, y)[4], k = 0, px = x, py = y;
+	while (k < LN_W) {
+		int cx = px + nx, cy = py + ny;
+		if (cx < 0 || cx > 79 || cy < 0 || cy > 79 || !dm_step_ok(py * 80 + px, cy * 80 + cx)) break;
+		if (h >= 2 && BCELL(cx, cy)[4] != h) break;
+		k++; px = cx; py = cy;
+	}
+	return k;
+}
+
+// Legal single steps from cell a toward cell b (straight at it, else the two steps beside that direction), appended
+// to out (at most max cells in all); FALSE when it gets stuck, runs out of tries or of room.
+static BOOL ln_walk(int a, int b, int *out, int *n, int max, int tries)
+{
+	int px = a % 80, py = a / 80, tx = b % 80, ty = b / 80;
+	for (int t = 0; (px != tx || py != ty) && t < tries; t++) {
+		int sx = (tx > px) - (tx < px), sy = (ty > py) - (ty < py);
+		int cand[3][2] = { { sx, sy }, { sx, 0 }, { 0, sy } }, k;
+		if (!sx) { cand[1][0] = 1; cand[1][1] = sy; cand[2][0] = -1; cand[2][1] = sy; }
+		if (!sy) { cand[1][0] = sx; cand[1][1] = 1; cand[2][0] = sx; cand[2][1] = -1; }
+		for (k = 0; k < 3; k++) {
+			int nx = px + cand[k][0], ny = py + cand[k][1];
+			if ((cand[k][0] || cand[k][1]) && nx >= 0 && nx < 80 && ny >= 0 && ny < 80 && dm_step_ok(py * 80 + px, ny * 80 + nx)) {
+				if (*n >= max) return FALSE;
+				px = nx; py = ny; out[(*n)++] = py * 80 + px;
+				break;
+			}
+		}
+		if (k == 3) return FALSE;
+	}
+	return px == tx && py == ty;
+}
+
+// The lanes along the planned way (g_lnSpine), `lanes` of them, each a chain of legal steps.
+static void ln_build(int lanes)
+{
+	g_lnNarrow = lanes; g_lnNarrowAt = g_lnSpine[0];
+	for (int l = 0; l < lanes; l++) g_lnLaneN[l] = 0;
+	for (int i = 0; i < g_lnSpineN; i++) {
+		int s = g_lnSpine[i], sx = s % 80, sy = s / 80, ux, uy;
+		ln_dir(i, &ux, &uy);
+		int nx = -uy, ny = ux;   // across the way
+		int el = ln_extent(sx, sy, -nx, -ny), er = ln_extent(sx, sy, nx, ny);
+		int lo = -(lanes - 1) / 2, hi = lo + lanes - 1;
+		if (hi > er) { lo -= hi - er; hi = er; }     // away from what the way hugs on that side
+		if (lo < -el) lo = -el;
+		int distinct = 0, last = 0x7fffffff;
+		for (int l = 0; l < lanes; l++) {
+			int o = lo + l;
+			if (o > er) o = er;
+			if (o < -el) o = -el;
+			if (o != last) distinct++;
+			last = o;
+			int c = (sy + o * ny) * 80 + sx + o * nx;
+			int *L = g_lnLane[l], *n = &g_lnLaneN[l];
+			if (!*n) { L[(*n)++] = c; continue; }
+			if (c == L[*n - 1]) continue;
+			int keep = *n;
+			if (!ln_walk(L[*n - 1], c, L, n, LN_SPINE * 3, 8)) {   // can't get across to it: to the way's own cell
+				*n = keep;
+				if (!ln_walk(L[*n - 1], s, L, n, LN_SPINE * 3, 8)) *n = keep;
+			}
+		}
+		if (distinct < g_lnNarrow) { g_lnNarrow = distinct; g_lnNarrowAt = s; }
+	}
+}
+
+static int ln_nearest(const int *L, int n, int from, int x, int y)   // the lane's cell nearest (x, y), from index from on
+{
+	int best = from, bd = 0x7fffffff;
+	for (int k = from; k < n; k++) {
+		int d = cheb(L[k] % 80, L[k] / 80, x, y);
+		if (d < bd) { bd = d; best = k; }
+	}
+	return best;
+}
+
+// Plans the queued units figs[0..*pn-1] of group g together. The units it routes are taken out of figs; the ones
+// left are for the caller to route the GroupMoveFix way. Returns how many it routed.
+static int ln_plan_group(int g, int *figs, int *pn)
+{
+	int m[81], k = 0;
+	for (int i = 0; i < *pn; i++) {
+		BYTE *f = FIG(figs[i]);
+		if (f[0x2c] && GR_MARCHING(f) && f[0x12] < 7) m[k++] = figs[i];
+	}
+	if (k < 2) return 0;
+	int dx = GRP_S(g, 0x22), dy = GRP_S(g, 0x24);
+	if (dx < 0 || dx > 79 || dy < 0 || dy > 79) return 0;
+	// the way: from the unit nearest the group's middle
+	int sx = 0, sy = 0, c = m[0], cd = 0x7fffffff;
+	for (int i = 0; i < k; i++) { sx += FIG_S(m[i], 0x20); sy += FIG_S(m[i], 0x22); }
+	for (int i = 0; i < k; i++) {
+		int ex = FIG_S(m[i], 0x20) * k - sx, ey = FIG_S(m[i], 0x22) * k - sy, d = ex * ex + ey * ey;
+		if (d < cd || (d == cd && m[i] < c)) { cd = d; c = m[i]; }
+	}
+	static int out[LN_SPINE];
+	int side = FIG(c)[0x2c] < 3 ? FIG(c)[0x2c] : 0;
+	if (g_lnUsedAny[side] && g_btick - g_lnUsedT[side] > LN_SHARE) { memset(g_lnUsed[side], 0, 6400); g_lnUsedAny[side] = FALSE; }
+	g_grSolo = TRUE; g_grAvoid = -1; g_grOut = out; g_grOutMax = LN_SPINE - 1; g_grExtra = g_lnUsedAny[side] ? g_lnUsed[side] : NULL;
+	int w = gr_plan(c, dx, dy);
+	g_grSolo = FALSE; g_grOut = NULL; g_grExtra = NULL;
+	int c0 = FIG_S(c, 0x22) * 80 + FIG_S(c, 0x20);
+	if (!w) return 0;
+	g_lnSpineN = 0;
+	g_lnSpine[g_lnSpineN++] = c0;
+	for (int i = w - 1; i >= 0; i--) g_lnSpine[g_lnSpineN++] = out[i];
+	// how wide the group is across the way at the start (over its first 6 cells): its lanes
+	int b = g_lnSpine[g_lnSpineN - 1 < 6 ? g_lnSpineN - 1 : 6], ux, uy;
+	ln_quant(b % 80 - c0 % 80, b / 80 - c0 / 80, &ux, &uy);
+	int nx = -uy, ny = ux, across[81], along[81], seen[LN_MAX + 1], ns = 0;
+	for (int i = 0; i < k; i++) {
+		int rx = FIG_S(m[i], 0x20) - c0 % 80, ry = FIG_S(m[i], 0x22) - c0 / 80, j;
+		across[i] = rx * nx + ry * ny; along[i] = rx * ux + ry * uy;
+		for (j = 0; j < ns && seen[j] != across[i]; j++) {}
+		if (j == ns && ns <= LN_MAX) seen[ns++] = across[i];
+	}
+	// (a group already strung out along the way fans out too: at least one lane for every 3 of its units)
+	int lanes = ns > (k + 2) / 3 ? ns : (k + 2) / 3;
+	if (lanes > LN_MAX) lanes = LN_MAX;
+	if (lanes > k) lanes = k;
+	for (int i = 1; i < k; i++) {   // across the way, then the front first, then by number
+		int a = across[i], o = along[i], f = m[i], j = i;
+		while (j > 0 && (across[j - 1] > a || (across[j - 1] == a && (along[j - 1] < o || (along[j - 1] == o && m[j - 1] > f))))) {
+			across[j] = across[j - 1]; along[j] = along[j - 1]; m[j] = m[j - 1]; j--;
+		}
+		across[j] = a; along[j] = o; m[j] = f;
+	}
+	ln_build(lanes);
+	for (int l = 0; l < lanes; l++) for (int q = 0; q < g_lnLaneN[l]; q++) {   // (for the groups planned after it)
+		int lc = g_lnLane[l][q], lx = lc % 80, ly = lc / 80;
+		for (int ddy = -1; ddy <= 1; ddy++) for (int ddx = -1; ddx <= 1; ddx++) {
+			int cx = lx + ddx, cy = ly + ddy;
+			if (cx < 0 || cx > 79 || cy < 0 || cy > 79) continue;
+			BYTE v = ddx || ddy ? LN_COST / 2 : LN_COST;
+			if (g_lnUsed[side][cy * 80 + cx] < v) g_lnUsed[side][cy * 80 + cx] = v;
+		}
+	}
+	g_lnUsedT[side] = g_btick; g_lnUsedAny[side] = TRUE;
+	if (g_blog && g_battleLog >= 1)
+		blog("lanes group %d: %d units, %d lanes, way %d cells to %d,%d, narrowest %d lane%s at %d,%d", g, k, lanes, g_lnSpineN - 1, dx, dy,
+			g_lnNarrow, g_lnNarrow == 1 ? "" : "s", g_lnNarrowAt % 80, g_lnNarrowAt / 80);
+	int per = (k + lanes - 1) / lanes, routed = 0;
+	static int r[LN_SPINE * 3 + 100];
+	const int rmax = LN_SPINE * 3 + 100;
+	for (int i = 0; i < k; i++) {
+		int me = m[i], l = i / per;
+		if (l >= lanes) l = lanes - 1;
+		const int *L = g_lnLane[l];
+		int LNn = g_lnLaneN[l], x = FIG_S(me, 0x20), y = FIG_S(me, 0x22), gx = FIG_S(me, 0x24), gy = FIG_S(me, 0x26), rn = 0;
+		if (LNn < 1 || gx < 0 || gx > 79 || gy < 0 || gy > 79) continue;
+		int j = ln_nearest(L, LNn, 0, x, y), e = ln_nearest(L, LNn, j, gx, gy);
+		if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) continue;   // can't reach its lane: the old way
+		for (int q = j + 1; q <= e && rn < rmax; q++) r[rn++] = L[q];
+		int at = rn ? r[rn - 1] : y * 80 + x, keep = rn;
+		if (!ln_walk(at, gy * 80 + gx, r, &rn, rmax, 40)) rn = keep;   // (the game walks the rest)
+		if (!rn) continue;
+		gr_set_path(me, r, rn);
+		g_bplanned++; routed++;
+		for (int q = 0; q < *pn; q++) if (figs[q] == me) { figs[q] = figs[--*pn]; break; }
+		if (g_blog && g_battleLog >= 1) blog("route fig %d (group %d, lane %d of %d) to %d,%d: %d cells", me, g, l + 1, lanes, gx, gy, rn);
+	}
+	return routed;
+}
+
 static void __cdecl h_slot(int x, int y, int fig, int group)
 {
 	// the formation step hands places out again every ~500 steps: a unit still walking its route to
@@ -17398,7 +17616,8 @@ static void __cdecl h_slot(int x, int y, int fig, int group)
 	BYTE *f = FIG(fig);
 	if (!f[0x2c] || !GR_MARCHING(f) || f[0x12] >= 7) return;
 	int x0 = FIG_S(fig, 0x20), y0 = FIG_S(fig, 0x22);
-	if (max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
+	if (g_lnOn ? max(abs(x - x0), abs(y - y0)) < LN_MIN :   // (lanes: every unit with some way to go, planned with its group)
+		max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
 	for (int k = 0; k < g_grQLen; k++) if (g_grQueue[k] == fig) return;
 	if (g_grQLen < 80) g_grQueue[g_grQLen++] = fig;
 }
@@ -17428,6 +17647,18 @@ static void gr_step(void)
 	g_grPlannedThisStep = 0;
 	while (g_grQLen > 0 && g_grPlannedThisStep < GR_PER_STEP) {
 		int fig = g_grQueue[0];
+		if (g_lnOn) {   // lanes: the whole group's queued units at once (a group a step), the old way for any it can't serve
+			int g = FIG_S(fig, 0x178), figs[81], n = 0, q = 0;
+			for (int k = 0; k < g_grQLen; k++) {
+				if (FIG_S(g_grQueue[k], 0x178) == g) figs[n++] = g_grQueue[k];
+				else g_grQueue[q++] = g_grQueue[k];
+			}
+			g_grQLen = q;
+			ln_plan_group(g, figs, &n);
+			for (int k = 0; k < n; k++) gr_route(figs[k]);
+			g_grPlannedThisStep = GR_PER_STEP;
+			break;
+		}
 		memmove(g_grQueue, g_grQueue + 1, (size_t)(--g_grQLen) * sizeof g_grQueue[0]);
 		gr_route(fig);
 		g_grPlannedThisStep++;
@@ -18334,6 +18565,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_BCTRL: snprintf(v, n, "%s", g_bcSet ? "Modern" : "Classic"); *restart = g_bcSet && !g_bcOk; break;
 	case M_ASTAR: snprintf(v, n, "%s", menu18_onoff(g_fixAStar)); *restart = g_fixAStar && !o_route_search; break;
 	case M_GSPEED: snprintf(v, n, "%s", menu18_onoff(g_fixGroupSpeed)); *restart = g_fixGroupSpeed && !o_mover; break;
+	case M_LANES: snprintf(v, n, "%s", menu18_onoff(g_fixGroupLanes)); *restart = g_fixGroupLanes && !o_slot; break;
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
@@ -18353,6 +18585,7 @@ static void menu18_change(int i)
 		break;
 	case M_ASTAR: g_fixAStar = !g_fixAStar; ini_set("Game", "PathAStar", g_fixAStar); break;
 	case M_GSPEED: g_fixGroupSpeed = !g_fixGroupSpeed; ini_set("Game", "GroupSpeed", g_fixGroupSpeed); break;
+	case M_LANES: g_fixGroupLanes = !g_fixGroupLanes; ini_set("Game", "GroupLanes", g_fixGroupLanes); break;
 	case M_CHOKE: g_fixChokeWait = !g_fixChokeWait; ini_set("Game", "ChokeWait", g_fixChokeWait); break;
 	case M_CATSTOP: g_fixCatStop = !g_fixCatStop; ini_set("Game", "CatapultStop", g_fixCatStop); break;
 	case M_MUARCH: g_fixMopUpArchers = !g_fixMopUpArchers; ini_set("Game", "MopUpArchers", g_fixMopUpArchers); break;
@@ -18942,6 +19175,8 @@ static void battle_reset(void)
 	memset(g_aiCharged, 0, sizeof g_aiCharged); memset(g_aiBack, 0, sizeof g_aiBack); memset(g_aiRescue, 0, sizeof g_aiRescue);
 	// F10, Battles: the fixes switched between battles only, never in the middle of one
 	g_fixJitter = g_bfSet[BF_PATH] && g_bfOk[BF_PATH]; g_fixGroupMove = g_bfSet[BF_GROUP] && g_bfOk[BF_GROUP];
+	g_lnOn = fix_on(g_fixGroupLanes) && fix_on(g_fixGroupMove);   // (group lanes: needs GroupMoveFix's hooks)
+	memset(g_lnUsed, 0, sizeof g_lnUsed); memset(g_lnUsedT, 0, sizeof g_lnUsedT); memset(g_lnUsedAny, 0, sizeof g_lnUsedAny);
 	g_fixEngage = g_bfSet[BF_ENGAGE] && g_bfOk[BF_ENGAGE]; g_fixMopUp = g_bfSet[BF_MOPUP] && g_bfOk[BF_MOPUP];
 	memset(g_eAnchorOk, 0, sizeof g_eAnchorOk); memset(g_eTarget, 0, sizeof g_eTarget); memset(g_eIgnore, 0, sizeof g_eIgnore);
 	memset(g_eLastIdle, 0, sizeof g_eLastIdle);
@@ -20449,6 +20684,7 @@ static void install_game_fixes(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 0, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 	if (g_fixMopUpArchers) {   // (off: no hook, the game's own Mop-Up)
@@ -20507,6 +20743,7 @@ static void install_game_fixes(void)
 				sel && hook_code((BYTE *)0x00489654, kSlot, sizeof kSlot, h_reform, &o_reform) ? "on" : "failed");
 		}
 		logf_("group move fix %s", g_fixGroupMove ? "on" : "off");
+		logf_("group lanes %s", g_fixGroupLanes && g_fixGroupMove ? "on" : "off");
 	}
 	BOOL meleeOk = FALSE;
 	if ((g_fixMopUp || g_fixEngage) && figLoop) {
