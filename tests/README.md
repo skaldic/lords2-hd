@@ -55,6 +55,7 @@ Set `L2HD_TOOLS` to the tools folder if llvm-mingw is not on PATH (as for `hd\bu
 | `t_campaign.c` | the wheat, castle cap and besieged castle fixes; the county minimap's HD picture only on the map it was made from |
 | `t_settings.c` | the code's defaults and the shipped ini; F10 changes saved and read back; the README's F10 table |
 | `t_input.c` | the scroll keys (WASD, arrow keys), A in battles, frame copy numbering, a late frame's one repeat (at any refresh rate), the monitor's own refresh clock, the half-drawn guard, moved windows, the battle wheel zoom, the county map zoom-out (the wheel, its switch, clicks on the zoomed-out map, an army selected on it) |
+| `t_qty.c` | the quantity boxes and Shift/Ctrl clicks: typed numbers reached by the game's own arrows (its limits, one multiplayer message to every player for taxes and a custom battle's troops, none for siege engines), where each box sits on its number, the text-box keys, mouse, clipboard and undo, drawing on the picture shown, hidden under the settings panel |
 | `t_hooks.c` | `install()` on a real Lords2.exe: every hook goes in (4:3 and widescreen); no NULL trampoline called |
 | `t_battlespeed.c` | the battle speed keys: the steps run at 0.5x, 1x, 2x and 3x, off in multiplayer and outside battles, the keys and their typed character, back to 1x after a battle, the note and its drawing, the test driver's keys, the setting |
 

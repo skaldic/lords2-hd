@@ -90,6 +90,7 @@ static void t_reset(void)
 #include "t_settings.c"
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
+#include "t_qty.c"
 #include "t_hooks.c"
 #include "t_astar.c"
 #include "t_groupspeed.c"

@@ -157,6 +157,11 @@ WHAT IT DOES
 - The dialogue and unit voices restored (Lords2Resounded, see NOTICE.md)
 - An army scroll while one of your armies is selected; WASD scrolling; , and . jump between your
   counties and armies; fresh diplomatic letters
+- Quantities can be typed: click the box on the number beside the arrows (the merchant, the armoury,
+  an army's split, supplies, a gift of gold, taxes, siege engines, a custom battle's troops), type the
+  number, press Enter or click elsewhere. It edits like a text box (the caret by clicking or the arrow
+  keys, Shift or a drag to select, a double click or Ctrl+A for all, Ctrl+C/X/V/Z); Up/Down step it,
+  Tab goes to the next box. Shift, Ctrl or both make a click on an arrow count 10, 100 or 1000
 
 VIDEOS AND MUSIC
 - Videos: the disc-quality videos are included (in lords2hd.pak) and play instead of the GOG ones,
@@ -212,6 +217,7 @@ CatapultStop=0  catapults do not stop near a taken firing spot (single player)
 MopUpArchers=1  Mop-Up keeps your archers and crossbowmen shooting (default: off; single player)
 BattleSpeedKeys=0  no battle speed keys (default: Numpad + / - for 0.5x-3x, Numpad * back to 1x; single player)
 CycleKeys=0     , and . (and the < > buttons) do not jump through your counties and armies
+QuantityKeys=0  no number boxes or Shift/Ctrl clicks on the game's quantity arrows
 ArmyPanel=0     no army scroll beside the side panel while one of your armies is selected
 Letters=0       diplomatic letters start empty, as the original (default: a fresh letter each time)
 Resounded=0     the game's own voices instead of the ones restored by Lords2Resounded

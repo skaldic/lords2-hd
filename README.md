@@ -177,6 +177,14 @@ The screenshots are hosted on the release: this repository holds no game art.
 - W, A, S, D scroll the map and the battlefield; `,` and `.` (or the `<` `>` buttons) jump between
   your counties, or your armies
 - Fresh diplomatic letters where the game left the letter empty
+- Numbers can be typed: the number beside a quantity's arrows is a box (the merchant, the armoury,
+  splitting an army, sending supplies, a gift of gold, taxes, siege engines, a custom battle's troops);
+  click it (or point at it), type the number and press Enter or click elsewhere (Esc drops it); a sale
+  at the merchant shows its minus. It edits like a text box: the caret by clicking or the arrow keys,
+  Home/End, Backspace/Delete, Shift or a drag to select, a double click or Ctrl+A for the whole number,
+  Ctrl+arrows and Ctrl+Backspace/Delete by word, Ctrl+C/X/V/Z; Up/Down step the number (Shift, Ctrl:
+  10, 100, 1000), Tab goes to the next box. A click on an arrow with Shift, Ctrl or both counts 10, 100
+  or 1000 clicks (the rations' arrows too)
 - Foam rolling in along the coast; message scrolls centred over the map or battlefield; a smaller
   mouse cursor; tutorial scrolls off, once, or every time
 - The dialogue and unit voices restored to full quality (with Lords2Resounded), the disc-quality

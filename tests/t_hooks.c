@@ -102,6 +102,7 @@ TEST(hooks_all_go_in_4_3)
 	CHECK(!on);
 	for (int f = 0; f < BF_COUNT; f++) CHECK(g_bfOk[f]);   // every battle fix can be switched in F10
 	CHECK(o_yesno_open != NULL);                            // the Esc-twice yes/no fix in 4:3 too
+	CHECK(o_qty_buttons != NULL);                           // Shift/Ctrl clicks on the quantity arrows
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);                    // Jen With a B's Mods on by default: messages kept up
 	CHECK(g_rationHooked && g_jenMods);
 	free(log);
