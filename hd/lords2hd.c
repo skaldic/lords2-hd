@@ -9425,7 +9425,8 @@ static int qty_caret_at(const RECT *r, int gx)
 	return best;
 }
 // A left click at game x, y (shift: Shift held; ms: its time): TRUE when it was on a field (the game doesn't get it):
-// the caret goes there, Shift selects from the caret, a double click selects it all. Any click gives the number of
+// the first selects its number; in the open field the caret goes there, Shift selects from the caret, a double click
+// selects it all. Any click gives the number of
 // the field being typed into first, unless it is in that field.
 // The fields take clicks and keys where they are drawn: Scale=smooth (qty_fields_draw, as the patch's other pictures
 // over the game's). Shift/Ctrl clicks on the arrows work in every mode.
@@ -9435,19 +9436,18 @@ static BOOL qty_mouse_down(int x, int y, BOOL shift, DWORD ms)
 	QtyField f;
 	BOOL hit = qty_typing_on() && qty_field_at(x, y, &f);
 	BOOL same = hit && g_qty.on && g_qty.f.hit.sel == f.hit.sel && g_qty.f.hit.arg == f.hit.arg;
-	if (!same) {
+	if (!same) {   // the first click selects the number shown: typing replaces it (7% clicked, 15 typed: 15, not 715)
 		qty_commit();
 		if (!hit) return FALSE;
-		qty_open(&f, TRUE, FALSE);
-		qty_field_at(x, y, &f);   // (its width may follow the number shown now)
+		qty_open(&f, TRUE, TRUE);
 	}
-	if (same && ms - g_qty.lastDown <= GetDoubleClickTime()) qty_buf_key(&g_qty.b, QE_ALL, FALSE);
+	else if (ms - g_qty.lastDown <= GetDoubleClickTime()) qty_buf_key(&g_qty.b, QE_ALL, FALSE);
 	else {
 		g_qty.b.caret = qty_caret_at(&f.r, x);
-		if (!(same && shift)) g_qty.b.anchor = g_qty.b.caret;
+		if (!shift) g_qty.b.anchor = g_qty.b.caret;
 	}
 	g_qty.lastDown = ms;
-	g_qty.drag = TRUE;
+	g_qty.drag = same;   // (a drag from the first click would undo its selection)
 	qty_show();
 	return TRUE;
 }

@@ -490,6 +490,8 @@ TEST(qty_double_click_selects_the_number)
 	*(int *)0x00554170 = 345;
 	CHECK(qty_mouse(WM_LBUTTONDOWN, 100, 230));
 	CHECK(qty_mouse(WM_LBUTTONUP, 100, 230));
+	CHECK(qty_key(VK_END, FALSE, FALSE));   // (the first click selected it: the caret to the end)
+	CHECK_EQ(g_qtyShow.anchor, 3);
 	CHECK(qty_mouse(WM_LBUTTONDBLCLK, 100, 230));
 	CHECK(qty_mouse(WM_LBUTTONUP, 100, 230));
 	CHECK(!strcmp((const char *)g_qtyShow.s, "345"));
@@ -613,6 +615,11 @@ TEST(qty_click_starts_from_the_number_shown)
 {
 	t_qty_merchant();
 	int *q = (int *)0x00554170;
+	*q = 7;
+	CHECK(t_click());                       // selected: typing replaces it (seen in game: 7, then 15 gave 715)
+	CHECK(qty_key('1', FALSE, FALSE)); CHECK(qty_key('5', FALSE, FALSE));
+	CHECK(strcmp((const char *)g_qtyShow.s, "15") == 0);
+	qty_cancel();
 	*q = 25;
 	CHECK(t_click());
 	CHECK(strcmp((const char *)g_qtyShow.s, "25") == 0);
@@ -801,9 +808,11 @@ TEST(qty_click_places_the_caret)
 {
 	t_qty_merchant();
 	*(int *)0x00554170 = 1542;
-	CHECK(qty_mouse_down(93, 230, FALSE, 10000));
+	CHECK(qty_mouse_down(93, 230, FALSE, 10000));             // the first click: the number selected
 	CHECK(strcmp((const char *)g_qtyShow.s, "1542") == 0);
-	CHECK_EQ(g_qty.b.caret, 0);
+	CHECK_EQ(g_qty.b.anchor, 0); CHECK_EQ(g_qty.b.caret, 4);
+	CHECK(qty_mouse_down(93, 230, FALSE, 15000));             // then in the open field: the caret there
+	CHECK_EQ(g_qty.b.caret, 0); CHECK_EQ(g_qty.b.anchor, 0);
 	CHECK(qty_mouse_down(139, 230, FALSE, 20000));
 	CHECK_EQ(g_qty.b.caret, 4); CHECK_EQ(g_qty.b.anchor, 4);
 	CHECK(qty_mouse_down(108, 230, FALSE, 30000));
