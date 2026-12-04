@@ -734,6 +734,58 @@ static void t_gm_late_clicks(void)
 	t_gm_button(FALSE, 100, 100);
 	CHECK_EQ(t_gmLeft, 2); CHECK(!g_bcTook);
 }
+/* #33: a double click on an army bar card, the mouse kept still. Its second press comes as WM_LBUTTONDBLCLK, which the
+ * bar didn't take: it went to the game, and the view never jumped to the group. Now it is the bar's second click, in
+ * Classic and Modern. (Player 0, so the selection itself, the game's code, isn't run here: the bar's double click is
+ * seen in its click memory, g_abClickGroup, which a double click clears.) */
+TEST(controls_double_click_on_an_army_bar_card_is_the_bars)
+{
+	WNDPROC proc = g_gameProc;
+	HWND keepHwnd = g_hwnd; int keepShow = g_showW, keepExtra = g_extra, keepScale = g_scale; BOOL keepInt = g_integerScale;
+	BOOL keepBar = g_abBar, keepReport = g_abReport;
+	BYTE keys[256];
+	GetKeyboardState(keys);
+	g_gameProc = t_gm_proc;
+	g_hwnd = NULL; g_showW = GAME_W; g_extra = 0; g_scale = SCALE_SMOOTH; g_integerScale = FALSE;
+	g_abBar = TRUE; g_abReport = FALSE;
+	ab_view v;
+	memset(&v, 0, sizeof v);
+	v.bar = 1; v.n = 1;
+	v.c[0].group = 5; v.c[0].groups = 1; v.c[0].first = 1;
+	ab_publish(&v);
+	RECT r;
+	ab_layout(2 * PANEL_X, 1, 0, &r);              // the card in the picture (twice the game's size), and in the window
+	int cx = (r.left + r.right) / 4, cy = (r.top + r.bottom) / 4;
+	for (int modern = 0; modern < 2; modern++) {
+		t_bc_battle(modern);
+		t_gm_shift(FALSE);
+		*(int *)0x0057c8cc = 0;                      // (no player: ab_select stops before the game's code)
+		*(BYTE *)0x004eada1 = 0; *(BYTE *)0x004eabc2 = 0;
+		g_abClickGroup = -1; g_abEatUp = FALSE; t_gmLeft = 0;
+		window_proc(NULL, WM_MOUSEMOVE, 0, MAKELPARAM(cx, cy));
+		window_proc(NULL, WM_LBUTTONDOWN, 0, MAKELPARAM(cx, cy));
+		window_proc(NULL, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+		CHECK_EQ(g_abClickGroup, 5);                // the first click: the bar's
+		window_proc(NULL, WM_LBUTTONDBLCLK, 0, MAKELPARAM(cx, cy));
+		CHECK_EQ(g_abClickGroup, -1);               // the second: the bar's double click
+		window_proc(NULL, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+		CHECK_EQ(t_gmLeft, 0);                      // the game got none of the four
+		CHECK_EQ(*(BYTE *)0x004eada1, 0);
+		/* off the cards, Classic's double click is still the game's own */
+		if (!modern) {
+			window_proc(NULL, WM_LBUTTONDBLCLK, 0, MAKELPARAM(100, 100));
+			CHECK_EQ(t_gmLeft, 1); CHECK_EQ(*(BYTE *)0x004eada1, 1);
+			window_proc(NULL, WM_LBUTTONUP, 0, MAKELPARAM(100, 100));
+		}
+		t_bc_end();
+	}
+	memset(&v, 0, sizeof v); ab_publish(&v);
+	g_abBar = keepBar; g_abReport = keepReport;
+	g_hwnd = keepHwnd; g_showW = keepShow; g_extra = keepExtra; g_scale = keepScale; g_integerScale = keepInt;
+	SetKeyboardState(keys);
+	g_gameProc = proc;
+}
+
 TEST(controls_modern_attack_move_takes_its_click_as_made_in_a_late_frame)
 {
 	WNDPROC proc = g_gameProc;
@@ -756,9 +808,28 @@ TEST(controls_modern_attack_move_takes_its_click_as_made_in_a_late_frame)
 	t_gm_frame();
 	t_gm_attack_at(3, 2);
 	t_gm_start(TRUE);
-	g_bcArmed = FALSE;                            // without A it is the game's, as it was
+	g_bcArmed = FALSE;                            // without A it is a press too (#33): the game's box only ends on the
+	*(BYTE *)0x004eada1 = 0;                      // double click's message, so a double click on a man lost its second click
 	t_gm_msg(WM_LBUTTONDBLCLK, 100, 100);
-	CHECK_EQ(t_gmLeft, 1); CHECK_EQ(*(BYTE *)0x004eada1, 1);
+	CHECK_EQ(t_gmLeft, 1); CHECK_EQ(*(BYTE *)0x004eada1, 0); CHECK(*(BYTE *)0x004eabc2 & 1);
+	t_gm_msg(WM_LBUTTONUP, 100, 100);
+	/* a whole double click on the field, a frame after each message: the second click starts the game's box again */
+	for (int modern = 1; modern >= 0; modern--) {
+		t_gm_start(modern);
+		g_bcArmed = FALSE;
+		*(BYTE *)0x004eada1 = 0;
+		t_gm_msg(WM_MOUSEMOVE, 100, 100);
+		t_gm_msg(WM_LBUTTONDOWN, 100, 100); t_gm_frame();
+		CHECK_EQ(*(BYTE *)0x004eac50, '*');
+		t_gm_msg(WM_LBUTTONUP, 100, 100); t_gm_frame();
+		CHECK_EQ(*(BYTE *)0x004eac50, ')');
+		t_gm_msg(WM_LBUTTONDBLCLK, 100, 100); t_gm_frame();
+		if (modern) CHECK_EQ(*(BYTE *)0x004eac50, '*');        // the second click: a click
+		else CHECK_EQ(*(BYTE *)0x004eac50, ')');               // Classic: the game's own, as it was
+		CHECK_EQ(*(BYTE *)0x004eabc5, !modern);                // (Classic's double click flag)
+		t_gm_msg(WM_LBUTTONUP, 100, 100); t_gm_frame();
+		CHECK_EQ(*(BYTE *)0x004eac50, ')');
+	}
 	ord_reset();
 	o_logic_steps = steps;
 	SetKeyboardState(keys);
