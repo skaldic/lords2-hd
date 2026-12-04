@@ -2119,10 +2119,36 @@ static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
 static struct { BOOL on; int x, y, gx, gy; } g_czMouse;   // the mouse over it: its point there, and the game's x, y for it (client_to_game)
+// The wide map (normal view) as the game last redrew it while zoomed out, before anything was drawn over it:
+// what differs from it in a later frame is what lies over the map (cz_over_find). Two of them: the one being
+// saved and the one whose frame is on the screen surface (cz_publish; read under g_lock).
+typedef struct {
+	BYTE pix[MAX_W * GAME_H];   // sw wide
+	int sx, sw;                 // the frame's columns it is of (sw 0: none)
+	LONG gen;                   // g_czGen when saved
+} cz_ref;
+static cz_ref g_czRefs[2];
+static cz_ref *g_czRefPend = &g_czRefs[0], *g_czRefPub = &g_czRefs[1];
+static BOOL g_czRefNew;             // (game thread) g_czRefPend is saved, its frame not copied yet
+// (The game thread, after its redraw.) drawn: cz_draw drew that map too; FALSE: there is none to compare with.
+static void cz_ref_save(BOOL drawn)
+{
+	if (!g_czOut) return;
+	cz_ref *r = g_czRefPend;
+	int sx = g_off - g_extra, sw = GAME_W + g_extra;
+	r->sw = 0;
+	if (drawn && g_back && sx >= 0 && sw <= MAX_W && sx + sw <= g_back->w) {
+		for (int y = 24; y < GAME_H; y++) memcpy(r->pix + y * sw, g_back->bits + y * g_back->pitch + sx, sw);
+		r->sx = sx; r->sw = sw; r->gen = g_czGen;
+	}
+	g_czRefNew = TRUE;
+}
 // The copy of rows y0..y1 of g_back to the screen surface (g_lock held): its map's zoomed-out picture goes with it.
 static void cz_publish(int y0, int y1)
 {
-	if (!g_czPendNew || y1 <= 24 || y0 >= GAME_H) return;
+	if (y1 <= 24 || y0 >= GAME_H) return;
+	if (g_czRefNew) { cz_ref *r = g_czRefPub; g_czRefPub = g_czRefPend; g_czRefPend = r; g_czRefNew = FALSE; }
+	if (!g_czPendNew) return;
 	cz_buf *t = g_czReady; g_czReady = g_czPend; g_czPend = t;
 	g_czLastPub = g_czReady;
 	if (g_czReady->changed) InterlockedExchange(&g_czReadyChanged, 1);
@@ -7480,6 +7506,103 @@ static BOOL cz_win_spans(int sx, int sw)
 	}
 	return TRUE;
 }
+// What the zoomed-out county map does on each screen. One list for the draw (cz_draw) and the picture (present):
+// - CZ_MAP: the map itself, the whole field.
+// - CZ_WINDOW: a window moved to the middle (window_screen).
+// - CZ_OVER: a panel the game draws over the map and leaves there, the map frozen under it: a top menu (50) and
+//   what it opens (Load 53, Save 54, Advanced 57, Sounds 66, Display 67, the two speeds 33, Game Help 49, About 37),
+//   the yes/no box (30),
+//   the battle question and its result (18, 19), siege preparations (29), the treasury (9) and the other panels
+//   drawn the same way (17, 20, 21, 22, 24, 25).
+// - CZ_FADE: the end of a turn (FUN_004b0cb4, called only there): 35 fades the palette, 36 loads the season and
+//   redraws the map once. The map itself, as just before.
+// - CZ_NO: everything else (the paintings, the battles): never zoomed out.
+enum { CZ_NO, CZ_MAP, CZ_WINDOW, CZ_OVER, CZ_FADE };
+static int cz_screen(int screen)
+{
+	if (map_screen(screen)) return CZ_MAP;
+	if (window_screen(screen)) return CZ_WINDOW;
+	switch (screen) {
+	case 35: case 36: return CZ_FADE;
+	case 57: // (over the map only here: with 0x4f0350 set it is over a window, window_screen)
+	case 9: case 17: case 18: case 19: case 20: case 21: case 22: case 24: case 25:
+	case 29: case 30: case 33: case 37: case 49: case 50: case 53: case 54: case 66: case 67: return CZ_OVER;
+	}
+	return CZ_NO;
+}
+// The zoomed-out map shows: kind (cz_screen), a message is up and its scroll is found (msg_spans_end), the
+// reference (g_czRefPub) is of this frame, the map kept under the window (g_snap8) is of this width.
+static BOOL cz_shows(int kind, BOOL msgUp, BOOL msgSpans, BOOL ref, BOOL snap)
+{
+	if (kind == CZ_OVER) return ref;   // (with a message up too: its scroll is found like the panel)
+	if (msgUp) return msgSpans;
+	if (kind == CZ_FADE) return ref;
+	if (kind == CZ_WINDOW) return snap || ref;
+	return kind == CZ_MAP;
+}
+// What lies over the map in the frame (g_frame8): what differs from the reference ref. A menu stays up beside the
+// window it opens, so there can be several shapes: what differs in 8 x 8 blocks that touch is one shape, and each
+// row of it is filled from its first to its last such pixel (parchment the colour of the map behind it, or black
+// over unexplored black, leaves no hole). 1 in g_czOver: left as the game drew it. Nothing differing is fine (the
+// menu isn't drawn yet). FALSE: most of the field differs, so the map moved or isn't what is behind.
+#define CZ_BL 8
+static BYTE g_czOver[MAX_W * GAME_H];
+static BOOL cz_over_find(const BYTE *ref, int sx, int sw)
+{
+	enum { BW = MAX_W / CZ_BL + 1, BH = (GAME_H - 24 + CZ_BL - 1) / CZ_BL, IDS = 64 };
+	static BYTE mark[BH][BW];   // 0 nothing, 1 differs, 2 + id of its shape
+	static short stack[BH * BW][2];
+	int x1 = min(g_off - sx + PANEL_X, sw), diff = 0, ids = 0;   // (the map's field: frame columns 0 .. x1)
+	if (x1 <= 0) return FALSE;
+	memset(mark, 0, sizeof mark);
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw;
+		BYTE *m = mark[(y - 24) / CZ_BL];
+		if (!memcmp(a, b, x1)) continue;
+		for (int x = 0; x < x1; x++) if (a[x] != b[x]) { diff++; m[x / CZ_BL] = 1; }
+	}
+	if (diff > x1 * (GAME_H - 24) / 4 * 3) return FALSE;
+	for (int by = 0; by < BH; by++) for (int bx = 0; bx < BW; bx++) {
+		if (mark[by][bx] != 1) continue;
+		int id = min(ids, IDS - 1), n = 0;
+		ids++;
+		mark[by][bx] = (BYTE)(2 + id);
+		stack[n][0] = (short)bx; stack[n++][1] = (short)by;
+		while (n) {
+			int cx = stack[--n][0], cy = stack[n][1];
+			for (int ny = max(0, cy - 1); ny <= min(BH - 1, cy + 1); ny++)
+				for (int nx = max(0, cx - 1); nx <= min(BW - 1, cx + 1); nx++)
+					if (mark[ny][nx] == 1) { mark[ny][nx] = (BYTE)(2 + id); stack[n][0] = (short)nx; stack[n++][1] = (short)ny; }
+		}
+	}
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw, *m = mark[(y - 24) / CZ_BL];
+		BYTE *o = g_czOver + y * sw;
+		int lo[IDS], hi[IDS];
+		memset(o, 0, sw);
+		if (!memcmp(a, b, x1)) continue;
+		for (int i = 0; i < IDS; i++) lo[i] = -1;
+		for (int x = 0; x < x1; x++) {
+			if (a[x] == b[x]) continue;
+			int id = m[x / CZ_BL] - 2;
+			if (id == IDS - 1) { o[x] = 1; continue; }   // (more shapes than counted: these not filled)
+			if (lo[id] < 0) lo[id] = x;
+			hi[id] = x + 1;
+		}
+		for (int i = 0; i < IDS; i++) if (lo[i] >= 0) memset(o + lo[i], 1, hi[i] - lo[i]);
+	}
+	return TRUE;
+}
+// The screen's palette is the map's (g_tilePal): a turn's end fades all but the first and last ten entries. The
+// zoomed-out map's HD art is already in the map's colours, so in a fade its own pixels are shown, which fade.
+static BOOL cz_map_pal(const PALETTEENTRY *pal)
+{
+	int other = 0;
+	for (int i = 10; i < 246; i++)
+		other += pal[i].peRed >> 2 != g_tilePal[i * 3] || pal[i].peGreen >> 2 != g_tilePal[i * 3 + 1] || pal[i].peBlue >> 2 != g_tilePal[i * 3 + 2];
+	return other <= 32;
+}
+static BOOL g_czHdPal = TRUE;   // (presenter) cz_map_pal of this picture's palette
 // A message from the game's queue over the zoomed-out county map (an envoy's letter, an event, a report): every
 // frame the game redraws the map under it, then the scroll (h_redraw_map, then draw_msg). What the scroll's draw
 // changes is the scroll, so each row's span of that change (frame columns g_msgA[y] .. g_msgB[y] of the wide map,
@@ -7587,7 +7710,7 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	x0 = max(0, x0); x1 = min(x1, cz->w);
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
-	const DWORD *h = g_showTiles && cz->hd ? cz->hd + y * cz->w : NULL;
+	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -7598,6 +7721,19 @@ static void cz_field(const cz_buf *cz, int sw, BOOL win)
 		int a = win ? 2 * g_czWinA[Y / 2] : 0, b = win ? 2 * g_czWinB[Y / 2] : 0;
 		if (a < b) { cz_span(cz, sw, Y, 0, a); cz_span(cz, sw, Y, b, cz->w); }
 		else cz_span(cz, sw, Y, 0, cz->w);
+	}
+}
+// The same round what cz_over_find found: its pixels are left as the game drew them.
+static void cz_field_over(const cz_buf *cz, int sw)
+{
+	for (int Y = 48; Y < 48 + cz->h && Y < 2 * GAME_H; Y++) {
+		const BYTE *o = g_czOver + Y / 2 * sw;
+		for (int x = 0; x < sw && 2 * x < cz->w; ) {
+			int a = x;
+			while (x < sw && !o[x]) x++;
+			if (x > a) cz_span(cz, sw, Y, 2 * a, 2 * x);
+			while (x < sw && o[x]) x++;
+		}
 	}
 }
 
@@ -7671,8 +7807,14 @@ static BOOL present(void)
 	BOOL czNew = czTake && InterlockedExchange(&g_czReadyChanged, 0) != 0;   // (a picture like the last forces nothing)
 	if (czTake) { cz_buf *t = g_czShown; g_czShown = g_czReady; g_czReady = t; }
 	// A message over the map: where its scroll is (msg_spans_end), for cz_field to leave it.
-	BOOL msgUp = map_message_up(), msgSpans = msgUp && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
+	// (Under a menu or another panel, CZ_OVER, the scroll is one of the shapes cz_over_find finds.)
+	int czKind = cz_screen(screen);
+	BOOL msgUp = map_message_up(), msgSpans = msgUp && czKind != CZ_OVER && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
 	if (msgSpans) { memcpy(g_czWinA, g_msgA, sizeof g_czWinA); memcpy(g_czWinB, g_msgB, sizeof g_czWinB); }
+	// The map as redrawn for this frame (g_czRefPub), kept for cz_over_find.
+	static BYTE czRefPix[MAX_W * GAME_H];
+	BOOL czRef = g_czOut && czKind >= CZ_WINDOW && !IN_BATTLE_NOW() && g_czRefPub->sw == sw && g_czRefPub->sx == sx && g_czRefPub->gen == g_czGen;
+	if (czRef && czKind != CZ_FADE) memcpy(czRefPix, g_czRefPub->pix, sw * GAME_H);
 	LeaveCriticalSection(&g_lock);
 	// The county map zoomed out: its own picture takes the map's field (cz_field).
 	const cz_buf *cz = g_czShown;
@@ -7680,7 +7822,8 @@ static BOOL present(void)
 	// stays as the game drew it, moved to the middle as ever, the zoomed-out map round it. czWin below.)
 	// (A message from the game's queue over the map: its scroll as the game drew it, the zoomed-out map round it;
 	// the normal view while it is up when the scroll wasn't found, so it always shows.)
-	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && (!msgUp || msgSpans) && (map_screen(screen) || msgSpans || (window_screen(screen) && g_snapW == sw)) &&
+	// (A menu, a question or another panel over the map, and the end of a turn: cz_screen.)
+	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && cz_shows(czKind, msgUp, msgSpans, czRef, g_snapW == sw) &&
 		g_wideScreen && MAP_ZOOM_NOW() == 0 && cz->sw == sw && cz->w <= 2 * sw && g_scale == SCALE_SMOOTH;
 	InterlockedExchange(&g_czShowing, czOn);
 	static BOOL czWas;
@@ -7759,17 +7902,21 @@ static BOOL present(void)
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
-		BOOL czWin = czOn && (msgSpans || !map_screen(screen));
-		if (czWin && !msgSpans && !cz_win_spans(sx, sw)) { czOn = czWin = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		// (A panel, or a window not found against the kept map: found against the reference, and left in its place.)
+		BOOL czWin = czOn && (msgSpans || (czKind == CZ_WINDOW && g_snapW == sw && cz_win_spans(sx, sw)));
+		BOOL czOver = czOn && !czWin && (czKind == CZ_OVER || czKind == CZ_WINDOW);
+		if (czOver && !(czRef && cz_over_find(czRefPix, sx, sw))) { czOn = czOver = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		g_czHdPal = cz_map_pal(pal);
 		scroll_overlays_catch(sx, sw);
-		if (czOn) cz_field(cz, sw, czWin);
+		if (czOver) cz_field_over(cz, sw);
+		else if (czOn) cz_field(cz, sw, czWin);
 		scroll_overlays_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
-		if (g_wideScreen && !(czOn && (map_screen(screen) || msgSpans))) window_shift(screen, sx, sw, czOn ? cz : NULL);
+		if (g_wideScreen && !(czOn && (czKind != CZ_WINDOW || msgSpans || czOver))) window_shift(screen, sx, sw, czOn ? cz : NULL);
 		else InterlockedExchange(&g_winShift, 0);
 		room = room && g_room.on && g_hdPic.on && !g_hdPic.gone && g_showScreens;
 		if (room) room_compose(pal, roomW);
@@ -10943,6 +11090,7 @@ typedef void (__cdecl *battle_draw_t)(int, int);
 static battle_draw_t o_battle_draw;
 static void __cdecl h_battle_draw(int col, int row)
 {
+	cz_ref_save(FALSE);   // (the frame's map is the battlefield's now)
 	if (g_off && g_back && GAME_MODE == 3) {
 		if (!g_mapSticky || *(int *)0x0053e9ac) {
 			BYTE *frame = g_back->bits + g_back->org;
@@ -11467,33 +11615,35 @@ static void cz_hd(cz_buf *b, int pitch)
 	g_czHdBuf = b; g_czHdPitch = pitch;
 	pool_run((b->h + CZ_BAND - 1) / CZ_BAND, cz_hd_job);
 }
-// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw).
-static void cz_draw(void)
+// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw). FALSE: not drawn,
+// and the last one drawn isn't of this view and screen either.
+static BOOL cz_draw(void)
 {
-	// (Under a window, or a message from the game's queue: the map as the game redraws it there, every frame -
-	// the scroll is laid over it by the presenter, msg_spans_end.)
+	// (Under a window, a panel (cz_screen) or a message from the game's queue: the map as the game redraws it
+	// there - the scroll is laid over it by the presenter, msg_spans_end.)
 	if (!g_countyZoom || !g_czOut || !g_battleZoom || !g_back || !g_off || !o_redraw_map || IN_BATTLE || MAP_ZOOM != 0 ||
-		(!map_screen(SCREEN_ID) && !window_screen(SCREEN_ID) && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return;
+		(cz_screen(SCREEN_ID) == CZ_NO && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return FALSE;
 	int pitch = g_back->pitch, mapW = g_extra + PANEL_X, W = 2 * mapW, H = 2 * (GAME_H - 24);
 	int rowsAll = CZ_M + 24 + H + CZ_BELOW;
-	if (pitch - W < 2 * CZ_M + 64) return;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
+	if (pitch - W < 2 * CZ_M + 64) return FALSE;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
 	static int bufPitch;
 	static BYTE *snap;
 	if (!g_czB[0].pix) {
-		if (!(snap = malloc(CZ_HI - CZ_LO))) return;
+		if (!(snap = malloc(CZ_HI - CZ_LO))) return FALSE;
 		for (int i = 0; i < 4; i++) {   // (kept: the presenter may read one)
-			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return;
+			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return FALSE;
 			g_czB[i].hd = calloc((size_t)W * H, 4);
 		}
 		bufPitch = pitch;
 	}
-	if (pitch != bufPitch || !snap) return;
+	if (pitch != bufPitch || !snap) return FALSE;
 	int cam = MAP_FIRST_COL, camRow = *(int *)0x005651b8, firstX = MAP_FIRST_X, firstY = *(int *)0x00553244;
-	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved.
-	static int lastCam = -1, lastRow = -1; static LONG lastGen; static double lastT;
+	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved or the screen
+	// changed: most panels, and the new season at a turn's end (36), get a single redraw.
+	static int lastCam = -1, lastRow = -1, lastScreen = -1; static LONG lastGen; static double lastT;
 	double now = perf_now();
-	if (cam == lastCam && camRow == lastRow && g_czGen == lastGen && now - lastT < 15) return;
-	lastCam = cam; lastRow = camRow; lastGen = g_czGen; lastT = now;
+	BOOL same = cam == lastCam && camRow == lastRow && g_czGen == lastGen && SCREEN_ID == lastScreen;
+	if (same && now - lastT < 15) return TRUE;
 	cz_buf *b = g_czDraw;
 	// The normal view's middle on the field's middle: game x, y is at x + D, y + E here.
 	int D = W / 2 - (PANEL_X - g_extra) / 2, E = 24 + H / 2 - (24 + (GAME_H - 24) / 2);
@@ -11510,7 +11660,12 @@ static void cz_draw(void)
 	// The game's sound streams are refilled by a timer callback on another thread (FUN_00426dd5), which writes
 	// its records (0x522bb0 on) under a lock of its own, 0x4d4764: it skips a tick while the lock is taken. Held
 	// here from the copy to the put-back, so no write of it is undone. (It is running: drawn at the next redraw.)
-	if (InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0) { lastCam = -1; return; }
+	// (A panel's redraw, or the new season's, is the only one: the lock is waited for a little there.)
+	for (int i = 0; InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0; i++) {
+		if (same || cz_screen(SCREEN_ID) < CZ_OVER || i == 10) return same;
+		Sleep(1);
+	}
+	lastCam = cam; lastRow = camRow; lastScreen = SCREEN_ID; lastGen = g_czGen; lastT = now;
 	// the game's data as it is; then what the last zoomed-out draw left (still the game's own underneath)
 	BYTE *data = (BYTE *)CZ_LO;
 	memcpy(snap, data, CZ_HI - CZ_LO);
@@ -11574,6 +11729,7 @@ static void cz_draw(void)
 			sum = sumR = sumH = 0; n = nk = ns = 0; last = GetTickCount();
 		}
 	}
+	return TRUE;
 }
 
 static void __cdecl h_redraw_map(void)
@@ -11594,6 +11750,7 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		cz_ref_save(FALSE);
 		return;
 	}
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
@@ -11654,7 +11811,7 @@ static void __cdecl h_redraw_map(void)
 		g_snapPendW = g_showW;
 		if (window_screen(SCREEN_ID)) InterlockedExchange(&g_snapPending, 1);
 	}
-	cz_draw();
+	cz_ref_save(cz_draw());
 }
 
 // "y * 640" compiled as LEA r,[r+r*4] ; SHL r,7 (tools\find_mul640.ps1), in the rectangle
