@@ -9910,13 +9910,16 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	}
 	if (msg == WM_KEYDOWN && bc_key(wp, (lp & 0x40000000) != 0)) return 0;   // Modern battle controls: Esc, 1-9, F2
 	if (msg == WM_CHAR && bc_char(wp)) return 0;                             // and its letters (WASD is off there)
-	if (msg == WM_LBUTTONDBLCLK && bc_waits()) msg = WM_LBUTTONDOWN;         // A's click soon after another: a press (the game has none for it)
+	// A double click's second press comes as WM_LBUTTONDBLCLK (the window has CS_DBLCLKS). The game's battle box only
+	// ends on it (FUN_0043bf07) and never starts one, so in a Modern battle the second click of a double click on a man
+	// was lost, and so was A's click soon after another: there it is a press. Classic's battle keeps the game's own.
+	if (msg == WM_LBUTTONDBLCLK && bc_input()) msg = WM_LBUTTONDOWN;
 	if (msg == WM_LBUTTONDOWN) bc_press(FALSE);
 	if (msg == WM_MOUSEWHEEL && (cz_wheel(wp, lp) || wz_wheel(wp, lp))) return 0;   // the county map or a battle's field: the wheel zoom
-	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {   // the army bar's cards: theirs, not the game's (press and release)
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) {   // the army bar's cards: theirs, not the game's (press and release)
 		int px, py, pw;
 		if (!ab_client_p((short)LOWORD(lp), (short)HIWORD(lp), &px, &py, &pw)) px = py = -1, pw = 0;
-		if (ab_mouse(msg, px, py, pw)) return 0;
+		if (ab_mouse(msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, px, py, pw)) return 0;   // (on a card, a double click's second press is one)
 	}
 	if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL) {
 		int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
