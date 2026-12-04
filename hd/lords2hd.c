@@ -6211,16 +6211,45 @@ static float bl_noise(float x, float y, float cell, DWORD seed)
 }
 // bl_build's heights and cast shadows, by bands of rows on several threads (each sample is worked out on
 // its own, so the map is the same as one thread makes): a field's build held the game up for 100-350 ms.
-static struct { const float *dst, *dwk, *ext; const BYTE *msk, *mot; float *hgt, *lit; DWORD seed; float stx, sty, rise, top; int pass; volatile LONG next; } g_blp;
+// A bridge's road (in samples): the bridge's middle, the way it spans, half its span and half its width.
+typedef struct { float cx, cy, ax, ay, half, wid; } BlRoad;
+static struct { const float *dst, *dwk, *ext, *wd, *rk, *fn; const BYTE *msk, *mot; float *hgt, *lit; const BlRoad *road; int nRoad; DWORD seed; float stx, sty, rise, top; int pass; volatile LONG next; } g_blp;
+// How much of a road's valley a sample is in (0..1): the road runs on from both ends of each bridge, winding
+// a little, and fades out inland (the maps draw no roads; a bridge is where one crosses).
+static float bl_road(float x, float y)
+{
+	float r = 0;
+	for (int k = 0; k < g_blp.nRoad; k++) {
+		const BlRoad *b = &g_blp.road[k];
+		float dx = x - b->cx, dy = y - b->cy, t = dx * b->ax + dy * b->ay, q = dy * b->ax - dx * b->ay;
+		q += 2.5f * BL_R * bl_noise(t, 97.0f * k, 9.0f * BL_R, g_blp.seed + 5);
+		float sg = b->wid + 1.5f * BL_R, along = max(0.0f, fabsf(t) - b->half);
+		r = max(r, expf(-q * q / (2 * sg * sg)) * expf(-along / (16.0f * BL_R)));
+	}
+	return r;
+}
 static void bl_band(int y0, int y1)
 {
 	const int n = BL_N;
 	for (int sy = y0; sy < y1; sy++) for (int sx = 0; sx < n; sx++) {
 		int i = sy * n + sx;
-		if (g_blp.pass == 0) {   // the height: up from the water, rolling (no hills under or beside a siege's works)
-			float dc = g_blp.dst[i] / BL_R;                                // cells from the water
-			float h = 34.0f * (1 - expf(-dc / 0.8f)) + 150.0f * (1 - expf(-dc / 9.0f));
-			h += 50.0f * bl_noise((float)sx, (float)sy, 7.0f * BL_R, g_blp.seed) * min(1.0f, dc / 5) * min(1.0f, g_blp.dwk[i] / (3.0f * BL_R));
+		if (g_blp.pass == 0) {   // the height: the field's geography (no hills under or beside a siege's works)
+			float x = (float)sx, y = (float)sy, dc = g_blp.dst[i] / BL_R;   // cells from the water
+			DWORD s = g_blp.seed;
+			// hills of uneven sizes and shapes: noise at three scales, the larger two on a warped field. The large one is
+			// folded at its zero line, so the low ground runs on in winding valleys (as water drains), not in closed pits
+			float wx = x + 6.0f * BL_R * bl_noise(x, y, 17.0f * BL_R, s + 11), wy = y + 6.0f * BL_R * bl_noise(x, y, 17.0f * BL_R, s + 12);
+			float n1 = bl_noise(wx, wy, 18.0f * BL_R, s);
+			float relief = max(0.0f, 230.0f * sqrtf(n1 * n1 + 0.004f) - 10.0f + 45.0f * bl_noise(wx, wy, 7.0f * BL_R, s + 1)
+				+ 14.0f * bl_noise(x, y, 3.5f * BL_R, s + 2));
+			// woods stand on hills, rocks on high ground, fenced fields lie flatter
+			float land = relief * (1 - 0.5f * g_blp.fn[i]) + 100.0f * g_blp.wd[i] + 50.0f * g_blp.rk[i];
+			land *= min(1.0f, g_blp.dwk[i] / (3.0f * BL_R));
+			land = (land + 40.0f) * (1 - 0.65f * bl_road(x, y));   // a road keeps to the valley
+			// the valley: the ground falls to the water over 3 to 13 cells, a bluff in one place, a wide
+			// floodplain in another, below a short firm bank
+			float span = 3.0f + 10.0f * (0.5f + 0.5f * bl_noise(x, y, 15.0f * BL_R, s + 3));
+			float h = 22.0f * (1 - expf(-dc / 0.8f)) + land * (1 - expf(-dc / span));
 			g_blp.hgt[i] = g_blp.msk[i] ? -6.0f : g_blp.mot[i] & 1 ? h - 16.0f : h;
 			continue;
 		}
@@ -6259,23 +6288,27 @@ static void bl_bands(int pass)
 static int g_battleLog;   // (set from the ini further down: BattleLog=2 also saves the field's light, bl_dump)
 // BattleLog=2: the whole field at one pixel a sample as lords2hd-battle-light.bmp, lit | as drawn (the HD
 // tiles' average colours), to judge the light on every part of a field without scrolling.
-static void bl_dump(const DWORD *col, const DWORD *light, int n)
+static void bl_dump(const DWORD *col, const DWORD *light, const float *hgt, int n)
 {
 	char path[MAX_PATH];
 	snprintf(path, sizeof path, "%s\\lords2hd-battle-light.bmp", g_gameDir);
 	FILE *o = fopen(path, "wb");
-	DWORD *row = malloc(2 * n * 4);
+	DWORD *row = malloc(3 * n * 4);
 	if (!o || !row) { if (o) fclose(o); free(row); return; }
-	BITMAPFILEHEADER fh = { 0x4d42, sizeof fh + sizeof(BITMAPINFOHEADER) + 2 * n * n * 4, 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER) };
-	BITMAPINFOHEADER ih = { sizeof ih, 2 * n, -n, 1, 32, BI_RGB };
+	BITMAPFILEHEADER fh = { 0x4d42, sizeof fh + sizeof(BITMAPINFOHEADER) + 3 * n * n * 4, 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER) };
+	BITMAPINFOHEADER ih = { sizeof ih, 3 * n, -n, 1, 32, BI_RGB };
 	fwrite(&fh, sizeof fh, 1, o); fwrite(&ih, sizeof ih, 1, o);
 	for (int y = 0; y < n; y++) {
 		for (int x = 0; x < n; x++) {
 			DWORD c = col[y * n + x], m = light[y * n + x], v = 0;
 			for (int sh = 16; sh >= 0; sh -= 8) v = (v << 8) | (DWORD)min(255u, (((c >> sh) & 255) * ((m >> sh) & 255)) >> 7);
-			row[x] = v; row[n + x] = c;
+			// the heights: dark low, light high, a line every 20 (blue under water)
+			float h = hgt[y * n + x], hx = x + 1 < n ? hgt[y * n + x + 1] : h, hy = y + 1 < n ? hgt[(y + 1) * n + x] : h;
+			int g = max(0, min(255, (int)(30 + h * 0.8f))), line = (int)floorf(h / 20) != (int)floorf(hx / 20) || (int)floorf(h / 20) != (int)floorf(hy / 20);
+			if (line) g = g * 3 / 5;
+			row[x] = v; row[n + x] = c; row[2 * n + x] = h < 0 ? 0x203060u : (DWORD)g * 0x010101u;
 		}
-		fwrite(row, 4, 2 * n, o);
+		fwrite(row, 4, 3 * n, o);
 	}
 	fclose(o); free(row);
 }
@@ -6304,11 +6337,12 @@ static void bl_build(int season)
 	float *wat = malloc(nn * sizeof(float)), *lum = malloc(nn * sizeof(float)), *hgt = malloc(nn * sizeof(float));
 	float *dst = malloc(nn * sizeof(float)), *tmp = malloc(nn * sizeof(float)), *lit = malloc(nn * sizeof(float));
 	float *ext = malloc(nn * sizeof(float));   // what stands on the ground and only casts shadows: stones, walls, part of the woods
+	float *wd = malloc(nn * sizeof(float)), *rk = malloc(nn * sizeof(float)), *fn = malloc(nn * sizeof(float));   // woods, rocks, fields nearby
 	BYTE *msk = malloc(nn), *brg = malloc(nn), *mot = malloc(nn);
 	int slot = g_blBuilt & 1;
 	if (!g_blBuf[slot]) g_blBuf[slot] = malloc(nn * sizeof(DWORD));
 	DWORD *out = g_blBuf[slot];
-	if (!wat || !lum || !hgt || !dst || !tmp || !lit || !ext || !msk || !brg || !mot || !out) goto done;
+	if (!wat || !lum || !hgt || !dst || !tmp || !lit || !ext || !wd || !rk || !fn || !msk || !brg || !mot || !out) goto done;
 	double t0 = perf_now();
 	// each ground frame's 8 x 8 samples, worked out once per sheet (the field repeats a few dozen frames over its 6400 cells)
 	static float fWat[512][BL_R * BL_R], fLum[512][BL_R * BL_R];
@@ -6371,8 +6405,45 @@ static void bl_build(int season)
 		const BYTE *c = cells + i * 8;
 		if (!c[4] && !(c[1] & 0x20)) seed = seed * 31 + c[3];
 	}
+	// what the ground's shape follows (the field sheet's frames only): woods (bushes and scrub count less), rocks and
+	// fenced fields, each spread over its surroundings; and the bridges, where the roads cross
+	BYTE cw[6400], cr[6400], cf[6400], cbr[6400];
+	for (int c = 0; c < 6400; c++) {
+		const BYTE *e = cells + c * 8;
+		int f = e[3], fld = bat && (e[2] & 0x1c) != 4;
+		cw[c] = !fld ? 0 : f >= 0x40 && f <= 0x7b ? 10 : f >= 0x7d && f <= 0x8b ? 4 : (f >= 0x10 && f <= 0x1f) || f >= 0xf9 ? 3 : 0;
+		cr[c] = fld && ((f >= 0x20 && f <= 0x3f) || f == 0x7c);
+		cf[c] = fld && f >= 0xe6 && f <= 0xf8;
+		cbr[c] = fld && f >= 0x8c && f <= 0x9f;
+	}
+	for (int i = 0; i < nn; i++) { int c = (i / n / BL_R) * 80 + (i % n) / BL_R; wd[i] = cw[c] / 10.0f; rk[i] = cr[c]; fn[i] = cf[c]; }
+	bl_box(wd, tmp, n, 3 * BL_R); bl_box(wd, tmp, n, 3 * BL_R);
+	bl_box(rk, tmp, n, 2 * BL_R); bl_box(rk, tmp, n, 2 * BL_R);
+	bl_box(fn, tmp, n, 4 * BL_R); bl_box(fn, tmp, n, 4 * BL_R);
+	for (int i = 0; i < nn; i++) { wd[i] = min(1.0f, 1.6f * wd[i]); rk[i] = min(1.0f, 2 * rk[i]); fn[i] = min(1.0f, 2 * fn[i]); }
+	BlRoad road[16];
+	int nRoad = 0;
+	for (int c0 = 0; c0 < 6400; c0++) if (cbr[c0] == 1 && nRoad < 16) {   // each bridge: its cells (flood fill), their box
+		int st[6400], sp = 0, x0 = 80, y0 = 80, x1 = -1, y1 = -1;
+		st[sp++] = c0; cbr[c0] = 2;
+		while (sp) {
+			int c = st[--sp], x = c % 80, y = c / 80;
+			x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y);
+			static const int dx4[4] = { 1, -1, 0, 0 }, dy4[4] = { 0, 0, 1, -1 };
+			for (int d = 0; d < 4; d++) {
+				int xx = x + dx4[d], yy = y + dy4[d];
+				if (xx >= 0 && xx < 80 && yy >= 0 && yy < 80 && cbr[yy * 80 + xx] == 1) { cbr[yy * 80 + xx] = 2; st[sp++] = yy * 80 + xx; }
+			}
+		}
+		int w = x1 - x0 + 1, h = y1 - y0 + 1;   // (a bridge is longer across the water than it is wide)
+		BlRoad *b = &road[nRoad++];
+		b->cx = (x0 + x1 + 1) * 0.5f * BL_R; b->cy = (y0 + y1 + 1) * 0.5f * BL_R;
+		b->ax = h >= w ? 0.0f : 1.0f; b->ay = h >= w ? 1.0f : 0.0f;
+		b->half = max(w, h) * 0.5f * BL_R; b->wid = min(w, h) * 0.5f * BL_R;
+	}
 	// the heights (bl_band): from the smoothed distance to the water (lit) and to a siege's works (wat)
 	g_blp.dst = lit; g_blp.dwk = wat; g_blp.ext = ext; g_blp.msk = msk; g_blp.mot = mot; g_blp.hgt = hgt; g_blp.lit = lit; g_blp.seed = seed;
+	g_blp.wd = wd; g_blp.rk = rk; g_blp.fn = fn; g_blp.road = road; g_blp.nRoad = nRoad;
 	bl_bands(0);
 	bl_blur(hgt, lit, n);
 	// the woods: dark, in or beside a wood's cells (grass is about 0.20, the woods about 0.07)
@@ -6434,11 +6505,11 @@ static void bl_build(int season)
 	g_blBuilt++;
 	DWORD mh = 2166136261u;   // (the map's fingerprint, for comparing builds)
 	for (int i = 0; i < nn; i++) mh = (mh ^ out[i]) * 16777619u;
-	logf_("battle light: built for season %d in %.0f ms (%s, %s; %d samples of stones, %d of a castle; map %08lx)", season, perf_now() - t0,
-		data ? "HD tiles" : "no HD tiles: water by frame", bat ? "the field sheet" : "a castle's sheets", nStone, nWall, (unsigned long)mh);
-	if (col) bl_dump(col, out, n);
+	logf_("battle light: built for season %d in %.0f ms (%s, %s; %d samples of stones, %d of a castle, %d bridges; map %08lx)", season, perf_now() - t0,
+		data ? "HD tiles" : "no HD tiles: water by frame", bat ? "the field sheet" : "a castle's sheets", nStone, nWall, nRoad, (unsigned long)mh);
+	if (col) bl_dump(col, out, hgt, n);
 done:
-	free(col); free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(ext); free(msk); free(brg); free(mot);
+	free(col); free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(ext); free(wd); free(rk); free(fn); free(msk); free(brg); free(mot);
 }
 // On the game thread, each battlefield draw: a new field (or season) gets its map.
 static void bl_check(void)
