@@ -12765,6 +12765,11 @@ static const BYTE *g_msData[2], *g_msSheet[2];   // the HD set and the game's sh
 static DWORD g_msBindGen;                        // and the last load then (g_bindGen)
 static BYTE g_msOn[MS_MAX];                      // the minimap pixels stamped
 static int g_msFx, g_msFy, g_msW, g_msH, g_msN;  // where they are (the frame's pixels), how many
+// Per cell, the frame its four minimap pixels last all showed: (sheet << 8 | frame) + 1, 0 none. The game redraws only
+// some of the cells whose frame changes (a winter moat's water starting to move changed hundreds, #32), so a cell may
+// still show its old frame: then it keeps that frame's seasonal colours instead of the game's summer ones.
+static WORD g_msCell[96 * 96];
+static int g_msStale;                            // cells still showing an earlier frame, in the last stamp
 
 // The HD data of the set the game's sprite buffer `buf` holds, if that set is a season's (<file>_<season>.bin).
 static const BYTE *season_set_of(const BYTE *buf)
@@ -12818,6 +12823,7 @@ static void ms_clear(void)
 		rows_dirty(g_btDirty, fy, fy + 1);
 	}
 	g_msN = 0;
+	memset(g_msCell, 0, sizeof g_msCell); g_msStale = 0;
 }
 
 // The stamps: the minimap (cw x ch cells of `stride` bytes at `cells`) is at ox, oy in the game's frame `fb`,
@@ -12831,6 +12837,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 	for (int k = 0; k < 2; k++)
 		if (g_msBindGen != g_bindGen || set[k] != g_msData[k] || sheet[k] != g_msSheet[k]) { memset(g_msHave[k], 0, sizeof g_msHave[k]); g_msData[k] = set[k]; g_msSheet[k] = sheet[k]; }
 	g_msBindGen = g_bindGen;
+	g_msStale = 0;
 	for (int r = 0; r < ch; r++) for (int c = 0; c < cw; c++) {
 		const BYTE *rec = cells + (size_t)(r * cw + c) * stride;
 		int kind = rec[2] & 0x1c, s = kind == 0 ? 0 : kind == 4 ? 1 : -1, f = rec[3];
@@ -12843,21 +12850,31 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			g_msHave[s][f] = ok ? 1 : 2;
 		}
 		use = use && g_msHave[s][f] == 1;
+		// the frame the game last drew here: this one when all four pixels show it, else the one remembered
+		int cell = r * cw + c, old = g_msCell[cell] - 1, fo = -1;
+		BOOL stale = FALSE;
+		if (use) {
+			const BYTE *px = fb + (oy + 2 * r) * pitch + ox + 2 * c, *want = g_msIdx[s][f];
+			if (px[0] == want[0] && px[1] == want[1] && px[pitch] == want[2] && px[pitch + 1] == want[3]) g_msCell[cell] = (WORD)((s << 8 | f) + 1);
+			else if (old >= 0 && old >> 8 == s && (old & 255) != f && g_msHave[s][old & 255] == 1) fo = old & 255;
+		}
 		for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
 			int x = 2 * c + dx, y = 2 * r + dy, fx = fx0 + x, fy = fy0 + y, i = y * w + x;
 			if (fx < 0 || fy < 0 || fx >= g_frameW || fy >= g_frameH) continue;
 			BYTE v = fb[(oy + y) * pitch + ox + x];
+			int fu = f;   // the frame this pixel shows
+			if (use && v != g_msIdx[s][f][dy * 2 + dx] && fo >= 0 && v == g_msIdx[s][fo][dy * 2 + dx]) { fu = fo; stale = TRUE; }
 			BOOL hidden = FALSE; // under the patch's scrolls (settings, army): those stay as drawn
 			for (int o = 0; o < 2 && !hidden; o++) {
 				const SCROLL_OVL *sc = &g_ovl[o];
 				hidden = sc->on && ox + x >= sc->x && ox + x < sc->x + sc->w && oy + y >= sc->y && oy + y < sc->y + sc->h;
 			}
 			int f2 = fy * g_frameW + fx;
-			if (!use || hidden || v != g_msIdx[s][f][dy * 2 + dx]) { // not the ground (any more): the game's pixel
+			if (!use || hidden || v != g_msIdx[s][fu][dy * 2 + dx]) { // not the ground (any more): the game's pixel
 				if (g_msOn[i]) { g_msOn[i] = 0; g_msN--; g_btValid[f2] = 0; if (g_btGnd) g_btGnd[f2] = 0; rows_dirty(g_btDirty, fy, fy + 1); }
 				continue;
 			}
-			const DWORD *pt = g_msTab[s][f];
+			const DWORD *pt = g_msTab[s][fu];
 			DWORD q[4] = { pt[(2 * dy) * 4 + 2 * dx], pt[(2 * dy) * 4 + 2 * dx + 1], pt[(2 * dy + 1) * 4 + 2 * dx], pt[(2 * dy + 1) * 4 + 2 * dx + 1] };
 			DWORD *o = g_btLayer + (size_t)f2 * 4;
 			if (g_msOn[i] && g_btValid[f2] && g_btShadow[f2] == v && !memcmp(o, q, sizeof q)) continue; // as stamped
@@ -12867,6 +12884,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			rows_dirty(g_btDirty, fy, fy + 1);
 			if (!g_msOn[i]) { g_msOn[i] = 1; g_msN++; }
 		}
+		if (stale) g_msStale++;
 	}
 }
 
