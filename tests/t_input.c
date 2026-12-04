@@ -1293,3 +1293,45 @@ TEST(screen_mode_options_scroll_shows_the_patch_window_mode)
 	o_options_scroll = keep;
 	g_fullscreen = full;
 }
+
+// With one of the player's armies selected (county screen 16) the game sends every left click to the march along
+// the route it shows, even one on the menu bar or the side panel. Such a click now lets the army go first, as the
+// game's right-click does, and reaches the game as with nothing selected.
+TEST(army_selected_click_on_menu_bar_or_side_panel_lets_it_go)
+{
+	int mode = *(int *)0x0052af94, battle = *(int *)0x0057c8fc;
+	*(int *)0x0052af94 = 3; *(int *)0x0057c8fc = 0;
+	static const int off[][2] = { { -181, 12 }, { 300, 5 }, { 400, 23 }, { PANEL_X, 300 }, { 557, 469 }, { 551, 30 } };
+	for (int i = 0; i < 6; i++) {
+		*(BYTE *)0x004eac50 = 0x10; *(int *)0x0057d340 = 0;
+		CHECK(army_click_off_field(off[i][0], off[i][1]));
+		CHECK_EQ(*(BYTE *)0x004eac50, 0);
+		CHECK_EQ(*(int *)0x0057d340, 2);
+	}
+	static const int field[][2] = { { -150, 420 }, { 200, 24 }, { PANEL_X - 1, 300 }, { 0, 470 } };
+	for (int i = 0; i < 4; i++) {   // on the map the click is the game's march, as before
+		*(BYTE *)0x004eac50 = 0x10; *(int *)0x0057d340 = 0;
+		CHECK(!army_click_off_field(field[i][0], field[i][1]));
+		CHECK_EQ(*(BYTE *)0x004eac50, 0x10);
+		CHECK_EQ(*(int *)0x0057d340, 0);
+	}
+	*(BYTE *)0x004eac50 = 0;      // nothing selected: nothing changes
+	CHECK(!army_click_off_field(-181, 12));
+	*(BYTE *)0x004eac50 = 0x32;   // an open drop-down
+	CHECK(!army_click_off_field(-181, 12));
+	CHECK_EQ(*(BYTE *)0x004eac50, 0x32);
+	*(BYTE *)0x004eac50 = 0x10; *(int *)0x0057c8fc = 1;   // (a battle: never screen 16, but not ours either)
+	CHECK(!army_click_off_field(-181, 12));
+	*(int *)0x0057c8fc = 0;
+	// the test driver's click (remote 2) takes the same way and still reaches the game
+	WNDPROC proc = g_gameProc; BOOL remote = g_remote;
+	g_gameProc = t_record_proc; g_remote = TRUE; g_remoteMods = 0; t_recN = 0;
+	*(BYTE *)0x004eac50 = 0x10; *(int *)0x0057d340 = 0;
+	remote_message(NULL, WM_REMOTE + 2, 0, MAKELPARAM((WORD)(short)-181, 12));
+	CHECK_EQ(*(BYTE *)0x004eac50, 0);
+	CHECK_EQ(t_recN, 1);
+	CHECK_EQ(t_recMsg[0], WM_LBUTTONDOWN);
+	remote_message(NULL, WM_REMOTE + 3, 0, MAKELPARAM((WORD)(short)-181, 12));
+	g_gameProc = proc; g_remote = remote;
+	*(BYTE *)0x004eac50 = 0; *(int *)0x0052af94 = mode; *(int *)0x0057c8fc = battle;
+}

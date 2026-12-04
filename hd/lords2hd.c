@@ -168,6 +168,7 @@ static BOOL cycle_key(int dir);
 static int army_cell(int id);
 static int cycle_button_at(int x, int y);
 static BOOL army_panel_at(int x, int y);
+static BOOL army_click_off_field(int x, int y);
 static int g_apStyle, g_apSig;
 static void cycle_buttons_draw(int sx, int sw);
 static volatile LONG g_wasd;
@@ -9102,6 +9103,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
+		if (n == 2) army_click_off_field(fx, fy);   // (as window_proc)
 		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
 	}
 	if (n == 2) bc_press(FALSE);
@@ -9930,6 +9932,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
+		if (msg == WM_LBUTTONDOWN) army_click_off_field(x, y);   // the menu bar or side panel: the army is let go first
 		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
 		bc_sent(msg, x, y);   // Modern: the right click
 		lp = MAKELPARAM(x, y);
@@ -10101,6 +10104,19 @@ static int cycle_button_at(int x, int y)
 }
 // a click on the army panel elsewhere than its buttons does nothing (it must not send the army there)
 static BOOL army_panel_at(int x, int y) { return panel_army() && x >= AP_X && x < AP_X + AP_W && y >= AP_Y && y < AP_Y + AP_H; }
+// With one of the player's armies selected (county screen 16) the game sends every left click to the march
+// (FUN_004a9252, along the route it shows): on that screen it never looks at the menu bar or the side panel,
+// and the route stays where the mouse last was on the map. So a click on File, on HD (the settings panel) or
+// on a side panel button sent the army off. A left click on the top bar or the side panel first lets the
+// army go as the game's own right-click does (screen 0, the side panel redrawn), so the game then takes the
+// click as it does with nothing selected: the menu opens, the button works, the army stays.
+static BOOL army_click_off_field(int x, int y)
+{
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(BYTE *)0x004eac50 != 0x10 || (y >= 24 && x < PANEL_X)) return FALSE;
+	*(BYTE *)0x004eac50 = 0;   // (as FUN_0042ff10 does on screen 16 for a right-click)
+	*(int *)0x0057d340 = 2;
+	return TRUE;
+}
 // The game reads the mouse for the map too (the path and cursor of a move): over the scroll it is
 // told the last place outside it, so hovering or tapping the scroll never aims the army.
 static int g_apOutX = 1, g_apOutY = 1;
