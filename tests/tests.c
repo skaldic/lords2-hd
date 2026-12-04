@@ -90,6 +90,7 @@ static void t_reset(void)
 #include "t_settings.c"
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
+#include "t_qty.c"
 #include "t_hooks.c"
 #include "t_astar.c"
 #include "t_groupspeed.c"
@@ -98,6 +99,7 @@ static void t_reset(void)
 #include "t_armybar.c"
 #include "t_battlespeed.c"
 #include "t_mopuparchers.c"   /* (after t_hooks.c: its setting test installs the hooks) */
+#include "t_runasadmin.c"
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {
