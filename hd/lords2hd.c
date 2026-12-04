@@ -9277,11 +9277,42 @@ static void qty_done(const QtyHit *h, BOOL changed)
 }
 static int qty_read_cb(void *c) { return qty_read(c); }
 static void qty_click_cb(void *c, int dir) { qty_click(c, dir); }
+// Supplies: clicks one way (dir) until the number is goal. FALSE when a click goes past it or moves nothing, which
+// the game's rule (qty_supply_to) never does.
+static BOOL qty_supply_pass(const QtyHit *h, int goal, int dir, int limit)
+{
+	for (int n = 0; n <= limit; n++) {
+		int v = qty_read(h);
+		if (v == goal) return TRUE;
+		if ((goal - v) * dir < 0 || n == limit) return FALSE;
+		qty_click(h, dir);
+		if (qty_read(h) == v) return FALSE;
+	}
+	return FALSE;
+}
+// Supplies (FUN_0043b1ca, FUN_0043b27a): an arrow moves 10 while the side it takes from holds 11 or more, else 1, so
+// clicking straight towards a typed number can step over it (9 typed from 0 of 15 gave 3). Every number can be
+// reached: down to 0 (the last clicks are ones); for a number not ending in 0, one click up (10, with 11 or more in
+// all) and down by ones to its last digit; then up, 10 or 1 a click, which passes through the number.
+static int qty_supply_to(const QtyHit *h, int target)
+{
+	const int *pair = (const int *)(0x005678c0 + *(int *)0x0057c8cc * 0x18 + h->arg * 8);   // left, right
+	int total = pair[0] + pair[1], limit = total / 10 + 12;   // the most clicks a pass takes
+	target = max(0, min(target, total));
+	BOOL ok = qty_supply_pass(h, 0, -1, limit);
+	if (ok && target % 10 && total >= 11) {
+		qty_click(h, 1);
+		ok = qty_supply_pass(h, target % 10, -1, limit);
+	}
+	if (ok && qty_supply_pass(h, target, 1, limit)) return target;
+	return qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);   // (not the rule above: the nearest)
+}
 // A typed number: the arrows clicked until the selector shows it (or the nearest the game allows).
 static int qty_set(const QtyHit *h, int target)
 {
 	int was = qty_read(h);
-	int v = qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);
+	int v = h->sel->kind == QK_SUPPLY_L || h->sel->kind == QK_SUPPLY_R ? qty_supply_to(h, target)
+		: qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);
 	qty_done(h, v != was);
 	logf_("quantity: screen %d, selector %d, row %d: %d typed, %d -> %d", *(BYTE *)0x004eac50, h->sel->kind, h->arg, target, was, v);
 	return v;
@@ -9396,10 +9427,13 @@ static int qty_caret_at(const RECT *r, int gx)
 // A left click at game x, y (shift: Shift held; ms: its time): TRUE when it was on a field (the game doesn't get it):
 // the caret goes there, Shift selects from the caret, a double click selects it all. Any click gives the number of
 // the field being typed into first, unless it is in that field.
+// The fields take clicks and keys where they are drawn: Scale=smooth (qty_fields_draw, as the patch's other pictures
+// over the game's). Shift/Ctrl clicks on the arrows work in every mode.
+static BOOL qty_typing_on(void) { return g_qtyOn && !g_menuOpen && g_scale == SCALE_SMOOTH; }
 static BOOL qty_mouse_down(int x, int y, BOOL shift, DWORD ms)
 {
 	QtyField f;
-	BOOL hit = g_qtyOn && !g_menuOpen && qty_field_at(x, y, &f);
+	BOOL hit = qty_typing_on() && qty_field_at(x, y, &f);
 	BOOL same = hit && g_qty.on && g_qty.f.hit.sel == f.hit.sel && g_qty.f.hit.arg == f.hit.arg;
 	if (!same) {
 		qty_commit();
@@ -9423,7 +9457,8 @@ static BOOL qty_mouse(UINT msg, int x, int y)
 {
 	static BOOL down;
 	QtyField f;
-	if (msg == WM_LBUTTONDOWN) return down = qty_mouse_down(x, y, GetKeyState(VK_SHIFT) < 0, GetTickCount());
+	// (the window has CS_DBLCLKS: a double click's second press comes as WM_LBUTTONDBLCLK, and selects it all)
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) return down = qty_mouse_down(x, y, GetKeyState(VK_SHIFT) < 0, GetTickCount());
 	if (msg == WM_MOUSEMOVE && g_qty.on && g_qty.drag && qty_open_field(&f)) {
 		int c = qty_caret_at(&f.r, x);
 		if (c != g_qty.b.caret) { g_qty.b.caret = c; qty_show(); }
@@ -9505,7 +9540,7 @@ static void (*g_qtyClipSet)(const char *) = qty_clip_set;
 // Ctrl+A, C, X, V, Z; Enter gives the number, Esc drops it, Tab goes on to the next field, Up and Down spin it.
 static BOOL qty_key(int vk, BOOL shift, BOOL ctrl)
 {
-	if (!g_qtyOn || g_menuOpen) return FALSE;
+	if (!qty_typing_on()) return FALSE;
 	int ch = 0, a, z;
 	if (vk >= '0' && vk <= '9' && !shift && !ctrl) ch = vk;
 	else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ch = '0' + vk - VK_NUMPAD0;
