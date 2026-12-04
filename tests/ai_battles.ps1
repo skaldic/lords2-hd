@@ -28,6 +28,7 @@ param(
     [string[]]$Roles = @('cpuatt'),
     [string[]]$Players = @('default'),
     [int]$Secs = 180,
+    [int]$BootWait = 7,   # seconds before the first click (more when other games load the PC)
     [string]$Tag = 'run',
     [string[]]$Ini = @(),  # extra Section.Key=Value settings for the run, e.g. Game.BattleAI=1
     [int]$AtSec = 0,       # summarise each battle at this battle second (0 = its end)
@@ -71,7 +72,7 @@ $oddDefs = @{
     weak   = @('click:156,414', 'wait:1', 'click:156,414', 'wait:1', 'click:156,414', 'wait:1', 'click:156,414', 'wait:1')
 }
 $roleDefs = @{ cpuatt = @(); cpudef = @('click:91,280', 'wait:1') }    # your Defender button turns you into the attacker
-$boot = @('wait:7', 'click:320,240', 'wait:1', 'click:320,240', 'wait:1', 'click:320,240', 'wait:3', 'click:320,102')
+$boot = @("wait:$BootWait", 'click:320,240', 'wait:1', 'click:320,240', 'wait:1', 'click:320,240', 'wait:3', 'click:320,102')
 
 function Copy-IntoGame($from, $to) {
     Get-Process Lords2 -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq "$Game\Lords2.exe" } | ForEach-Object { [void]$_.WaitForExit(10000) }

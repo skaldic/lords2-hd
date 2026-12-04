@@ -1088,3 +1088,122 @@ TEST(soldiers_holding_a_line_dont_chase_after_a_fight)
 	CHECK_EQ(pick_filter(PICK_AFTER_FIGHT, 5, 8, 0, 0x1200), 0x1200);   // nothing picked: untouched
 	g_fixEngage = FALSE;
 }
+/* ================================ high ground (h_arrow_step: arrows shot up or down the 2.5D ground) */
+
+TEST(high_ground_steps)
+{
+	CHECK_EQ(hg_percent(100, 100, TRUE), 100);
+	CHECK_EQ(hg_percent(0, HG_STEP - 1, FALSE), 100);         // a little higher: as before
+	CHECK_EQ(hg_percent(0, HG_STEP, FALSE), 90);              // shot up a step: 10% less
+	CHECK_EQ(hg_percent(0, 2 * HG_STEP, TRUE), 75);           // two steps: 25% less, Legendary too
+	CHECK_EQ(hg_percent(2 * HG_STEP, 0, FALSE), 100);         // shot down: only Legendary gains
+	CHECK_EQ(hg_percent(HG_STEP, 0, TRUE), 110);
+	CHECK_EQ(hg_percent(300, 0, TRUE), 125);
+}
+
+TEST(high_ground_rounding_comes_out_right_on_average)
+{
+	int sum = 0;
+	for (int k = 0; k < 100; k++) sum += hg_scale(7, 110, k);   // 7.7 on average
+	CHECK_EQ(sum, 770);
+	sum = 0;
+	for (int k = 0; k < 100; k++) sum += hg_scale(20, 75, k);
+	CHECK_EQ(sum, 1500);
+}
+
+static short t_hgSeen;
+static void __cdecl t_arrow_fake(void) { t_hgSeen = *(short *)(0x0057a140 + *(int *)0x0056d5b4 * 0x4c); }
+static void t_arrow(int m, int fig, int kind, int tx, int ty, short dmg)
+{
+	memset((void *)(0x0057a100 + m * 0x4c), 0, 0x4c);
+	*(short *)(0x0057a106 + m * 0x4c) = (short)fig;
+	*(BYTE *)(0x0057a108 + m * 0x4c) = 1;
+	*(BYTE *)(0x0057a109 + m * 0x4c) = (BYTE)kind;
+	*(short *)(0x0057a10e + m * 0x4c) = (short)(tx << 5); *(short *)(0x0057a110 + m * 0x4c) = (short)(ty << 5);
+	*(short *)(0x0057a140 + m * 0x4c) = dmg;
+	*(int *)0x0056d5b4 = m;
+}
+TEST(high_ground_arrow_flies_with_the_damage_scaled_then_put_back)
+{
+	arrow_fn_t was = o_arrow_step;
+	o_arrow_step = t_arrow_fake;
+	g_highGround = TRUE; g_hgValid = TRUE; g_hgSeq = 0; g_aiLevel = 0;
+	memset(g_hgCell, 0, sizeof g_hgCell);
+	g_hgCell[10 * 80 + 30] = 3 * HG_STEP;                     // a hill at 30,10
+	t_archer(1, 1, 10, 10, 1);
+	t_arrow(5, 1, 1, 30, 10, 40);                              // shot up the hill
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 30);
+	CHECK_EQ(*(short *)(0x0057a140 + 5 * 0x4c), 40);           // put back
+	t_arrow(5, 1, 1, 20, 10, 40);                              // level ground
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 40);
+	t_arrow(5, 1, 3, 30, 10, 40);                              // a siege engine's stone: never
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 40);
+	g_hgValid = FALSE;                                          // no ground built: as before
+	t_arrow(5, 1, 1, 30, 10, 40);
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 40);
+	g_hgValid = TRUE;
+	t_unit_at(1, 30, 10);                                      // from the hill down to 10,10
+	t_arrow(5, 1, 2, 10, 10, 40);
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 40);                                    // only Legendary gains
+	g_aiLevel = 2;
+	t_arrow(5, 1, 2, 10, 10, 40);
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 50);
+	*(int *)0x00553030 = 1;                                    // multiplayer: not yet
+	t_arrow(5, 1, 2, 10, 10, 40);
+	h_arrow_step();
+	CHECK_EQ(t_hgSeen, 40);
+	*(int *)0x00553030 = 0;
+	g_highGround = FALSE; g_hgValid = FALSE; g_aiLevel = 0;
+	o_arrow_step = was;
+}
+TEST(high_ground_archers_pick_the_hill_in_reach)
+{
+	g_highGround = TRUE; g_hgValid = TRUE;
+	memset(g_hgCell, 0, sizeof g_hgCell);
+	for (int y = 8; y <= 12; y++) for (int x = 33; x <= 35; x++) g_hgCell[y * 80 + x] = 100;   // a rise east of 30,10
+	g_hgCell[10 * 80 + 34] = 150;                              // its top
+	int x = 30, y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 150);            // up the rise, still within 8 of the enemy at 40,10
+	CHECK_EQ(x, 34); CHECK_EQ(y, 10);
+	x = 30; y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 20, 10, 12), 0);             // too far from what it has to reach: stays
+	CHECK_EQ(x, 30);
+	t_flags(33, 8, 35, 12, FL_WATER);                          // not into water
+	x = 30; y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	t_clear_flags();
+	for (int y2 = 8; y2 <= 12; y2++) for (int x2 = 33; x2 <= 35; x2++) g_hgCell[y2 * 80 + x2] = 40;   // a small rise: not worth it
+	x = 30; y = 10;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	g_highGround = FALSE;                                      // the rule off: as before
+	g_hgCell[10 * 80 + 34] = 300;
+	CHECK_EQ(ai_high_spot(&x, &y, 40, 10, 8), 0);
+	g_hgValid = FALSE;
+}
+TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
+{
+	g_highGround = TRUE; g_hgValid = TRUE; g_blog = 0;
+	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet);
+	for (int i = 1; i <= 4; i++) t_unit(i, 2, 20 + i, 40, 1);       // the computer's army about 22,40
+	for (int i = 5; i <= 8; i++) t_unit(i, 1, 60, 36 + i, 2);       // the enemy about 60,42
+	for (int y = 39; y <= 41; y++) for (int x = 13; x <= 15; x++) g_hgCell[y * 80 + x] = 200;   // a hill behind it
+	for (int y = 39; y <= 41; y++) for (int x = 31; x <= 33; x++) g_hgCell[y * 80 + x] = 300;   // a higher one 10 cells towards the enemy
+	int px, py, ex, ey;
+	REQUIRE(ai_side_position(2, &px, &py, &ex, &ey));
+	CHECK_EQ(px, 14); CHECK_EQ(py, 40);                              // not the one in front: that would be marching at the enemy
+	CHECK_EQ(ex, 60);
+	g_hgCell[40 * 80 + 14] = 0;                                      // picked once: kept while the enemy stays put
+	CHECK(ai_side_position(2, &px, &py, &ex, &ey));
+	CHECK_EQ(px, 14);
+	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet);
+	CHECK(!ai_side_position(2, &px, &py, &ex, &ey));                 // flat: no hill worth it
+	CHECK_EQ(g_aiPosSet[2], 2);
+	g_highGround = FALSE; g_hgValid = FALSE; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
+	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
+}
