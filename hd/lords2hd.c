@@ -7487,6 +7487,7 @@ static void bl_check(void)
 }
 // The light over the finished picture: rows of the field, s = the picture's pixels a game pixel.
 static struct { const DWORD *map; DWORD *px; int w, s, top, rows, cols; float tx0, tdx, ty0, tdy; } g_bla;
+static RECT g_blMenu;   // an open drop-down in the picture being lit (bl_apply): left as drawn
 static void bl_rows_job(int band, int me)
 {
 	(void)me;
@@ -7503,9 +7504,11 @@ static void bl_rows_job(int band, int me)
 				mrow[x * 3 + c] = va * 256 + (vb - va) * wy;   // 8.8
 			}
 		DWORD *p = g_bla.px + (size_t)y * g_bla.w;
+		BOOL inM = y >= g_blMenu.top && y < g_blMenu.bottom; int m0 = inM ? g_blMenu.left : 0, m1 = inM ? g_blMenu.right : 0;   // an open drop-down: as drawn
 		// x in samples as 16.16 fixed point (offset by 2 samples so it stays positive at the left edge)
 		int fx = (int)((g_bla.tx0 + 2) * 65536), fd = (int)(g_bla.tdx * 65536);
 		for (int x = 0; x < g_bla.cols; x++, fx += fd) {
+			if (x >= m0 && x < m1) continue;
 			int ix = (fx >> 16) - 2, wx = (fx >> 8) & 255;
 			int ca = (ix < 0 ? 0 : ix > BL_N - 1 ? BL_N - 1 : ix) * 3, cb = (ix + 1 < 0 ? 0 : ix + 1 > BL_N - 1 ? BL_N - 1 : ix + 1) * 3;
 			DWORD v = p[x];
@@ -7543,11 +7546,12 @@ static const char kBlShader[] =
 "Texture2D<float4> T : register(t0);\n"   // the picture
 "Texture2D<float4> M : register(t1);\n"   // the light map, 640 x 640 (BL_N)
 "Texture2D<uint> Z : register(t2);\n"     // the zoom's tables: row 0 the columns, row 1 the rows (source index << 8 | weight)
-"cbuffer L : register(b1) { int4 P; int4 Q; int4 W; };\n"   // P: top row, columns, x0, dx; Q: ox, oy, y0, dy (samples in 16.16,
+"cbuffer L : register(b1) { int4 P; int4 Q; int4 W; int4 N; };\n"   // P: top row, columns, x0, dx; Q: ox, oy, y0, dy (samples in 16.16,
 "int3 i8(float3 c) { return int3(round(c * 255)); }\n"      // 2 samples on); W: the zoom's top row, field width, height
 "float4 lit(float4 pos : SV_Position) : SV_Target {\n"
 "  int2 q = int2(pos.xy); float3 c = T.Load(int3(q, 0)).rgb;\n"
 "  if (q.y < P.x || q.x >= P.y) return float4(c, 1);\n"
+"  if (q.x >= N.x && q.x < N.z && q.y >= N.y && q.y < N.w) return float4(c, 1);\n"   // an open drop-down: as drawn
 "  int fx = P.z + (q.x - Q.x) * P.w, fy = Q.z + (q.y - Q.y) * Q.w;\n"
 "  int wx = (fx >> 8) & 255, wy = (fy >> 8) & 255, ix = (fx >> 16) - 2, iy = (fy >> 16) - 2;\n"
 "  int ca = clamp(ix, 0, 639), cb = clamp(ix + 1, 0, 639), ra = clamp(iy, 0, 639), rb = clamp(iy + 1, 0, 639);\n"
@@ -7636,7 +7640,7 @@ static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh)
 			REL(code);
 			if (FAILED(hr)) { bl_gpu_fail("no shader"); return NULL; }
 		}
-		D3D11_BUFFER_DESC bd = { 48, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		D3D11_BUFFER_DESC bd = { 64, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 		if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_blg.cb))) { bl_gpu_fail("no shader"); return NULL; }
 	}
 	if (!g_blg.mapT && !gpu_tex(&g_blg.mapT, &g_blg.mapV, NULL, BL_N, BL_N, TRUE)) { bl_gpu_fail("no texture"); return NULL; }
@@ -7673,6 +7677,7 @@ static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh)
 	c[0] = g_blg.top; c[1] = g_blg.cols; c[2] = g_blg.fx0; c[3] = g_blg.fd;
 	c[4] = ox; c[5] = oy; c[6] = g_blg.fy0; c[7] = g_blg.fdy;
 	c[8] = g_blg.zTop; c[9] = g_blg.zW; c[10] = g_blg.zH; c[11] = 0;
+	c[12] = g_blMenu.left; c[13] = g_blMenu.top; c[14] = g_blMenu.right; c[15] = g_blMenu.bottom;
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_blg.cb, 0);
 	bl_gpu_draw(g_blg.ps, g_gpu.srcV, g_blg.litR, sw, sh);
 	if (zoom) bl_gpu_draw(g_blg.psZ, g_blg.litV, g_blg.zmR, sw, sh);
@@ -7690,6 +7695,7 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 	int left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // the view's first cell, in the game's x, y
 	// picture x -> game x: x / s + PANEL_X - fw; picture y -> game y: y / s - 24 (the field is 1:1 below the bar)
 	// game -> sample: (vc + (gx - left) / 32) * BL_R - 0.5 (samples are centred)
+	if (g_bt.menu) SetRect(&g_blMenu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s); else SetRectEmpty(&g_blMenu);
 	g_bla.map = map; g_bla.px = px; g_bla.w = w; g_bla.s = s;
 	g_bla.top = 48 * s; g_bla.rows = h; g_bla.cols = min(w, mapW * s);
 	g_bla.tdx = (float)BL_R / (32.0f * s);
@@ -8229,6 +8235,10 @@ static struct {
 // The battle's selection box while the field is tilted (h_box): its corners as the game has them, flat (the drag's
 // start and the mouse now, game points), and its colour. tl_gpu draws it straight through the corners as shown.
 static struct { volatile LONG tick; int sx, sy, cx, cy; DWORD rgb; } g_tlBox;
+// How much of the heights' lift a picture row py gets (P: the near row, the pivot): none on the near row, all from
+// TL_NEAR rows up (as the shader's proj)
+#define TL_NEAR 160.0f
+static inline float tl_near(float py, float P) { float w = (P - py) / TL_NEAR; return w < 0 ? 0 : w > 1 ? 1 : w; }
 #define TL_FW 1024                           // the far atlas: 1024 x 1024
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
@@ -8352,7 +8362,10 @@ static const char kTlShader[] =
 "float hgt(float2 w) { float2 t = w / 4 - 0.5; int2 i = int2(floor(t)); float2 f = t - i; int2 j = clamp(i + 1, 0, 639); i = clamp(i, 0, 639);\n"
 "  return lerp(lerp(H.Load(int3(i, 0)), H.Load(int3(j.x, i.y, 0)), f.x), lerp(H.Load(int3(i.x, j.y, 0)), H.Load(int3(j, 0)), f.x), f.y); }\n"
 "float2 flat(float2 w) { return (w - C.xy) * A.z + B.yz; }\n"   // a field point in the (sliding) picture
-"float2 proj(float2 w, float h) { float2 p = flat(w); return float2(p.x, D.x + (p.y - D.x) * B.w - D.y * (h - D.z)); }\n"
+// (the heights' lift eases to none over the last TL_NEAR rows: a hill on the frame's near row lifted it off the
+// screen's bottom, and the strip under it, ground built from the tiles, showed as a line that moved with the view)
+"#define TL_NEAR 160\n"
+"float2 proj(float2 w, float h) { float2 p = flat(w); return float2(p.x, D.x + (p.y - D.x) * B.w - D.y * (h - D.z) * saturate((D.x - p.y) / (TL_NEAR * A.z))); }\n"
 "float4 ndc(float2 q, float z) { return float4(q.x / A.x * 2 - 1, 1 - q.y / A.y * 2, z, 1); }\n"
 "uint mask(float2 p) { int2 m = int2(floor((p - B.yz) / A.z)) - int2(0, 48); return Mk.Load(int3(m, 0)); }\n"
 "struct VG { float4 pos : SV_Position; float2 w : TEXCOORD0; };\n"
@@ -8593,7 +8606,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 		for (int k = 0; k < 2; k++) {
 			float fx = (float)(gx[k] - gx0), py = (float)(gy[k] - 24 + 48) + 0.5f;
 			X[k] = fx;
-			Y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(Fb, fx + 0.5f + ax, py + ay) - Fb->href);
+			Y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(Fb, fx + 0.5f + ax, py + ay) - Fb->href) * tl_near(py, P);
 		}
 		int x0 = (int)floorf(min(X[0], X[1])) * s, x1 = ((int)floorf(max(X[0], X[1])) + 1) * s;
 		int y0 = (int)floorf(min(Y[0], Y[1]) * s), y1 = (int)floorf(max(Y[0], Y[1]) * s) + s;
@@ -8662,7 +8675,7 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 		for (int i = 0; i < g_tlg.ns; i++) {
 			const float *q = g_tlg.spr + i * 12;
 			if (q[7]) continue;   // (beyond the frame: the game has no troop there to click)
-			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) - footY;
+			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) * tl_near(footY, P1) - footY;
 			float px = *fx + 0.5f, py = Y - dy;   // the flat point under the shown one, if it is this troop's
 			if (px < q[0] / s - R || px >= (q[0] + q[2]) / s + R || py < q[1] / s - R || py >= (q[1] + q[3]) / s + R) continue;
 			int mx = (int)px, my = (int)floorf(py) - 48;
@@ -8685,7 +8698,7 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 		return;
 	}
 	for (int py = (int)P + 400; py >= -2700; py--) {
-		float y = P + (py + 0.5f - P) * K - Lf * (tl_h(F, wx, py + 0.5f + ay) - href);
+		float y = P + (py + 0.5f - P) * K - Lf * (tl_h(F, wx, py + 0.5f + ay) - href) * tl_near(py + 0.5f, P);
 		if (y <= Y) { hit = py == (int)P + 400 ? py + 0.5f : py + 0.5f + (Y - y) / max(1e-3f, prev - y); break; }
 		prev = y; hit = py + 0.5f;
 	}
