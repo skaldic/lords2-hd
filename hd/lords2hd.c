@@ -13683,6 +13683,182 @@ static void __cdecl h_battle_clamp(void)
 // columns below the field are cleared of the last screen's pixels.
 typedef void (__cdecl *battle_draw_t)(int, int);
 static battle_draw_t o_battle_draw;
+// ---- [Debug] SceneLog=1: Stage 0 of the scene renderer (docs/scene). A test build only, no picture or game change. ----
+// Every blit in a battle is tagged with its caller (the return address into the game), its set, frame and place, and
+// whether it ran inside the battlefield's draw (FUN_004bc142); the counts go to lords2hd-scene.txt every ten seconds.
+// Each draw call also checks the units it stamped against the unit table (placed as FUN_004bdc31 places them), counts
+// the missiles stamped against the cells' missile lists, and every change to a cell's bytes +0, +1, +3, +4 is written
+// to lords2hd-scene-events.txt (bytes +5, +6 counted only: units and missiles move through them).
+static int g_scLog;
+static BOOL g_scIn;
+static FILE *g_scEv;
+typedef struct { const void *ret, *buf; int frame, kind, in, n, x0, y0, x1, y1, w, h; } sc_ent;
+#define SC_N 16384
+static sc_ent g_scTab[SC_N];
+static int g_scUsed, g_scDropped;
+typedef struct { const void *buf; int frame, x, y; BYTE hit; } sc_stamp;
+#define SC_UNITS 512
+static sc_stamp g_scUnit[SC_UNITS];
+static int g_scUnitN, g_scMiss, g_scCells, g_scOther;
+static BYTE g_scCellsOld[80 * 80 * 8];
+static BOOL g_scCellsOk;
+static int g_scEvLines;
+static struct { unsigned calls, full, cells, unitStamps, unitsListed, unitsMatched, stampsUnmatched, unitsUnstamped, miss, missState, b5, b6; } g_scSec, g_scTot;
+static DWORD g_scSecT, g_scDumpT;
+static const char *sc_name(const void *buf)
+{
+	for (int i = 0; i < MAX_SPRITE_SETS; i++) if (buf && g_spriteSets[i].buf == buf) return g_spriteSets[i].name[0] ? g_spriteSets[i].name : "?";
+	return "?";
+}
+static void sc_ev(const char *fmt, ...)
+{
+	if (!g_scEv || g_scEvLines > 200000) return;
+	va_list ap;
+	va_start(ap, fmt);
+	fprintf(g_scEv, "%8lu ", GetTickCount());
+	vfprintf(g_scEv, fmt, ap);
+	fputc('\n', g_scEv);
+	va_end(ap);
+	g_scEvLines++;
+}
+static void sc_dump(void)
+{
+	FILE *f = fopen(g_scLog ? "lords2hd-scene.txt" : "NUL", "w");
+	if (!f) return;
+	fprintf(f, "# in kind ret set frame count x0 y0 x1 y1 w h  (in: 1 inside FUN_004bc142; kind: 0-7 blit, 8 ground cell, 9-11 glyph)\n");
+	fprintf(f, "# totals: calls %u full %u cells %u unitStamps %u unitsListed %u matched %u stampsUnmatched %u unitsUnstamped %u miss %u missState %u b5 %u b6 %u dropped %d\n",
+		g_scTot.calls, g_scTot.full, g_scTot.cells, g_scTot.unitStamps, g_scTot.unitsListed, g_scTot.unitsMatched, g_scTot.stampsUnmatched,
+		g_scTot.unitsUnstamped, g_scTot.miss, g_scTot.missState, g_scTot.b5, g_scTot.b6, g_scDropped);
+	for (int i = 0; i < SC_N; i++) {
+		const sc_ent *e = &g_scTab[i];
+		if (!e->n) continue;
+		fprintf(f, "%d %d %p %s %d %d %d %d %d %d %d %d\n", e->in, e->kind, e->ret, sc_name(e->buf), e->frame, e->n, e->x0, e->y0, e->x1, e->y1, e->w, e->h);
+	}
+	fclose(f);
+	if (g_scEv) fflush(g_scEv);
+}
+// A blit: kind 0-7 the sprite blitters, 8 a ground cell, 9-11 the glyphs.
+static void sc_note(int kind, const void *buf, int frame, int x, int y, const void *ret)
+{
+	if (!IN_BATTLE_NOW()) return;
+	int w = *(short *)0x005c9258, h = *(short *)0x005aeb70;
+	unsigned k = ((unsigned)(UINT_PTR)ret * 2654435761u) ^ ((unsigned)(UINT_PTR)buf >> 4) ^ (unsigned)(frame * 40503) ^ (unsigned)(kind << 20) ^ (unsigned)(g_scIn << 27);
+	for (int p = 0; p < 64; p++) {
+		sc_ent *e = &g_scTab[(k + p) & (SC_N - 1)];
+		if (!e->n) {
+			if (g_scUsed > SC_N * 3 / 4) { g_scDropped++; break; }
+			*e = (sc_ent){ ret, buf, frame, kind, g_scIn, 0, x, y, x, y, w, h };
+			g_scUsed++;
+		}
+		else if (e->ret != ret || e->buf != buf || e->frame != frame || e->kind != kind || e->in != g_scIn) continue;
+		e->n++;
+		e->x0 = min(e->x0, x); e->y0 = min(e->y0, y); e->x1 = max(e->x1, x); e->y1 = max(e->y1, y);
+		break;
+	}
+	if (!g_scIn) return;
+	UINT_PTR r = (UINT_PTR)ret;
+	if (kind == 8) g_scCells++;
+	else if ((r >= 0x004bdc31 && r < 0x004be070) || (r >= 0x004be4df && r < 0x004beed4)) {   // FUN_004bdc31 and the engines' and FUN_004beab9's extra sprites
+		if (g_scUnitN < SC_UNITS) g_scUnit[g_scUnitN++] = (sc_stamp){ buf, frame, x, y, 0 };
+	}
+	else if (r >= 0x004beed4 && r < 0x004bf1f9) g_scMiss++;
+	else g_scOther++;
+}
+static void sc_begin(void)
+{
+	if (!g_scLog) return;
+	g_scIn = TRUE;
+	g_scUnitN = g_scMiss = g_scCells = g_scOther = 0;
+	g_scSec.calls++; g_scTot.calls++;
+	if (*(int *)0x0053e9ac) { g_scSec.full++; g_scTot.full++; }
+}
+static void sc_end(void)
+{
+	if (!g_scLog) return;
+	g_scIn = FALSE;
+	int size = *(int *)0x004e656c, vc = *(int *)0x004e657c, vr = *(int *)0x004e6580, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	int n = *(int *)0x004e5d38, matched = 0, unstamped = 0;
+	if (size == 32 && n >= 0 && n <= 80) {
+		for (int k = 0; k < n; k++) {
+			int id = ((short *)0x004e5d80)[k * 2];
+			if (id < 1 || id > 80) continue;
+			const BYTE *u = (const BYTE *)0x00554480 + id * 0x1b0;
+			const BYTE *set = *(const BYTE **)u;
+			int frame = u[0x10], type = u[0x12];
+			if (!set) continue;
+			const short *rec = (const short *)(set + 8 + frame * 16);
+			int w = rec[0], hh = rec[1];
+			const int *at = (const int *)(0x004e4030 + (signed char)u[0x18] * 0x88 + (signed char)u[0x32] * 8);
+			int x = (*(short *)(u + 0x20) - vc) * 32 + left + at[0] + 16 - (w >> 1);
+			int y = (*(short *)(u + 0x22) - vr) * 32 + top + at[1] - (w >> 1) + 8 + (type == 9 ? 12 : type == 10 ? 8 : 0);
+			BOOL found = FALSE;
+			for (int s = 0; s < g_scUnitN && !found; s++) {
+				sc_stamp *t = &g_scUnit[s];
+				if (t->hit || t->buf != set || t->frame != frame) continue;
+				// (a clipped sprite is reported from its first shown pixel: inside the expected rectangle)
+				if (t->x >= x && t->x < x + w && t->y >= y && t->y < y + hh) { t->hit = 1; found = TRUE; }
+			}
+			if (found) matched++;
+			else if (x >= left && y >= top && x + w <= left + *(int *)0x004e5d5c * 32 && y + hh <= top + *(int *)0x004e5d4c * 32) {
+				unstamped++;
+				if (g_scTot.unitsUnstamped + unstamped < 200) sc_ev("unit %d not stamped: set %s frame %d type %d at %d,%d (%dx%d), view %d,%d", id, sc_name(set), frame, type, x, y, w, hh, vc, vr);
+			}
+		}
+	}
+	int stray = 0;
+	for (int s = 0; s < g_scUnitN; s++) if (!g_scUnit[s].hit) {
+		stray++;
+		if (g_scTot.stampsUnmatched + stray < 200) sc_ev("unit-pass stamp with no unit: set %s frame %d at %d,%d", sc_name(g_scUnit[s].buf), g_scUnit[s].frame, g_scUnit[s].x, g_scUnit[s].y);
+	}
+	// the missiles the cells in view (and one round) hold, as FUN_004bd355 walks them
+	BYTE *cells = *(BYTE **)0x004e6574;
+	int cw = *(int *)0x004e6578, ch = *(int *)0x004e6570, missState = 0;
+	if (cells && *(int *)0x004e5d50 == 8 && cw == 80 && ch == 80 && mem_readable(cells, 80 * 80 * 8)) {
+		for (int r = max(0, vr - 1); r < min(80, vr + *(int *)0x004e5d4c + 1); r++)
+			for (int c = max(0, vc - 1); c < min(80, vc + *(int *)0x004e5d5c + 1); c++) {
+				int m = cells[(r * 80 + c) * 8 + 6];
+				for (int k = 0; m && k < 10; k++) {
+					if (m < 1 || m > 100 || !*(BYTE *)(0x0057a108 + m * 0x4c)) break;
+					if (*(BYTE *)(0x0057a109 + m * 0x4c) != 7) missState++;
+					int nx = *(short *)(0x0057a104 + m * 0x4c);
+					if (nx == m) break;
+					m = nx;
+				}
+			}
+		// the cells' changes since the last call
+		int changed = 0, b5 = 0, b6 = 0;
+		if (g_scCellsOk) for (int i = 0; i < 6400; i++) {
+			const BYTE *a = g_scCellsOld + i * 8, *b = cells + i * 8;
+			if (a[5] != b[5]) b5++;
+			if (a[6] != b[6]) b6++;
+			if (a[0] != b[0] || a[1] != b[1] || a[3] != b[3] || a[4] != b[4]) changed++;
+		}
+		if (!g_scCellsOk || changed > 2000) sc_ev("field: new (or %d cells changed)", changed);
+		else if (changed) for (int i = 0; i < 6400; i++) {
+			const BYTE *a = g_scCellsOld + i * 8, *b = cells + i * 8;
+			if (a[0] != b[0] || a[1] != b[1] || a[3] != b[3] || a[4] != b[4])
+				sc_ev("cell %d,%d: +0 %02x>%02x +1 %02x>%02x +3 %02x>%02x +4 %02x>%02x (+2 %02x)", i % 80, i / 80, a[0], b[0], a[1], b[1], a[3], b[3], a[4], b[4], b[2]);
+		}
+		g_scSec.b5 += b5; g_scSec.b6 += b6; g_scTot.b5 += b5; g_scTot.b6 += b6;
+		memcpy(g_scCellsOld, cells, sizeof g_scCellsOld);
+		g_scCellsOk = TRUE;
+	}
+	else g_scCellsOk = FALSE;
+#define SC_ADD(f, v) (g_scSec.f += (v), g_scTot.f += (v))
+	SC_ADD(cells, g_scCells); SC_ADD(unitStamps, g_scUnitN); SC_ADD(unitsListed, n > 0 ? n : 0); SC_ADD(unitsMatched, matched);
+	SC_ADD(stampsUnmatched, stray); SC_ADD(unitsUnstamped, unstamped); SC_ADD(miss, g_scMiss); SC_ADD(missState, missState);
+#undef SC_ADD
+	DWORD now = GetTickCount();
+	if (now - g_scSecT >= 1000) {
+		sc_ev("second: calls %u full %u cells %u unitStamps %u listed %u matched %u stray %u unstamped %u miss %u/%u b5 %u b6 %u other %d view %d,%d",
+			g_scSec.calls, g_scSec.full, g_scSec.cells, g_scSec.unitStamps, g_scSec.unitsListed, g_scSec.unitsMatched, g_scSec.stampsUnmatched,
+			g_scSec.unitsUnstamped, g_scSec.miss, g_scSec.missState, g_scSec.b5, g_scSec.b6, g_scOther, vc, vr);
+		memset(&g_scSec, 0, sizeof g_scSec);
+		g_scSecT = now;
+	}
+	if (now - g_scDumpT >= 10000) { sc_dump(); g_scDumpT = now; }
+}
+
 static void __cdecl h_battle_draw(int col, int row)
 {
 	cz_ref_save(FALSE);   // (the frame's map is the battlefield's now)
@@ -13700,7 +13876,9 @@ static void __cdecl h_battle_draw(int col, int row)
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
 	double a = perf_now();
 	g_btDefer = battle_zoom_on() && g_btLayer && g_btShadow && g_btValid; // the stamps batched (bt_queue)
+	sc_begin();
 	o_battle_draw(col, row);
+	sc_end();
 	double b = perf_now();
 	g_btDefer = FALSE;
 	bt_flush();
@@ -13863,6 +14041,7 @@ static blit_t o_blit[8]; // 6 and 7: the panels' solid 16x16 and 24x24 tiles
 	static int __cdecl h_blit##i(const BYTE *buf) { \
 		int x = BLOCK_X - *(int *)0x0058fd50, y = BLOCK_Y - *(int *)0x0058feac, frame = TILE_FRAME; \
 		if (!g_czPass) text_clear(BLOCK_X, BLOCK_Y, *(short *)0x005c9258, *(short *)0x005aeb70); \
+		if (g_scLog) sc_note(i, buf, frame, x, y, __builtin_return_address(0)); \
 		int r = o_blit[i](buf); \
 		stamp_sprite(buf, frame, x, y); \
 		return r; \
@@ -14065,6 +14244,7 @@ static void __cdecl h_cell_32(const BYTE *buf)
 	}
 	int x = BLOCK_X, y = BLOCK_Y, frame = TILE_FRAME;
 	double t = g_timing ? perf_now() : 0;
+	if (g_scLog) sc_note(8, buf, frame, x, y, __builtin_return_address(0));
 	o_cell_32(buf);
 	if (g_timing) ct_add(5, &t);
 	if (battle_zoom_on()) { // the ground itself
@@ -14095,9 +14275,9 @@ static int glyph_common(int i, const BYTE *buf)
 	text_stamp(buf + *(const int *)(rec + 2), w, h, x, y, colour, before);
 	return ret;
 }
-static int __cdecl h_glyph0(const BYTE *b) { return glyph_common(0, b); }
-static int __cdecl h_glyph1(const BYTE *b) { return glyph_common(1, b); }
-static int __cdecl h_glyph2(const BYTE *b) { return glyph_common(2, b); }
+static int __cdecl h_glyph0(const BYTE *b) { if (g_scLog) sc_note(9 + 0, b, TILE_FRAME, BLOCK_X, BLOCK_Y, __builtin_return_address(0)); return glyph_common(0, b); }
+static int __cdecl h_glyph1(const BYTE *b) { if (g_scLog) sc_note(9 + 1, b, TILE_FRAME, BLOCK_X, BLOCK_Y, __builtin_return_address(0)); return glyph_common(1, b); }
+static int __cdecl h_glyph2(const BYTE *b) { if (g_scLog) sc_note(9 + 2, b, TILE_FRAME, BLOCK_X, BLOCK_Y, __builtin_return_address(0)); return glyph_common(2, b); }
 
 // ---- The county map zoomed out (CountyZoom) ----
 // An idea from Wolfe's ZoomUI (LotR2 Fix), written anew for this patch. The mouse wheel shows the county
@@ -23244,6 +23424,8 @@ static void install_game_fixes(void)
 	logf_("Mop-Up fix %s", g_fixMopUp ? "on" : "off");
 
 	g_battleLog = GetPrivateProfileIntA("Debug", "BattleLog", 0, g_iniPath);
+	g_scLog = GetPrivateProfileIntA("Debug", "SceneLog", 0, g_iniPath);   // Stage 0 of the scene renderer (sc_note)
+	if (g_scLog) g_scEv = fopen("lords2hd-scene-events.txt", "w");
 	g_battleSpeed = max(1, min(16, (int)GetPrivateProfileIntA("Debug", "BattleSpeed", 1, g_iniPath)));
 	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
