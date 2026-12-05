@@ -4541,6 +4541,11 @@ static BOOL g_bfSet[BF_COUNT], g_bfOk[BF_COUNT];
 static int g_aiLevelSet;
 static BOOL g_aiOk;
 static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" };
+// Legendary sieges ([Game] LegendarySieges, F9 Battles): on Legendary a computer army besieges a castle only with this
+// many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
+#define LSIEGE_FACTOR 2   // the default (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static int g_lsiegeSet = LSIEGE_FACTOR; static BOOL g_lsiegeOk;   // (g_lsiegeOk: its hooks went in)
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x, Off
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -5174,7 +5179,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_LSIEGE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5217,8 +5222,8 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
-	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
+	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
@@ -5366,6 +5371,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx", g_lsiegeSet); else snprintf(v, n, "Off"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5424,6 +5430,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers",
+	"Legendary sieges",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5512,6 +5519,7 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "LegendarySieges", g_lsiegeSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -20419,6 +20427,182 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 	o_castle_enter(army, county);
 }
 
+// Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges) times the castle's garrison in
+// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
+// army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
+// - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
+// - so it doesn't march there first, or back again: the lord's campaign attack (FUN_0049fda5, the lord's target
+//   county 0x57bf4b), an army's move to a county (FUN_004a64ca: a castle with a garrison means its castle cell)
+//   and the roaming army's target pick (FUN_004a0649, from FUN_004a5b1f: the nearest county of a lord it is at
+//   war with that borders its own, a defended castle counting 40 cells further) skip castles it is too weak for.
+// Too weak, the army goes for another county it can take; with none, back to its own nearest county's centre (not
+// into its castle, where it would stay as the garrison), and it waits there until a target is in reach.
+// Army record 0x52f0b0 + a*0x1a4: +0 owner, +0x10 county now, +0x1a mode (2 roam), +0x150 free for an order,
+// +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
+// +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
+// building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
+static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+typedef void (__cdecl *army_county_fn)(int, unsigned);
+typedef int (__cdecl *player_county_fn)(unsigned, int);
+typedef int (__cdecl *army_fn)(int);
+static army_county_fn o_siege_start, o_ai_walk;    // FUN_004a7ca2, FUN_004a64ca
+static player_county_fn o_ai_target;               // FUN_004a0649
+static army_fn o_ai_roam;                          // FUN_004a5b1f
+typedef void (__cdecl *player_army_fn)(int, int);
+static player_army_fn o_ai_campaign;               // FUN_0049fda5
+// The game's helpers the pick and the walk home use (the tests put stand-ins here)
+static int (__cdecl *g_atWar)(unsigned, unsigned) = (int (__cdecl *)(unsigned, unsigned))0x004a16f7;
+static int (__cdecl *g_bordersOwn)(unsigned, int) = (int (__cdecl *)(unsigned, int))0x00467eb0;
+static int (__cdecl *g_cellDist)(int, int, int, int) = (int (__cdecl *)(int, int, int, int))0x00404f4c;
+static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsigned))0x004a6735; // -> 0x569570/78
+#define S3_ARMY(a, off) (*(BYTE *)(0x0052f0b0 + (a) * 0x1a4 + (off)))
+#define S3_MEN(a)       (*(int *)(0x0052f218 + (a) * 0x1a4))
+#define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
+#define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
+static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(g_aiLevelSet == 2); }
+static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
+{
+	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
+	DWORD lim = army_limit();
+	if (lim > 0 && need > (long long)lim) need = lim;
+	return (int)need;
+}
+static BOOL computer_army(int a)
+{
+	if (a <= 0 || a >= 0x97) return FALSE;
+	int owner = (signed char)S3_ARMY(a, 0);
+	return owner > 0 && owner < 6 && *(BYTE *)(0x0057bf05 + owner * 0x160) == 0;
+}
+// The garrison's men if a is a computer army and a siege of county c's castle would start (as FUN_004a7ca2 decides:
+// an enemy garrison in it, the skip flag clear, not a new castle being built, nobody besieging it), else -1.
+static int lsiege_garrison(int a, int c)
+{
+	if (!computer_army(a) || c <= 0 || c > counties_n()) return -1;
+	int g = S3_GARRISON(c), owner = (signed char)S3_ARMY(a, 0);
+	if (!S3_CTY(c, 0x1c0) || g <= 0 || g >= 0x97 || S3_CTY(c, 5) == owner || (signed char)S3_ARMY(g, 0) == owner) return -1;
+	if (S3_CTY(c, 0x1c2) || (S3_CTY(c, 0x1c3) == 1 && !S3_CTY(c, 0x1c1)) || S3_ARMY(g, 0x19a)) return -1;
+	return S3_MEN(g);
+}
+// TRUE: on Legendary, that siege would start with fewer men than needed.
+static BOOL lsiege_weak(int a, int c)
+{
+	int g;
+	return lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g);
+}
+// FUN_004a0649 (player, from county), with the army: the same scores, castles this army is too weak for left out.
+static int lsiege_pick(unsigned player, int from, int army)
+{
+	int best = 0x80, pick = 0, n = counties_n();
+	if (from < 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		unsigned own = S3_CTY(c, 5);
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
+		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
+		if (loot > 200) d -= 20; else if (loot > 100) d -= 10;
+		if (store > 1000) d -= 10; else if (store > 500) d -= 5;
+		if (d < best) best = d, pick = c;
+	}
+	return pick;
+}
+static int lsiege_home(unsigned player, int from)   // the lord's county nearest to county from, or 0
+{
+	int best = 1 << 30, home = 0, n = counties_n();
+	if (from <= 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		if (S3_CTY(c, 5) != player) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (d < best) best = d, home = c;
+	}
+	return home;
+}
+static void lsiege_log(int a, int c, const char *what, int to)
+{
+	static BYTE last[0x97][2];   // (the county and what it did, last time this army was turned away: logged once)
+	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
+	last[a][0] = (BYTE)c; last[a][1] = (BYTE)(what[0] + to);
+	int g = S3_GARRISON(c);
+	logf_("legendary sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
+		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
+		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
+}
+// Another county, or home: the army's orders as FUN_004a64ca leaves them.
+static void lsiege_elsewhere(int a, int c)
+{
+	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
+	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
+	int alt = lsiege_pick(owner, from, a);
+	if (alt && alt != c) {
+		lsiege_log(a, c, "goes for county", alt);
+		S3_ARMY(a, 0x151) = (BYTE)alt;
+		o_ai_walk(a, (unsigned)alt);
+		return;
+	}
+	S3_ARMY(a, 0x151) = 0;
+	S3_ARMY(a, 0x150) = 0;
+	int home = lsiege_home(owner, from);
+	if (home) {
+		lsiege_log(a, c, "back to county", home);
+		g_walkCentre(a, (unsigned)home);
+		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
+		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
+	} else {
+		lsiege_log(a, c, "stays, no county of its own", 0);
+		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
+		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
+	}
+}
+static void __cdecl h_siege_start(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) {
+		lsiege_log(army, (int)county, "no siege, drops the target", 0);
+		S3_ARMY(army, 0x151) = 0;
+		S3_ARMY(army, 0x1a) = 2;
+		S3_ARMY(army, 0x150) = 1;   // as an army the game turns away at a full castle
+		S3_ARMY(army, 0x14c) = 0;
+		return;
+	}
+	int g = lsiege_garrison(army, (int)county);
+	if (g >= 0) {   // (a log line only, at every level: the computer's sieges, to compare the levels)
+		static int lastArmy, lastCounty;
+		if (army != lastArmy || (int)county != lastCounty)
+			logf_("computer siege: army %d (lord %d, %d men) besieges county %d's castle (garrison %d, %s %d)", army,
+				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "Legendary would need", lsiege_need(g));
+		lastArmy = army; lastCounty = (int)county;
+	}
+	o_siege_start(army, county);
+}
+static void __cdecl h_ai_walk(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
+	o_ai_walk(army, county);
+}
+static int __cdecl h_ai_target(unsigned player, int from)
+{
+	if (g_lsiegeArmy && lsiege_on() && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
+	return o_ai_target(player, from);
+}
+static int __cdecl h_ai_roam(int army)
+{
+	int was = g_lsiegeArmy;
+	g_lsiegeArmy = army;
+	int r = o_ai_roam(army);
+	g_lsiegeArmy = was;
+	return r;
+}
+static void __cdecl h_ai_campaign(int player, int army)
+{
+	o_ai_campaign(player, army);
+	if (army > 0 && army < 0x97 && lsiege_weak(army, S3_ARMY(army, 0x151))) {
+		S3_ARMY(army, 0x1a) = 2;   // (not chasing an army there either: it picks its own target)
+		lsiege_elsewhere(army, S3_ARMY(army, 0x151));
+	}
+}
+
 // CRC-32 for the checksums of session.txt (crc_file) and the lords2hd-sync.req test hook below.
 static DWORD crc_block(DWORD h, const BYTE *p, size_t n)
 {
@@ -20610,6 +20794,19 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a6270, kStep18, sizeof kStep18, h_ai_march, &o_ai_march);
 	if (!g_canSiege) g_fixSiegeGarrison = FALSE;
 	logf_("siege garrison fix %s", g_fixSiegeGarrison ? "on" : "off");
+	// Legendary sieges (on with Enemy tactics at Legendary, single player): at Normal and Hard the hooks only run the
+	// game's own functions.
+	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
+		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
+	g_lsiegeOk = hook_code((BYTE *)0x004a7ca2, kStep08, sizeof kStep08, h_siege_start, &o_siege_start) &&
+		hook_code((BYTE *)0x004a64ca, kNoLocals, sizeof kNoLocals, h_ai_walk, &o_ai_walk) &&
+		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
+		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
+		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
+	int ls = GetPrivateProfileIntA("Game", "LegendarySieges", 2, g_iniPath);   // (2 = LSIEGE_FACTOR)
+	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
+	if (g_lsiegeSet) logf_("legendary sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
+	else logf_("legendary sieges off");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;

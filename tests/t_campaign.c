@@ -174,6 +174,164 @@ TEST(siege_reinforcements_turned_away)
 	CHECK_EQ(t_calls, 4);
 }
 
+/* ================================ Legendary sieges: twice the garrison (LSIEGE_FACTOR; F9 Battles: 2x, 3x, Off) */
+
+/* 10 counties along a line (centre cell x = +0x6c). Lord 1 is human, lords 2 and 3 the computer; every lord is at war
+ * with every other and borders everything. County 2 (x 10): lord 2's home. County 4 (x 12): lord 1's royal castle,
+ * held by army 7 with 600 men. County 6 (x 14): lord 3's castle, held by army 8 with 100 men. County 5 (x 60): lord 1's,
+ * no castle. Army 9: lord 2's, in county 2, 1000 men. Army limit 1500. Legendary, single player. */
+static int t_s3Walk[2], t_s3Pick;
+static int __cdecl t_s3_war(unsigned a, unsigned b) { return a != b && b != 0; }
+static int __cdecl t_s3_borders(unsigned p, int c) { (void)p; (void)c; return 1; }
+static int __cdecl t_s3_dist(int x0, int y0, int x1, int y1) { return abs(x1 - x0) + abs(y1 - y0); }
+static void __cdecl t_s3_centre(int a, unsigned c) { (void)a; *(int *)0x00569570 = COUNTY_B(c, 0x0053fa1c); *(int *)0x00569578 = 3; t_calls++; }
+static void __cdecl t_s3_walk(int a, unsigned c) { t_s3Walk[0] = a; t_s3Walk[1] = (int)c; t_calls++; }
+static int __cdecl t_s3_target(unsigned p, int from) { (void)p; (void)from; t_calls++; return 77; }
+static int __cdecl t_s3_roam(int a) { (void)a; t_s3Pick = h_ai_target(2, 2); return 1; }
+static void __cdecl t_s3_start(int a, unsigned c) { t_s3Walk[0] = a; t_s3Walk[1] = (int)c; t_calls++; }
+static void __cdecl t_s3_campaign(int p, int a) { (void)p; ARMY_B(a, 0x0052f201) = 4; ARMY_B(a, 0x0052f0ca) = 6; t_calls++; }
+#define T_MEN(a) (*(int *)(0x0052f218 + (a) * 0x1a4))
+static void t_s3(void)
+{
+	*(int *)0x0056d5dc = 10;
+	*(DWORD *)0x004a97c4 = 1500;
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 1;
+	static const BYTE kX[11] = { 0, 1, 10, 3, 12, 60, 14, 7, 8, 9, 99 };
+	for (int c = 1; c <= 10; c++) COUNTY_B(c, 0x0053fa1c) = kX[c];
+	COUNTY_B(2, 0x0053f9b5) = 2;
+	COUNTY_B(4, 0x0053f9b5) = 1; COUNTY_B(4, 0x0053fb70) = 5; COUNTY_GARRISON(4) = 7;
+	ARMY_B(7, 0x0052f0b0) = 1; T_MEN(7) = 600; ARMY_B(7, 0x0052f248) = 4;
+	COUNTY_B(6, 0x0053f9b5) = 3; COUNTY_B(6, 0x0053fb70) = 1; COUNTY_GARRISON(6) = 8;
+	ARMY_B(8, 0x0052f0b0) = 3; T_MEN(8) = 100; ARMY_B(8, 0x0052f248) = 6;
+	COUNTY_B(5, 0x0053f9b5) = 1;
+	ARMY_B(9, 0x0052f0b0) = 2; T_MEN(9) = 1000; ARMY_B(9, 0x0052f0c0) = 2;
+	g_atWar = t_s3_war; g_bordersOwn = t_s3_borders; g_cellDist = t_s3_dist; g_walkCentre = t_s3_centre;
+	o_siege_start = t_s3_start; o_ai_walk = t_s3_walk; o_ai_target = t_s3_target; o_ai_roam = t_s3_roam; o_ai_campaign = t_s3_campaign;
+	g_lsiegeOk = TRUE; g_aiLevelSet = 2; g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeArmy = 0;
+	t_s3Walk[0] = t_s3Walk[1] = 0;
+}
+TEST(lsiege_men_needed)
+{
+	t_s3();
+	CHECK_EQ(LSIEGE_FACTOR, 2);
+	CHECK_EQ(lsiege_need(200), 400);
+	CHECK_EQ(lsiege_need(600), 1200);
+	CHECK_EQ(lsiege_need(750), 1500);
+	CHECK_EQ(lsiege_need(800), 1500);           // more than an army may hold: a full army
+	CHECK_EQ(lsiege_need(0), 0);
+	*(DWORD *)0x004a97c4 = 2000;                  // a larger army limit (Jen With a B's Army Size)
+	CHECK_EQ(lsiege_need(800), 1600);
+}
+TEST(lsiege_too_weak_only_for_the_computer_on_legendary)
+{
+	t_s3();
+	CHECK(lsiege_weak(9, 4));                    // 1000 against 600: needs 1200
+	CHECK(!lsiege_weak(9, 6));                   // 1000 against 100: needs 200
+	T_MEN(9) = 199; CHECK(lsiege_weak(9, 6));
+	T_MEN(9) = 200; CHECK(!lsiege_weak(9, 6));
+	T_MEN(9) = 1200; CHECK(!lsiege_weak(9, 4));  // twice the royal castle's 600
+	T_MEN(7) = 800; T_MEN(9) = 1499; CHECK(lsiege_weak(9, 4));
+	T_MEN(9) = 1500; CHECK(!lsiege_weak(9, 4));  // a full army may besiege any castle
+	T_MEN(7) = 600;
+	T_MEN(9) = 1000;
+	CHECK(!lsiege_weak(9, 5));                   // no castle
+	CHECK(!lsiege_weak(9, 2));                   // its own county
+	ARMY_B(10, 0x0052f0b0) = 1; T_MEN(10) = 10;   // the human lord's army: the game's own rules
+	CHECK(!lsiege_weak(10, 6));
+	g_aiLevelSet = 1; CHECK(!lsiege_weak(9, 4)); // Hard
+	g_aiLevelSet = 0; CHECK(!lsiege_weak(9, 4)); // Normal
+	g_aiLevelSet = 2; MP_SESSION = 1; CHECK(!lsiege_weak(9, 4)); MP_SESSION = 0;
+	g_lsiegeOk = FALSE; CHECK(!lsiege_weak(9, 4)); g_lsiegeOk = TRUE;
+	g_lsiegeSet = 0; CHECK(!lsiege_weak(9, 4)); T_MEN(9) = 10; CHECK(!lsiege_weak(9, 6)); T_MEN(9) = 1000;   // F9: Off
+	g_lsiegeSet = LSIEGE_FACTOR;
+	ARMY_B(7, 0x0052f24a) = 11; CHECK(!lsiege_weak(9, 4)); ARMY_B(7, 0x0052f24a) = 0;   // already besieged: no siege starts
+	COUNTY_B(4, 0x0053fb73) = 1; CHECK(!lsiege_weak(9, 4));                            // a new castle being built
+	COUNTY_B(4, 0x0053fb71) = 3; CHECK(lsiege_weak(9, 4));                             // (an old one stands)
+	COUNTY_GARRISON(4) = 0; CHECK(!lsiege_weak(9, 4));                                 // nobody in it
+}
+TEST(lsiege_three_times_from_f9)
+{
+	t_s3();
+	g_lsiegeSet = 3;
+	CHECK_EQ(lsiege_need(100), 300);
+	CHECK_EQ(lsiege_need(400), 1200);
+	CHECK_EQ(lsiege_need(600), 1500);   // 1800: a full army
+	T_MEN(9) = 299; CHECK(lsiege_weak(9, 6));
+	T_MEN(9) = 300; CHECK(!lsiege_weak(9, 6));
+	T_MEN(9) = 1499; CHECK(lsiege_weak(9, 4));
+	T_MEN(9) = 1500; CHECK(!lsiege_weak(9, 4));
+	CHECK_EQ(lsiege_next(2), 3); CHECK_EQ(lsiege_next(3), 0); CHECK_EQ(lsiege_next(0), 2);   // the F9 row: 2x, 3x, Off
+	g_lsiegeSet = LSIEGE_FACTOR;
+}
+TEST(lsiege_start_turns_a_weak_army_away)
+{
+	t_s3();
+	ARMY_B(9, 0x0052f201) = 4; ARMY_B(9, 0x0052f0ca) = 2; ARMY_B(9, 0x0052f1fc) = 1;
+	h_siege_start(9, 4);
+	CHECK_EQ(t_calls, 0);                         // no siege
+	CHECK_EQ(ARMY_B(9, 0x0052f201), 0);           // the target dropped
+	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 2);
+	CHECK_EQ(ARMY_B(9, 0x0052f200), 1);
+	CHECK_EQ(ARMY_B(9, 0x0052f1fc), 0);
+	h_siege_start(9, 6);                          // strong enough
+	CHECK_EQ(t_calls, 1); CHECK_EQ(t_s3Walk[1], 6);
+	g_aiLevelSet = 1;
+	h_siege_start(9, 4);                          // Hard: the game's own
+	CHECK_EQ(t_calls, 2); CHECK_EQ(t_s3Walk[1], 4);
+}
+TEST(lsiege_pick_leaves_out_castles_too_strong)
+{
+	t_s3();
+	CHECK_EQ(lsiege_pick(2, 2, 0), 4);           // the game's scores: county 4 at 2+40, 6 at 4+40, 5 at 50
+	CHECK_EQ(lsiege_pick(2, 2, 9), 6);           // 1000 men: not the royal castle
+	T_MEN(9) = 199; CHECK_EQ(lsiege_pick(2, 2, 9), 5);    // nor lord 3's: the county without a castle
+	T_MEN(9) = 1500; CHECK_EQ(lsiege_pick(2, 2, 9), 4);
+	*(int *)(0x0053fc00 + 5 * 0x300) = 300; *(int *)(0x0053fbd4 + 5 * 0x300) = 2000;  // rich: 50 - 20 - 10 = 20
+	CHECK_EQ(lsiege_pick(2, 2, 9), 5);
+	T_MEN(9) = 1000; h_ai_roam(9);                // the roaming step picks for its army
+	CHECK_EQ(t_s3Pick, 5);
+	COUNTY_B(5, 0x0053f9b5) = 0;
+	h_ai_roam(9); CHECK_EQ(t_s3Pick, 6);
+	CHECK_EQ(g_lsiegeArmy, 0);
+	CHECK_EQ(h_ai_target(2, 2), 77);              // not from a roaming step: the game's own
+	g_aiLevelSet = 1; h_ai_roam(9); CHECK_EQ(t_s3Pick, 77);
+}
+TEST(lsiege_walk_goes_elsewhere_or_home)
+{
+	t_s3();
+	h_ai_walk(9, 6);                              // strong enough: as the game
+	CHECK_EQ(t_s3Walk[1], 6);
+	h_ai_walk(9, 4);                              // too weak for the royal castle: lord 3's castle instead
+	CHECK_EQ(t_s3Walk[0], 9); CHECK_EQ(t_s3Walk[1], 6);
+	CHECK_EQ(ARMY_B(9, 0x0052f201), 6);
+	T_MEN(9) = 199; t_calls = 0; t_s3Walk[1] = 0;
+	ARMY_B(9, 0x0052f0c0) = 4;                    // standing in county 4, county 5 nobody's: nothing it can take
+	COUNTY_B(5, 0x0053f9b5) = 0;
+	h_ai_walk(9, 4);
+	CHECK_EQ(t_s3Walk[1], 0);                     // no walk to a castle
+	CHECK_EQ(t_calls, 1);                         // to the centre of its own nearest county (county 2)
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 3);
+	CHECK_EQ(ARMY_B(9, 0x0052f201), 0); CHECK_EQ(ARMY_B(9, 0x0052f200), 0);
+	COUNTY_B(2, 0x0053f9b5) = 0; t_calls = 0;     // no county left: it stays where it is
+	ARMY_B(9, 0x0052f0ba) = 33; ARMY_B(9, 0x0052f0bb) = 44;
+	h_ai_walk(9, 4);
+	CHECK_EQ(t_calls, 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 33); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 44);
+	g_aiLevelSet = 0; h_ai_walk(9, 4);            // Normal: the game's own
+	CHECK_EQ(t_s3Walk[1], 4);
+}
+TEST(lsiege_campaign_attack_changes_target)
+{
+	t_s3();
+	h_ai_campaign(2, 9);                          // the lord sends army 9 at its royal castle target
+	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 2);
+	CHECK_EQ(ARMY_B(9, 0x0052f201), 6);
+	CHECK_EQ(t_s3Walk[1], 6);
+	T_MEN(9) = 1500; h_ai_campaign(2, 9);         // a full army: as the game sent it
+	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 6); CHECK_EQ(ARMY_B(9, 0x0052f201), 4);
+	T_MEN(9) = 1000; g_aiLevelSet = 1; h_ai_campaign(2, 9);
+	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 6); CHECK_EQ(ARMY_B(9, 0x0052f201), 4);
+}
+
 /* ================================ the county minimap: a custom map under a stock map's file name */
 
 #define T_MINI_PIC ((BYTE *)0x00569590)
