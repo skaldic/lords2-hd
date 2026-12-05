@@ -391,11 +391,12 @@ and draws in full colour at your desktop's resolution. With it installed:
     For Steam's copy, which sets them itself, see Run as administrator under Settings.
 - **Other display fixes:** remove DDrawCompat, dgVoodoo or cnc-ddraw's `ddraw.dll` (the installer
   replaces it), and turn off DxWnd for the game. The patch does their job.
-- **The game still closes at once, or when a campaign starts:** if you or a security tool turned on
-  **Mandatory ASLR** ("Force randomization for images") for all programs, turn it off for
-  `Lords2.exe` only: Windows Security → App & browser control → Exploit protection settings →
-  Program settings → add `Lords2.exe` → Force randomization for images → Override, Off. The game
-  wasn't built to be moved in memory, and neither was the patch.
+- **The game still closes at once, or when a campaign starts:** players report that this happens when
+  **Mandatory ASLR** ("Force randomization for images", off unless you or a security tool turned it on)
+  is on for all programs, and that turning it off for `Lords2.exe` alone fixes it: Windows Security →
+  App & browser control → Exploit protection settings → Program settings → add `Lords2.exe` → Force
+  randomization for images → Override, Off. The game wasn't built to be moved in memory, and neither
+  was the patch.
 
 If it still won't start, report it with `lords2hd.log` (see Bugs).
 
