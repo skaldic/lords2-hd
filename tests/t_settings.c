@@ -240,6 +240,7 @@ static int t_panel(int i)
 	case M_FPS: return g_statsOn;         case M_MINIPOP: return g_miniPop;     case M_ARROWS: return g_arrowsOn;
 	case M_WHEEL: return g_wheelZoom;     case M_AI: return g_aiLevelSet;       case M_COUNTY: return g_countyZoom;
 	case M_SEASONS: return g_seasons;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_TILT: return g_tiltSet;    case M_DBG_HG: return g_hgSet;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
 	case M_JEN_DOOR_IN: return g_jenDoorIn; case M_JEN_DOOR_OUT: return g_jenDoorOut;
@@ -332,7 +333,7 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_DBG_HG ? "Debug" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C); t_shipped_settings(); continue; }   // (the unit rows' unit: not saved)
 		char before[64], after[64];
@@ -355,11 +356,11 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < MODS_TAB0);   // F10: the patch's 4 tabs
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < MODS_TAB0 || k == TAB_DEBUG);   // F10: the patch's 4 tabs and Debug
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k != TAB_DEBUG);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_UNITS);

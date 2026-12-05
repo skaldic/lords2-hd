@@ -48,6 +48,9 @@ static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
 static BOOL g_battleLight;   // [Debug] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
 static int g_blSeason;       // [Debug] Battle25DSeason: 1-4 lights every battle as spring, summer, autumn or winter (0: the campaign's)
 static BOOL g_tilt;          // [Debug] Battle25DTilt (with Battle25D): the battlefield seen from a tilted camera (tl_*)
+// (F10, Debug: the switches as set; g_battleLight, g_tilt and g_highGround take them at each battle's start, battle_reset)
+static BOOL g_b25dSet, g_tiltSet, g_hgSet;
+static BOOL g_hgHooked;      // high ground: the arrows' hook is in
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
 #define BATTLE_MORE_COLS ((battle_map_w() - PANEL_X + 31) / 32)
 #define BATTLE_MORE_ROWS 15
@@ -212,9 +215,11 @@ static void read_settings(void)
 	g_integerScale = GetPrivateProfileIntA("Display", "IntegerScale", 0, g_iniPath) != 0;
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
-	g_battleLight = GetPrivateProfileIntA("Debug", "Battle25D", 0, g_iniPath) != 0;   // (a prototype for 1.9.0)
+	g_battleLight = g_b25dSet = GetPrivateProfileIntA("Debug", "Battle25D", 0, g_iniPath) != 0;   // (a prototype for 1.9.0)
 	g_blSeason = GetPrivateProfileIntA("Debug", "Battle25DSeason", 0, g_iniPath);   // (custom battles are always season 0: summer)
-	g_tilt = g_battleLight && GetPrivateProfileIntA("Debug", "Battle25DTilt", 0, g_iniPath) != 0;   // (stage 2 of it)
+	g_tiltSet = GetPrivateProfileIntA("Debug", "Battle25DTilt", 0, g_iniPath) != 0;   // (stage 2 of it)
+	g_tilt = g_battleLight && g_tiltSet;
+	g_hgSet = GetPrivateProfileIntA("Debug", "Battle25DHighGround", 0, g_iniPath) != 0;   // (high ground: its hook, below)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -4008,7 +4013,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 11
+#define MENU_TABS 12
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -4655,7 +4660,7 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_COUNTY, M_SEASONS, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -4677,9 +4682,10 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 8
 #define TAB_COSTS 9
 #define TAB_FIXES 10
+#define TAB_DEBUG 11   // F10's last tab: test settings (the 1.9.0 prototypes), after the Mods panel's in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "Battles",
-	"Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes" };
+	"Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Debug" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -4692,6 +4698,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
+	{ M_DBG_25D, M_DBG_TILT, M_DBG_HG, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -4733,7 +4740,7 @@ static const char *menu_desc(int i, int line)
 	return i >= M_JEN_RATION && i < M_JEN_DESIGN ? kDesc[i - M_JEN_RATION][line != 0] : NULL;
 }
 static int menu_tab_count(int tab) { int n = 0; while (n < MENU_ROWS && kMenuTabItems[tab][n] >= 0) n++; return n; }
-static BOOL menu_tab_shown(int tab) { return g_menuMods ? tab >= MODS_TAB0 : tab < MODS_TAB0; } // the open panel's
+static BOOL menu_tab_shown(int tab) { return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : tab < MODS_TAB0 || tab == TAB_DEBUG; } // the open panel's
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 static BOOL menu_new(int i) { return i == M_ARROWS || i == M_AI || i == M_WHEEL || i == M_COUNTY || i == M_SEASONS || i == M_JEN; } // marked "new"
 static void menu_value(int i, char *v, int n, BOOL *restart)
@@ -4777,6 +4784,9 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
+	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
+	case M_DBG_TILT: snprintf(v, n, "%s", !g_tiltSet ? "Off" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
+	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -4812,7 +4822,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
+	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics", "2.5D battlefield", "Tilted view", "High ground",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -4898,6 +4908,9 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Debug", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
+	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Debug", "Battle25DTilt", g_tiltSet); break;
+	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Debug", "Battle25DHighGround", g_hgSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -5150,11 +5163,12 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == 3 || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == 3 || g_menuTab == TAB_DEBUG || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
 			: g_menuTab == 3 ? "* after a restart; the fixes from the next battle, off in multiplayer games"
+			: g_menuTab == TAB_DEBUG ? "Tests for 1.9.0: from the next battle; field battles only, sieges later"
 			: "* after a restart; seasons from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -6316,7 +6330,7 @@ static void bl_dump(const DWORD *col, const DWORD *light, const float *hgt, int 
 static float g_hgCell[6400];
 static BOOL g_hgBuilt;   // g_hgCell holds the field bl_build last built
 static BOOL g_hgValid;   // ... and that is this battle's field (bl_check; battle_reset clears it)
-static BOOL g_highGround;      // [Debug] Battle25DHighGround, its hook in
+static BOOL g_highGround;      // [Debug] Battle25DHighGround (F10, Debug) with Battle25D, this battle
 static int g_hgSteps[2];       // flight steps run weaker, stronger in this battle (the battle log)
 static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot);
 static void bl_build(int season)
@@ -6527,6 +6541,10 @@ done:
 // On the game thread, each battlefield draw: a new field (or season) gets its map.
 static void bl_check(void)
 {
+	if (*(int *)0x0053e8fc) {   // a siege: the 2.5D ground is for field battles only for now (sieges later; the user's call)
+		g_battleLight = g_tilt = g_highGround = g_hgValid = FALSE;
+		return;
+	}
 	if (!g_battleLight || !battle_zoom_on()) return;
 	const BYTE *cells = (const BYTE *)0x005440e0;
 	int season = g_blSeason >= 1 && g_blSeason <= 4 ? g_blSeason : *(const int *)0x0057c934;
@@ -11204,6 +11222,10 @@ static void menu_scroll_draw(void)
 	if (g_menuTab == 0) { // under its 7 rows (the last ends at y0 + 177)
 		ctext("Seasons show from the next Town Center visit", x0, y0 + 188, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
+		ctext("Tests for 1.9.0, from the next battle", x0, y0 + 188, MS_W, small, ink);
+		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == 3) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
 		ctext("* after a restart; the fixes from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -16141,6 +16163,8 @@ static void battle_reset(void)
 	memset(g_fHold, 0, sizeof g_fHold); memset(g_fLogNext, 0, sizeof g_fLogNext); g_bfire = 0;
 	memset(g_fEnter, 0, sizeof g_fEnter);
 	g_aiListed = FALSE; g_aiStatsDone = FALSE;
+	// F10, Debug: the 2.5D ground, its tilt and high ground switched between battles only
+	g_battleLight = g_b25dSet && !*(int *)0x0053e8fc; g_tilt = g_battleLight && g_tiltSet; g_highGround = g_hgHooked && g_battleLight && g_hgSet;   // (field battles: bl_check)
 	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	g_aiLevel = g_aiOk ? g_aiLevelSet : 0; g_aiDecided = FALSE; g_aiAttack = FALSE; g_aiWeighs = 0; g_aiInvader = FALSE;
 	memset(g_aiCharge, 0, sizeof g_aiCharge); memset(g_aiChargeAtt, 0, sizeof g_aiChargeAtt); memset(g_aiMenStart, 0, sizeof g_aiMenStart); memset(g_aiReadySince, 0, sizeof g_aiReadySince);
@@ -16900,10 +16924,12 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x0048b02b, kMelee2, sizeof kMelee2, h_ai_melee34, &o_ai_melee34) &&
 		hook_code((BYTE *)0x00494908, kMeleeHit, sizeof kMeleeHit, h_melee_hit, &o_melee_hit);
 	logf_("enemy tactics %s%s", kAiLevel[g_aiLevelSet], g_aiOk ? "" : " (hooks failed: Normal)");
-	if (g_battleLight && GetPrivateProfileIntA("Debug", "Battle25DHighGround", 0, g_iniPath)) {   // (a prototype for 1.9.0, with the 2.5D ground)
+	{   // (a prototype for 1.9.0, with the 2.5D ground) Hooked always: F10's Debug switch turns it on from the next battle
+		// (battle_reset); off, the arrow flies as the game's own (h_arrow_step changes nothing).
 		static const BYTE kArrow[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 };   // push ebp; mov ebp,esp; sub esp,28h
-		g_highGround = figLoop && hook_code((BYTE *)0x00492c8b, kArrow, sizeof kArrow, h_arrow_step, &o_arrow_step);
-		logf_("high ground %s", g_highGround ? "on" : "failed (the battle loop's or the arrows' hook)");
+		g_hgHooked = figLoop && hook_code((BYTE *)0x00492c8b, kArrow, sizeof kArrow, h_arrow_step, &o_arrow_step);
+		g_highGround = g_hgHooked && g_battleLight && g_hgSet;
+		logf_("high ground %s", !g_hgHooked ? "failed (the battle loop's or the arrows' hook)" : g_highGround ? "on" : "off");
 	}
 	if (GetPrivateProfileIntA("Debug", "BattleSeed", 0, g_iniPath) && *(BYTE *)0x004778ca == 0xE8 &&
 		patch_dword(0x004778cb, (LONG)(0x0040489e - 0x004778cf), (LONG)((DWORD)h_setup_call - 0x004778cf)))
