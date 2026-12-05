@@ -43,6 +43,8 @@ param(
     [string[]]$Roles = @('cpuatt'),
     [string[]]$Players = @('default'),
     [int]$Secs = 180,
+    [int]$BootWait = 7,   # seconds before the first click (more when other games load the PC)
+    [int]$Speed = 1,      # [Debug] BattleSpeed: the battle runs this many times faster (-Secs stays in battle seconds)
     [string]$Tag = 'run',
     [string[]]$Ini = @(),  # extra Section.Key=Value settings for the run, e.g. Game.BattleAI=1
     [int]$AtSec = 0,       # summarise each battle at this battle second (0 = its end)
@@ -99,7 +101,7 @@ $oddDefs = @{
     weak   = @('click:156,414', 'wait:1', 'click:156,414', 'wait:1', 'click:156,414', 'wait:1', 'click:156,414', 'wait:1')
 }
 $roleDefs = @{ cpuatt = @(); cpudef = @('click:91,280', 'wait:1') }    # your Defender button turns you into the attacker
-$boot = @('wait:7', 'click:320,240', 'wait:1', 'click:320,240', 'wait:1', 'click:320,240', 'wait:3', 'click:320,102')
+$boot = @("wait:$BootWait", 'click:320,240', 'wait:1', 'click:320,240', 'wait:1', 'click:320,240', 'wait:3', 'click:320,102')
 
 function Copy-IntoGame($from, $to) {
     Get-Process Lords2 -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq "$Game\Lords2.exe" } | ForEach-Object { [void]$_.WaitForExit(10000) }
@@ -187,7 +189,7 @@ try {
         Copy-IntoGame $snap "$Game\ddraw.dll"
         if ($d.save) { Copy-IntoGame "$PSScriptRoot\saves\$($d.save)" "$Game\$($d.save)" }
         Copy-IntoGame "$keep\lords2hd.ini" $iniPath
-        $set = @('Debug.Remote=1', 'Debug.RemoteVisible=0', 'Debug.BattleSeed=1', 'Debug.BattleLog=1', 'Debug.Timing=0', 'Multiplayer.MpLogs=0') + $Ini
+        $set = @('Debug.Remote=1', 'Debug.RemoteVisible=0', 'Debug.BattleSeed=1', 'Debug.BattleLog=1', 'Debug.Timing=0', 'Multiplayer.MpLogs=0', "Debug.BattleSpeed=$Speed") + $Ini
         foreach ($s in $set) { $k, $v = $s -split '=', 2; $sec, $key = $k -split '\.', 2; [void][L2T.AiIni]::WritePrivateProfileString($sec, $key, $v, $iniPath) }
         Remove-Item "$Game\lords2hd-battle.txt", "$Game\lords2hd.log" -ErrorAction SilentlyContinue
         # Mop-Up while the battle is still paused, so it starts at the same step every run (you are side 1 in both roles)
@@ -195,12 +197,12 @@ try {
         $after = $Running
         $start = $boot + $AtMenu
         if ($d.save) {   # campaign: main menu, load, the attack; the battle opens paused
-            $steps = $start + @('wait:3') + $d.pre + @('wait:8') + $orders + @('wait:1', 'click:496,460') + $after + @("wait:$Secs")
+            $steps = $start + @('wait:3') + $d.pre + @('wait:8') + $orders + @('wait:1', 'click:496,460') + $after + @("wait:$([math]::Ceiling($Secs / [math]::Max(1, $Speed)) + 2)")
         } else {
             # the role first, then the map: a cpudef siege run once played Three Bridges instead; the summary line
             # then says NOT A SIEGE (no siege groups in its log)
             $steps = $start + @('wait:4', 'click:320,174', 'wait:6', 'click:431,226', 'wait:10') + $roleDefs[$r] + $d.pre + @('wait:2') + $oddDefs[$o] +
-                @('wait:2', 'click:605,446', 'wait:8') + $orders + @('wait:1', 'click:496,460') + $after + @("wait:$Secs")
+                @('wait:2', 'click:605,446', 'wait:8') + $orders + @('wait:1', 'click:496,460') + $after + @("wait:$([math]::Ceiling($Secs / [math]::Max(1, $Speed)) + 2)")
         }
         & "$PSScriptRoot\..\hd\bgdrive.ps1" -Game $Game -Start -Stop @steps | Out-Null
         Remove-Item $file -ErrorAction SilentlyContinue

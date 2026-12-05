@@ -281,6 +281,7 @@ static int t_panel(int i)
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_TILT: return g_tiltSet;    case M_DBG_HG: return g_hgSet;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
 	case M_JEN_DOOR_IN: return g_jenDoorIn; case M_JEN_DOOR_OUT: return g_jenDoorOut;
@@ -374,7 +375,7 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_DBG_HG ? "Debug" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C); t_shipped_settings(); continue; }   // (the unit rows' unit: not saved)
 		char before[64], after[64];
@@ -517,7 +518,7 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);
 	CHECK(menu_key(VK_F9)); CHECK(g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // back where it was left
 	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                     // its own key closes it
 	CHECK(menu_key(VK_F10)); CHECK(!g_menuBattle);
@@ -620,11 +621,11 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES);   // F10: the patch's 4 tabs (the battle ones: F9)
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);   // F10: the patch's 4 tabs and Debug (the battle ones: F9)
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k != TAB_DEBUG);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_UNITS);
