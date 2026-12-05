@@ -514,10 +514,11 @@ battlefield shapes the ground from the map and lights it by the sun; it needs Ba
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
 
 **Saves** (single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
-the game and F7 pressed twice loads that save (the game's own F6 and F7 work only in its debug mode). **Save
-before battles**: a save as each campaign battle starts; load it to fight that battle again from its start.
-Both are the game's own saves, `_QUICK` and `_BATTLE` in its Load list, so they load without the patch too;
-the save box can't make a name with `_`, so they never overwrite a save of yours. The game itself already
+the game and F7 pressed twice (within 3 seconds) loads that save (the game's own F6 and F7 work only in its
+debug mode). **Save before battles**: a save as each campaign battle starts; load it to fight that battle again
+from its start. Both are the game's own saves, files `_QUICK.sav` and `_BATTLE.sav` (its Load list shows them as
+`quick` and `battle`), so they load without the patch too; the save box can't make a name with `_`, so they
+never overwrite a save of yours. The game itself already
 keeps a save of each of the last three seasons: `LASTTURN` (this season), `OLD_TURN` and `SAFETURN`.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
