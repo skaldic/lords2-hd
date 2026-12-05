@@ -432,7 +432,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Economy | Reclaim work a season | 100, 200, 400, 800 | 200 | `ReclaimPerSeason` |
 | Economy | Uncapped resources | Off (original: 999 a season), On (99,999,999) | Off | `UncappedResources` |
 | Economy | Resource multiplier | 1x (original) to 10x | 1x | `ResourceMultiplier` |
-| Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below) | Original | `GarrisonLimits` |
+| Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below), Own sizes (Units tab) | Original | `GarrisonLimits` |
 | Buildings | Inner castle door | 1000, 2500, 5000, 10000, 20000, 50000, 100000 | 5000 | `InnerDoor` |
 | Buildings | Outer castle door | 5000, 10000, 20000, 40000, 80000, 100000 | 20000 | `OuterDoor` |
 | Buildings | Wooden palisade | Original, River Island | Original | `PalisadeDesign` |
@@ -443,6 +443,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Units | Pillaging | On (original), Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), On | Off | `ScaledArmyIcons` |
+| Units | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
+| Units | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |

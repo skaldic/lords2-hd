@@ -259,6 +259,7 @@ static void t_shipped_settings(void)
 	g_wantWideSet = g_wantWide; g_battleZoomSet = g_battleZoom;
 	*(int *)0x0053f24c = 1;                     // the game's own tutorial option: on, as it ships
 	g_unitSel = 1;                              // the unit rows show archers, as at start-up
+	g_garSel = 0;                               // the garrison rows show the wooden palisade, as at start-up
 	t_ini18();
 }
 /* The panel's value of an item, as an int. */
@@ -286,6 +287,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
+	case M_JEN_GKIND: return g_garSel;   case M_JEN_GMEN: return g_jenGarMen[g_garSel];
 	default: return g_bfSet[i - M_BF_PATH];
 	}
 }
@@ -309,7 +311,8 @@ TEST(f10_changes_are_saved_and_read_back)
 	for (int i = 0; i < M_COUNT; i++) {
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL ? 3 : i == M_JEN_DOOR_IN ? 7 :
 			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
-			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : 2;
+			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? GAR_MODES :
+			i == M_JEN_GKIND ? 5 : i == M_JEN_GMEN ? GAR_STEPS : 2;
 		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
 		int first = t_panel(i);
 		for (int s = 0; s < states; s++) {
@@ -374,7 +377,8 @@ TEST(f10_readme_table_matches_the_panel)
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
 		const char *sec = menu_unit_row(it) ? "Units" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C); t_shipped_settings(); continue; }   // (the unit rows' unit: not saved)
+		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_JEN_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
@@ -692,6 +696,23 @@ TEST(jen_castle_mods_go_in_and_out)
 	g_jenArmy = ARMY_SIZE;
 	jen_sync();
 	CHECK_EQ(CASTLE_CAP[2], 1500); CHECK_EQ(g_aiCap[4], 600);
+	menu_change(M_JEN_GARRISON);                // Own sizes, all at the originals: the game's table, its own AI read
+	CHECK_EQ(g_jenGarrison, GAR_OWN);
+	CHECK(memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
+	g_garSel = 1; menu_change(M_JEN_GMEN);      // the motte 200 -> 250
+	g_garSel = 2; menu_change(M_JEN_GMEN); menu_change(M_JEN_GMEN); // the keep 200 -> 250 -> 300
+	CHECK_EQ(CASTLE_CAP[0], 150); CHECK_EQ(CASTLE_CAP[1], 250); CHECK_EQ(CASTLE_CAP[2], 300);
+	CHECK_EQ(CASTLE_CAP[3], 400); CHECK_EQ(CASTLE_CAP[4], 600); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "KeepGarrison", 0, g_iniPath), 300);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath), GAR_OWN);
+	g_jenGarMen[4] = 2000;                      // more than an army may: held to the army limit
+	jen_sync();
+	CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(CASTLE_CAP[2], 300);
+	g_jenGarrison = GAR_ARMY;                   // back to Army size: every castle as an army, the AI from g_aiCap
+	jen_sync();
+	CHECK_EQ(CASTLE_CAP[1], 1500); CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap);
+	for (int k = 0; k < 5; k++) g_jenGarMen[k] = (int)kCastleCap[k];
+	g_garSel = 0;
 
 	*(int *)0x00553030 = 1;                     // a multiplayer game: the game's own, the switches kept
 	jen_sync();

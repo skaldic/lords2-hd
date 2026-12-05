@@ -4616,16 +4616,35 @@ static int step_next(int v, const int *s, int n) { for (int i = 0; i < n; i++) i
 // castle holds as many as an army may (the game's army limit, the cmp at 0x4a97c1: 1500). The AI's garrison
 // planning (FUN_0049f12f: mov eax,[eax*4+004d8a10] at 0x49f28f) reads the original sizes from a copy, capped by the
 // army limit, as Jen's: else computer lords would empty their counties into their castles.
+// Own sizes (GarrisonLimits=2, a player's idea for more figures in sieges): each kind holds its own number
+// ([Game] PalisadeGarrison .. RoyalCastleGarrison), never more than the army limit, and the AI plans for those same
+// sizes, so computer lords fill bigger castles too (and take the men for them from their counties).
 static const DWORD kCastleCap[5] = { 150, 200, 200, 400, 600 };
 #define CASTLE_CAP ((DWORD *)0x004d8a10)
 #define AI_CAP_READ 0x0049f28f
+#define GARRISON_MAX 10000
+enum { GAR_ORIGINAL, GAR_ARMY, GAR_OWN, GAR_MODES };
+static const char *const kGarKey[5] = { "PalisadeGarrison", "MotteGarrison", "KeepGarrison", "StoneCastleGarrison", "RoyalCastleGarrison" };
+static const int kGarSteps[] = { 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000 };
+#define GAR_STEPS ((int)(sizeof kGarSteps / sizeof *kGarSteps))
 static DWORD g_aiCap[5];
 static DWORD army_limit(void) { return *(const DWORD *)0x004a97c4; } // (the army size limit, 1500 in the game)
-static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE, g_jenGarrison;   // the switches: on / off are the game's own
+static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE;   // the switches: on / off are the game's own
+static int g_jenGarrison;   // GAR_*
+static int g_jenGarMen[5] = { 150, 200, 200, 400, 600 }, g_garSel;   // own sizes; the kind the panel's row shows
 static int g_jenDoorIn = DOOR_IN, g_jenDoorOut = DOOR_OUT, g_jenWork = RECLAIM_WORK, g_jenMen = RECLAIM_MEN;
 enum { JC_FIELD, JC_PILLAGE, JC_DOOR, JC_RECLAIM, JC_GARRISON, JC_COUNT };
 static BOOL g_jcOk[JC_COUNT];   // its sites held the game's code at start-up
-static struct { BOOL fieldOff, pillageOff; int garrison, doorIn, doorOut, work, men; } g_jcNow; // what is in the code now (garrison: each castle's, 0 = the game's)
+static struct { BOOL fieldOff, pillageOff; int doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
+// The garrisons each kind holds for a mode, and where the AI's planning reads its sizes (for GAR_ARMY: g_aiCap)
+static DWORD garrison_want(int mode, DWORD lim, DWORD want[5])
+{
+	for (int k = 0; k < 5; k++) {
+		g_aiCap[k] = min(lim, kCastleCap[k]);
+		want[k] = mode == GAR_ARMY ? lim : mode == GAR_OWN ? min(lim, (DWORD)g_jenGarMen[k]) : kCastleCap[k];
+	}
+	return mode == GAR_ARMY ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+}
 static BOOL code_put(DWORD at, const void *b, int n)
 {
 	DWORD old;
@@ -4987,7 +5006,8 @@ static void jen_castle_check(void)
 	g_jcOk[JC_RECLAIM] = reclaim_hold(RECLAIM_WORK, RECLAIM_MEN);
 	g_jcOk[JC_GARRISON] = memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0 && memcmp((const void *)AI_CAP_READ, "\x8B\x04\x85", 3) == 0 &&
 		*(const DWORD *)(AI_CAP_READ + 3) == (DWORD)CASTLE_CAP && *(const BYTE *)0x004a97c1 == 0x81 && army_limit() >= 50;
-	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE; g_jcNow.garrison = 0;
+	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE;
+	memcpy(g_jcNow.gar, kCastleCap, sizeof kCastleCap); g_jcNow.garRead = (DWORD)CASTLE_CAP;
 	g_jcNow.doorIn = DOOR_IN; g_jcNow.doorOut = DOOR_OUT; g_jcNow.work = RECLAIM_WORK; g_jcNow.men = RECLAIM_MEN;
 	static const char *const kWhat[JC_COUNT] = { "00449c79 (weather and fields)", "00466814 (pillaging)", "00483aeb (castle doors)",
 		"0044c15a (field reclaim)", "004d8a10 (castle garrisons)" };
@@ -5030,24 +5050,18 @@ static void jen_sync(void)
 		else logf_("field reclaim: failed: unexpected code");
 	}
 	// (by the army limit as it is now: a garrison follows a changed army size)
-	DWORD lim = army_limit(), cap = on && g_jenGarrison ? lim : 0;
-	if (g_jcOk[JC_GARRISON] && cap != (DWORD)g_jcNow.garrison) {
-		BOOL garrison = cap != 0;
-		DWORD want[5], was[5];
-		for (int k = 0; k < 5; k++) {
-			want[k] = garrison ? cap : kCastleCap[k];
-			was[k] = g_jcNow.garrison ? (DWORD)g_jcNow.garrison : kCastleCap[k];
-		}
-		DWORD readWas = g_jcNow.garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
-		BOOL ok = memcmp(CASTLE_CAP, was, sizeof was) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == readWas;
-		for (int k = 0; k < 5; k++) g_aiCap[k] = min(lim, kCastleCap[k]);
-		DWORD read = garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+	int mode = on && g_jenGarrison >= 0 && g_jenGarrison < GAR_MODES ? g_jenGarrison : GAR_ORIGINAL;
+	DWORD want[5], read = garrison_want(mode, army_limit(), want);
+	if (g_jcOk[JC_GARRISON] && (memcmp(want, g_jcNow.gar, sizeof want) || read != g_jcNow.garRead)) {
+		BOOL ok = memcmp(CASTLE_CAP, g_jcNow.gar, sizeof want) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == g_jcNow.garRead;
 		ok = ok && code_put((DWORD)CASTLE_CAP, want, sizeof want) && code_put(AI_CAP_READ + 3, &read, 4);
 		g_jcOk[JC_GARRISON] = ok;
-		if (ok) g_jcNow.garrison = (int)cap;
+		if (ok) { memcpy(g_jcNow.gar, want, sizeof want); g_jcNow.garRead = read; }
 		if (!ok) logf_("castle garrisons: failed: unexpected code");
-		else if (garrison) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)cap,
+		else if (mode == GAR_ARMY) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)want[0],
 			(unsigned long)g_aiCap[0], (unsigned long)g_aiCap[1], (unsigned long)g_aiCap[2], (unsigned long)g_aiCap[3], (unsigned long)g_aiCap[4]);
+		else if (mode == GAR_OWN) logf_("castle garrisons: own sizes %lu %lu %lu %lu %lu (the AI plans for the same)", (unsigned long)want[0],
+			(unsigned long)want[1], (unsigned long)want[2], (unsigned long)want[3], (unsigned long)want[4]);
 		else logf_("castle garrisons: the game's own (150 200 200 400 600)");
 	}
 }
@@ -5177,7 +5191,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
-	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
+	M_JEN_ARMY, M_JEN_ICONS, M_JEN_GKIND, M_JEN_GMEN, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
 	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MUARCH: the 1.8.0 battle settings (menu18_*); M_JEN_DESIGN + kind;
@@ -5224,7 +5238,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
 	{ M_JEN_GARRISON, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_DESIGN, M_JEN_DESIGN + 1, M_JEN_DESIGN + 2, M_JEN_DESIGN + 3, M_JEN_DESIGN + 4, -1 },
-	{ M_JEN_PILLAGE, M_JEN_ARMY, M_JEN_ICONS, -1 },
+	{ M_JEN_PILLAGE, M_JEN_ARMY, M_JEN_ICONS, M_JEN_GKIND, M_JEN_GMEN, -1 },
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
@@ -5241,7 +5255,7 @@ static const char *menu_desc(int i, int line)
 		{ "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). Single player games only" },      // M_JEN_DOOR_OUT
 		{ "Work to reclaim one destroyed field (original 800).", "Single player games only" },                                     // M_JEN_WORK
 		{ "The most work a season puts into reclaiming a field", "(original 200). Single player games only" },                     // M_JEN_MEN
-		{ "Original: castles hold 150 to 600 men by their kind.", "Army size: as many as an army may. Single player only" },      // M_JEN_GARRISON
+		{ "Original: 150 to 600 by kind. Army size: as many as an", "army. Own sizes: set on the Units tab. Single player only" }, // M_JEN_GARRISON
 	};   // (lines of up to about 57 letters fit the scroll)
 	static const char *const kDesc2[][2] = {
 		{ "On: the game speed goes past 10; any speed past 10 runs as", "fast as the PC can. Off again: 10. Single player games only" },       // M_JEN_SPEED
@@ -5251,6 +5265,8 @@ static const char *menu_desc(int i, int line)
 		{ "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. Single player games only" },   // M_JEN_RESMUL
 		{ "The most men in an army (original 1500); castle", "garrisons follow it. Single player games only" },              // M_JEN_ARMY
 		{ "On: an army's icon shows 2 and 3 men from a fifth and", "two fifths of the army size. Single player games only" },  // M_JEN_ICONS
+		{ "The kind of castle the row below sets (Castle garrisons", "on the Buildings tab: Own sizes). Click for the next one" }, // M_JEN_GKIND
+		{ "The men this kind of castle holds, for you and the AI", "lords; a change sets Own sizes. Single player games only" },   // M_JEN_GMEN
 		{ "The unit the rows below change (each has its own).", "Click for the next one" },                                     // M_JEN_UNIT
 		{ "Its strength in close combat.", "Single player games only" },                                                       // US_MELEE
 		{ "How well it stands up to arrows and bolts.", "Single player games only" },                                          // US_RDEF
@@ -5379,9 +5395,18 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_JEN_GARRISON:
-		if (g_jenGarrison) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		if (g_jenGarrison == GAR_ARMY) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		else if (g_jenGarrison == GAR_OWN) snprintf(v, n, "Own sizes (Units tab)%s", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		else snprintf(v, n, "Original (150 to 600)%s", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
+	case M_JEN_GKIND: snprintf(v, n, "%s", kCastleKind[g_garSel]); break;
+	case M_JEN_GMEN: {
+		int x = g_jenGarMen[g_garSel];
+		snprintf(v, n, "%d%s%s%s", x, x == (int)kCastleCap[g_garSel] ? " (original)" : "",
+			g_jenGarrison != GAR_OWN ? " (not in use)" : (DWORD)x > army_limit() ? " (held to the army size)" : "",
+			g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		break;
+	}
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", g_jenSpeed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", g_jenPlague == 2 ? "Off" : g_jenPlague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -5428,7 +5453,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
-	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
+	"Scaled army icons", "Garrison of", "Its garrison", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
 	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
@@ -5524,7 +5549,12 @@ static void resound_sample(void)
 	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, 6); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
-	case M_JEN_GARRISON: g_jenGarrison = !g_jenGarrison; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_JEN_GARRISON: g_jenGarrison = (g_jenGarrison + 1) % GAR_MODES; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_JEN_GKIND: g_garSel = (g_garSel + 1) % 5; break;
+	case M_JEN_GMEN:   // (the next size; Castle garrisons then use the own sizes)
+		g_jenGarMen[g_garSel] = step_next(g_jenGarMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_jenGarMen[g_garSel]);
+		if (g_jenGarrison != GAR_OWN) { g_jenGarrison = GAR_OWN; ini_set("Game", "GarrisonLimits", GAR_OWN); }
+		break;
 	case M_JEN_SPEED: g_jenSpeed = !g_jenSpeed; ini_set("Game", "UncappedSpeed", g_jenSpeed); break;
 	case M_JEN_PLAGUE: g_jenPlague = (g_jenPlague + 1) % 3; ini_set("Game", "BlackDeath", g_jenPlague); break;
 	case M_JEN_POP: g_jenPop = step_next(g_jenPop, kPopSteps, 9); ini_set("Game", "PopulationTarget", g_jenPop); break;
@@ -5558,7 +5588,8 @@ static void menu_reset_jen(void)
 	g_jenDoorOut = DOOR_OUT; ini_set("Game", "OuterDoor", DOOR_OUT);
 	g_jenWork = RECLAIM_WORK; ini_set("Game", "ReclaimWork", RECLAIM_WORK);
 	g_jenMen = RECLAIM_MEN; ini_set("Game", "ReclaimPerSeason", RECLAIM_MEN);
-	g_jenGarrison = FALSE; ini_set("Game", "GarrisonLimits", 0);
+	g_jenGarrison = GAR_ORIGINAL; ini_set("Game", "GarrisonLimits", GAR_ORIGINAL);
+	for (int k = 0; k < 5; k++) { g_jenGarMen[k] = (int)kCastleCap[k]; ini_set("Game", kGarKey[k], g_jenGarMen[k]); }
 	for (int k = 0; k < 5; k++) { g_jenDesign[k] = 0; WritePrivateProfileStringA("Game", kCdKey[k], "Original", g_iniPath); }
 	g_jenSpeed = 0; ini_set("Game", "UncappedSpeed", 0);
 	g_jenPlague = 0; ini_set("Game", "BlackDeath", 0);
@@ -20421,7 +20452,9 @@ static void install_game_fixes(void)
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);
 	g_jenMen = clamp_ini("ReclaimPerSeason", RECLAIM_MEN, RECLAIM_MAX);
-	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath) != 0;
+	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", GAR_ORIGINAL, g_iniPath);
+	if (g_jenGarrison < 0 || g_jenGarrison >= GAR_MODES) g_jenGarrison = GAR_ORIGINAL;
+	for (int k = 0; k < 5; k++) g_jenGarMen[k] = clamp_ini(kGarKey[k], (int)kCastleCap[k], GARRISON_MAX);
 	g_jenSpeed = GetPrivateProfileIntA("Game", "UncappedSpeed", 0, g_iniPath) != 0;
 	g_jenPlague = max(0, min(2, (int)GetPrivateProfileIntA("Game", "BlackDeath", 0, g_iniPath)));
 	g_jenPop = GetPrivateProfileIntA("Game", "PopulationTarget", 0, g_iniPath);
