@@ -279,6 +279,15 @@ Bugs of the original game are fixed in single player, each with its own switch u
   county at once (the Bishop's royal castles everywhere)
 - **Wheat** (`WheatFix`): a wheat field lost after planting costs its grain once, not twice
 - **Besieged castles** (`SiegeGarrisonFix`): no army can enter or strengthen a castle under siege
+- **Screens and sounds** (`ScreenSoundFixes`), in multiplayer too, as they change only what you see and hear.
+  Found by the open-lords2 project:
+  - a won battle plays its fanfare: the game ships `Ff_win.wav` but only ever played the defeat one
+  - typing a name over a default replaces it ("Ed" over "Player1" gave "Edayer1")
+  - No on "Cannot garrison castle" closes the box (it stayed up over the map)
+  - a county without a castle says "Barracks for 0 troops", not 2500
+  - the levy slider shows the share of men really taken (it showed the share asked for when the county's
+    happiness allowed less)
+  - the music changes with the county you take that crosses into a new share of the land (it changed one county late)
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
