@@ -63,13 +63,19 @@ TEST(county_views_off_as_shipped)
 
 TEST(county_views_food_seasons)
 {
-	CHECK_EQ(co_food_seasons(0, 0), 0);        // nothing in store
-	CHECK_EQ(co_food_seasons(0, 300), 0);
-	CHECK_EQ(co_food_seasons(500, 0), -1);     // none eaten: they live on the herd
-	CHECK_EQ(co_food_seasons(1000, 250), 4);
-	CHECK_EQ(co_food_seasons(1000, 300), 3);   // whole seasons only
-	CHECK_EQ(co_food_seasons(300, 300), 1);    // (the game never eats more than the store)
-	CHECK_EQ(co_food_seasons(1000000, 1), 99);
+	CHECK_EQ(co_food_seasons(0, 0, 0), 0);        // nothing in store
+	CHECK_EQ(co_food_seasons(0, 300, -300), 0);
+	CHECK_EQ(co_food_seasons(500, 0, 0), -1);     // none eaten: they live on the herd
+	CHECK_EQ(co_food_seasons(1000, 250, -250), 4);
+	CHECK_EQ(co_food_seasons(1000, 300, -300), 3);   // whole seasons only
+	CHECK_EQ(co_food_seasons(300, 300, -300), 1);
+	CHECK_EQ(co_food_seasons(100, 300, -100), 0); // less than a season's eating: gone this season
+	CHECK_EQ(co_food_seasons(1000000, 1, -1), 99);
+	// The side panel's change loses more than they eat (the sowing season): this season with it, then what they eat
+	CHECK_EQ(co_food_seasons(3838, 127, -183), 29);   // (Munster, winter 1277: 3655 left after it, 28 more)
+	CHECK_EQ(co_food_seasons(300, 250, -400), 0);     // gone within this season
+	CHECK_EQ(co_food_seasons(400, 250, -400), 1);
+	CHECK_EQ(co_food_seasons(1000, 250, 600), 4);     // a harvest coming in: what they eat
 }
 
 TEST(county_views_read_your_own_counties_only)
@@ -86,8 +92,8 @@ TEST(county_views_read_your_own_counties_only)
 	CHECK_EQ(r.fallow, 1); CHECK_EQ(r.cattle, 2); CHECK_EQ(r.wheat, 3); CHECK_EQ(r.barren, 4); CHECK_EQ(r.fields, 10);
 	CHECK_EQ(r.garrison, 150);
 	CHECK(!strcmp(r.name, "County 1"));
-	CO_I(1, 0x22c) = -400;                     // the side panel's change loses more than they eat (sowing): it counts
-	co_read(1, &r); CHECK_EQ(r.net, -400); CHECK_EQ(r.food, 2);
+	CO_I(1, 0x22c) = -400;                     // the side panel's change loses more than they eat (sowing): once
+	co_read(1, &r); CHECK_EQ(r.net, -400); CHECK_EQ(r.food, 3);   // 1000: this season with it, 600 left, 2 more
 	CO_I(1, 0x22c) = 600;                      // a harvest: what they eat counts
 	co_read(1, &r); CHECK_EQ(r.food, 4);
 	CO_I(1, 0x22c) = 0;
@@ -121,6 +127,14 @@ TEST(county_views_names_from_the_game_text)
 	g_coFindText = NULL;
 	co_names();                                // (looked up again only after two seconds)
 	CHECK(!strcmp(g_coName[1], "Kent"));
+	// The ledger alone (no overlay, no hover) still has the names; all off: the game's text is never looked up.
+	g_coFindText = t_co_find; g_coNameKey = -1; memset(g_coName, 0, sizeof g_coName);
+	co_redraw_begin(); co_redraw_end();
+	CHECK_EQ(g_coName[1][0], 0);               // views off, the ledger shut: nothing read
+	g_coLedgerUp = TRUE;
+	co_redraw_begin(); co_redraw_end();
+	CHECK(!strcmp(g_coName[1], "Kent"));
+	g_coLedgerUp = FALSE;
 	t_co_done();
 }
 
@@ -247,14 +261,17 @@ TEST(county_views_keys_only_on_the_map)
 	t_co_done();
 }
 
-TEST(county_views_f10_tab)
+TEST(county_views_f10_rows)
 {
 	t_co_setup();
 	g_menuMods = g_menuBattle = FALSE;
-	CHECK(menu_tab_shown(TAB_COUNTY));         // on F10's panel
-	CHECK(!strcmp(kMenuTab[TAB_COUNTY], "County map"));
-	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuMods = FALSE;
-	g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuBattle = FALSE;
+	CHECK(menu_tab_shown(TAB_DEBUG));          // on F10's Experimental tab, after its battle rows (six tabs don't fit)
+	int n = menu_tab_count(TAB_DEBUG);
+	CHECK(n >= 3);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 3], M_CO_VIEW);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 2], M_CO_HOVER);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 1], M_CO_KEYS);
+	CHECK(!strcmp(kMenuLabel[M_CO_VIEW], "County overlay"));
 	char v[96]; BOOL rs;
 	menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Off"));
 	menu_change(M_CO_VIEW); menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Happiness")); CHECK(!rs);

@@ -4566,7 +4566,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 18
+#define MENU_TABS 17
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5266,7 +5266,6 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_COSTS 14
 #define TAB_FIXES 15
 #define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
-#define TAB_COUNTY 17  // F10's County map: the overlay, the hover box and the ledger (co_*), after Experimental in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5275,7 +5274,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "County map" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5293,8 +5292,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, -1 },
-	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },   // (and the county map views: six tabs don't fit F10's scroll)
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5377,7 +5375,7 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_COUNTY;
+	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
@@ -5516,7 +5514,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
 	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price",
-	"Overlay", "Info on hover", "Ledger and keys" };
+	"County overlay", "County hover info", "County ledger" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -5935,7 +5933,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5943,8 +5941,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
-			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
+			: g_menuTab == TAB_DEBUG ? "Battles from the next one, field battles only; county views: your own counties only"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -13413,14 +13410,11 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
+	if (g_menuTab == TAB_DEBUG) { // under its 5 rows (the last ends at y0 + 147)
+		ctext("County views: your own counties only, food at this ration", x0, y0 + 158, MS_W, small, ink);
+		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 172, MS_W, small, ink);
 		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
 		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_COUNTY) { // under its 3 rows (the last ends at y0 + 117)
-		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
-		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
-		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
@@ -22953,11 +22947,11 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > County map; all off as
+// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > Experimental, under its battle rows; all off as
 // shipped). Drawing only: nothing of the game's changes, but the view a ledger click centres (as , and . do).
-// - Overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
-// - Info on hover: pointing at one of your counties shows its figures in a small box.
-// - Ledger and keys: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
+// - County overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
+// - County hover info: pointing at one of your counties shows its figures in a small box.
+// - County ledger: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
 //   the map on that county and closes it; L, Esc or a right-click on it closes it); O cycles the overlay.
 // Only the local player's own counties: owner (C+5) == 0x57c8cc, the side panel's own test for showing people and
 // happiness (FUN_0040f7d3). Other lords' figures are shown to nobody, so the views are as safe in multiplayer as the
@@ -22980,13 +22974,17 @@ static int g_coPresCz = -1;          // (presenter) the last picture's map: -1 t
 static int co_me(void) { return *(int *)0x0057c8cc; }
 static int co_counties(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
 static BOOL co_own(int c) { int me = co_me(); return me > 0 && me < 8 && c > 0 && c <= co_counties() && *(BYTE *)CO_CTY(c, 5) == me; }
-// Seasons the grain lasts: the store over what this season eats at the ration (an estimate: the ration and the people
-// change it). 0: no grain; -1: none eaten (the people live on the herd); 99 at most.
-static int co_food_seasons(int grain, int eat)
+// Seasons the grain lasts: the store over what the people eat a season at the ration (an estimate: harvests, the ration
+// and the people change it). net: this season's change (the side panel's); when it loses more than they eat (the
+// sowing season), this season counts once with that loss, the seasons after with what they eat. 0: gone within this
+// season (or none); -1: none eaten (the people live on the herd); 99 at most.
+static int co_food_seasons(int grain, int eat, int net)
 {
 	if (grain <= 0) return 0;
 	if (eat <= 0) return -1;
-	return grain / eat > 99 ? 99 : grain / eat;
+	int n = grain / eat;
+	if (net < -eat) n = grain + net < 0 ? 0 : 1 + (grain + net) / eat;
+	return n > 99 ? 99 : n;
 }
 // The garrison's men: -1 no castle; 0 a castle with nobody of yours in it.
 static int co_garrison(int c)
@@ -23034,7 +23032,7 @@ static void co_read(int c, co_row *r)
 	r->grain = *(int *)CO_CTY(c, 0x224);
 	r->eat = *(int *)CO_CTY(c, 0x178);
 	r->net = *(int *)CO_CTY(c, 0x22c);   // the side panel's figure beside the grain: this season's change, sowing and harvest in it (FUN_0044d374)
-	r->food = co_food_seasons(r->grain, r->net < -r->eat ? -r->net : r->eat);
+	r->food = co_food_seasons(r->grain, r->eat, r->net);
 	r->herd = *(int *)CO_CTY(c, 0x250);
 	r->fallow = *(BYTE *)CO_CTY(c, 0x1ff);
 	r->cattle = *(BYTE *)CO_CTY(c, 0x200);
@@ -23051,7 +23049,7 @@ static const int kCoBands[CO_VIEWS] = { 0, 4, 6, 5, 6 };
 static const char *const kCoBandName[CO_VIEWS][6] = {
 	{ NULL },
 	{ "Under 25 (revolt)", "25 to 50", "51 to 75", "76 to 100" },
-	{ "No grain", "1 season", "2 seasons", "3 or 4 seasons", "5 or more", "Lives on the herd" },
+	{ "Gone this season", "1 season", "2 seasons", "3 or 4 seasons", "5 or more", "Lives on the herd" },
 	{ "Under 250", "250 to 499", "500 to 999", "1000 to 1999", "2000 or more" },
 	{ "Castle empty", "1 to 99 men", "100 to 199", "200 to 399", "400 or more", "No castle" },
 };
@@ -23094,6 +23092,7 @@ static int g_coCzCur = -1;           // the one cz_draw's pass fills
 static void co_redraw_begin(void)
 {
 	g_coRec = FALSE;
+	if (g_coLedgerUp && county_map_on()) co_names();   // (the ledger alone: no map of the counties, only its names)
 	if (!co_wanted() || !g_back || !county_map_on() || MAP_ZOOM != 0) return;
 	if (!g_coMask) {
 		BYTE *a = calloc(MAX_W, GAME_H), *b = calloc(MAX_W, GAME_H);
@@ -23109,6 +23108,7 @@ static void co_redraw_end(void) { g_coRec = FALSE; }
 static void co_cz_begin(int buf, int w, int h)
 {
 	g_coCzCur = -1;
+	if (g_coLedgerUp && county_map_on()) co_names();
 	if (buf < 0 || buf >= 4) return;
 	g_coCz[buf].ok = FALSE;
 	if (!co_wanted() || w <= 0 || h <= 0) return;
@@ -23195,33 +23195,34 @@ static void co_tint(int sx, int sw, int cz)
 	}
 	if (!any) return;
 	int W2 = 2 * sw, xEnd = min(W2, 2 * (PANEL_X + g_off - sx));
+	int yb = max(24, min(GAME_H, *(int *)0x00553254));   // the map's bottom edge (as h_redraw_map): the rows under it are not the map's
 	RECT ap = { 0 };   // an army of yours chosen: its panel over the map stays as it is
 	if (*(BYTE *)0x004eac50 == 16 && panel_army()) SetRect(&ap, 2 * (AP_X + g_off - sx), 2 * AP_Y, 2 * (AP_X + AP_W + g_off - sx), 2 * (AP_Y + AP_H));
 	if (cz >= 0) {
 		if (cz > 3 || !g_coCz[cz].ok) return;
 		const BYTE *m = g_coCz[cz].m;
 		int w = g_coCz[cz].w, h = g_coCz[cz].h;
-		for (int Y = 48; Y < 48 + h && Y < 2 * GAME_H; Y++) {
+		for (int Y = 48; Y < 48 + h && Y < 2 * yb; Y++) {
 			const BYTE *row = m + (size_t)(Y - 48) * w;
 			DWORD *p = g_frame2x + (size_t)Y * W2;
 			for (int X = 0; X < xEnd && X < w; X++) {
 				int c = row[X];
 				if (!c || !col[c] || (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom)) continue;
-				BOOL edge = (X > 0 && row[X - 1] != c) || (X + 1 < w && row[X + 1] != c) || (Y > 48 && row[X - w] != c) || (Y - 48 + 1 < h && row[X + w] != c);
+				BOOL edge = (X > 0 && row[X - 1] != c) || (X + 1 < w && row[X + 1] != c) || (Y > 48 && row[X - w] != c) || (Y - 48 + 1 < h && Y + 1 < 2 * yb && row[X + w] != c);
 				p[X] = co_blend(p[X], col[c], edge ? CO_EDGE : CO_TINT);
 			}
 		}
 		return;
 	}
 	if (!g_coMaskS) return;
-	for (int y = 24; y < GAME_H; y++) {
+	for (int y = 24; y < yb; y++) {
 		const BYTE *row = g_coMaskS + y * MAX_W + sx;
 		for (int x = 0; 2 * x < xEnd && sx + x < MAX_W; x++) {
 			int c = row[x];
 			if (!c || !col[c]) continue;
 			int X = 2 * x, Y = 2 * y;
 			if (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom) continue;
-			BOOL edge = (sx + x > 0 && row[x - 1] != c) || (sx + x + 1 < MAX_W && row[x + 1] != c) || (y > 24 && row[x - MAX_W] != c) || (y + 1 < GAME_H && row[x + MAX_W] != c);
+			BOOL edge = (sx + x > 0 && row[x - 1] != c) || (sx + x + 1 < MAX_W && row[x + 1] != c) || (y > 24 && row[x - MAX_W] != c) || (y + 1 < yb && row[x + MAX_W] != c);
 			int a = edge ? CO_EDGE : CO_TINT;
 			DWORD *p = g_frame2x + (size_t)Y * W2 + X;
 			p[0] = co_blend(p[0], col[c], a); p[1] = co_blend(p[1], col[c], a);
@@ -23313,7 +23314,7 @@ static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
 	snprintf(t[0], 64, "%s", r.name);
 	snprintf(t[1], 64, "People %d    Happiness %d", r.people, r.happy);
 	if (r.food < 0) snprintf(t[2], 64, "Grain %d (none eaten: the herd feeds them)", r.grain);
-	else snprintf(t[2], 64, "Grain %d (%+d a season): %s season%s", r.grain, r.net, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
+	else snprintf(t[2], 64, "Grain %d (%+d this season): %s season%s", r.grain, r.net, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
 	snprintf(t[3], 64, "Herd %d", r.herd);
 	snprintf(t[4], 64, "Fields %d: %d wheat, %d cattle, %d fallow, %d barren", r.fields, r.wheat, r.cattle, r.fallow, r.barren);
 	if (r.garrison < 0) snprintf(t[5], 64, "No castle");
