@@ -7398,6 +7398,7 @@ static void bl_build(int season)
 		g_hgCell[c] = sum / (BL_R * BL_R);
 	}
 	g_hgBuilt = TRUE;
+	bl_box(hgt, lit, n, 4); bl_box(hgt, lit, n, 4);   // the picture's ground smoother still (the rule keeps the heights above): no creases in the light
 	// the woods: dark, in or beside a wood's cells (grass is about 0.20, the woods about 0.07)
 	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
 		int i = sy * n + sx, cx = sx / BL_R, cy = sy / BL_R, wood = 0;
@@ -7427,7 +7428,7 @@ static void bl_build(int season)
 	for (int i = 1; i < nn; i++) top = max(top, hgt[i] + ext[i]);
 	g_blp.stx = stx; g_blp.sty = sty; g_blp.rise = rise; g_blp.top = top;
 	bl_bands(1);   // the cast shadows into lit (bl_band)
-	bl_blur(lit, tmp, n);
+	bl_box(lit, tmp, n, 3); bl_box(lit, tmp, n, 3);   // soft edges (about 24 game pixels): a hill's shadow doesn't end in a hard line
 	for (int i = 0; i < nn; i++) brg[i] = !msk[i];
 	bl_dist(brg, dst, n);                                              // in the water: samples to the land
 	// The season's cast over everything (the light above is as drawn on flat ground in the sun, so
