@@ -271,8 +271,10 @@ Legendary plays like Hard, and also:
 - units counter each other, for both sides: pikemen hit knights twice as hard and knights hit pikemen softer,
   swordsmen are strong against pikemen and maces against knights, and knights and swordsmen cut down the
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
-- on the campaign map, a computer lord besieges a castle only with twice the men inside it (F9 → Battles →
-  Legendary sieges: 2x, 3x or Off), or a full army (1500) when that is more; too weak, its army goes for another county or back home.
+
+At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
+only with 2x or 3x the men inside it, or a full army (1500) when that is more; too weak, its army goes for
+another county or back home. It starts at Any army (original).
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
@@ -367,8 +369,8 @@ as they are.
 ## Settings
 
 Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
-tabs, Battles, Battle screen and Movement; with the Modern battle controls on, a fourth, Controls,
+of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
 too, and F10 goes back. Click a line (or use the arrow keys
@@ -409,7 +411,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
-| Battles | Legendary sieges | 2x, 3x, Off | 2x | `LegendarySieges` |
+| Battles | Enemy sieges need | 2x the garrison, 3x the garrison, Any army (original) | Any army (original) | `EnemySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
 | Battles | Group cohesion | On, Off | On | `GroupMoveFix` |
 | Battles | Improved engagement | On, Off | On | `EngageFix` |
@@ -422,12 +424,16 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
 | Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
+| Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
 | Movement | Group lanes | On, Off | Off | `GroupLanes` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |
+| Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
+| Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
+| Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |

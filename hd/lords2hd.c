@@ -4548,7 +4548,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 16
+#define MENU_TABS 17
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -4563,11 +4563,11 @@ static BOOL g_bfSet[BF_COUNT], g_bfOk[BF_COUNT];
 static int g_aiLevelSet;
 static BOOL g_aiOk;
 static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" };
-// Legendary sieges ([Game] LegendarySieges, F9 Battles): on Legendary a computer army besieges a castle only with this
+// Enemy sieges ([Game] EnemySieges, F9 Battles): a computer army besieges a castle only with this
 // many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
-#define LSIEGE_FACTOR 2   // the default (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
-static int g_lsiegeSet = LSIEGE_FACTOR; static BOOL g_lsiegeOk;   // (g_lsiegeOk: its hooks went in)
-static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x, Off
+#define LSIEGE_FACTOR 2   // the factor F9 offers first (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static int g_lsiegeSet; static BOOL g_lsiegeOk;   // (0 = Any army, the default: the user's choice, 2026-12-05, every Enemy tactics level; g_lsiegeOk: its hooks went in)
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x the garrison, Any army
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -4643,16 +4643,37 @@ static int step_next(int v, const int *s, int n) { for (int i = 0; i < n; i++) i
 // castle holds as many as an army may (the game's army limit, the cmp at 0x4a97c1: 1500). The AI's garrison
 // planning (FUN_0049f12f: mov eax,[eax*4+004d8a10] at 0x49f28f) reads the original sizes from a copy, capped by the
 // army limit, as Jen's: else computer lords would empty their counties into their castles.
+// Own sizes (F9 > Castles, [Game] OwnGarrisons=1, a player's idea for more figures in sieges; not one of Jen's mods,
+// so it works without them): each kind holds its own number ([Game] PalisadeGarrison .. RoyalCastleGarrison), never
+// more than the army limit, and the AI plans for those same sizes, so computer lords fill bigger castles too (and
+// take the men for them from their counties). Jen's Army size, while on, wins. Single player only.
 static const DWORD kCastleCap[5] = { 150, 200, 200, 400, 600 };
 #define CASTLE_CAP ((DWORD *)0x004d8a10)
 #define AI_CAP_READ 0x0049f28f
+#define GARRISON_MAX 10000
+enum { GAR_ORIGINAL, GAR_ARMY, GAR_OWN, GAR_MODES };
+static const char *const kGarKey[5] = { "PalisadeGarrison", "MotteGarrison", "KeepGarrison", "StoneCastleGarrison", "RoyalCastleGarrison" };
+static const int kGarSteps[] = { 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000 };
+#define GAR_STEPS ((int)(sizeof kGarSteps / sizeof *kGarSteps))
 static DWORD g_aiCap[5];
 static DWORD army_limit(void) { return *(const DWORD *)0x004a97c4; } // (the army size limit, 1500 in the game)
-static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE, g_jenGarrison;   // the switches: on / off are the game's own
+static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE;   // the switches: on / off are the game's own
+static int g_jenGarrison;   // Jen's: GAR_ORIGINAL or GAR_ARMY
+static BOOL g_garOwn;       // F9 > Castles: Own sizes (GAR_OWN)
+static int g_garMen[5] = { 150, 200, 200, 400, 600 }, g_garSel;   // own sizes; the kind the panel's row shows
 static int g_jenDoorIn = DOOR_IN, g_jenDoorOut = DOOR_OUT, g_jenWork = RECLAIM_WORK, g_jenMen = RECLAIM_MEN;
 enum { JC_FIELD, JC_PILLAGE, JC_DOOR, JC_RECLAIM, JC_GARRISON, JC_COUNT };
 static BOOL g_jcOk[JC_COUNT];   // its sites held the game's code at start-up
-static struct { BOOL fieldOff, pillageOff; int garrison, doorIn, doorOut, work, men; } g_jcNow; // what is in the code now (garrison: each castle's, 0 = the game's)
+static struct { BOOL fieldOff, pillageOff; int doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
+// The garrisons each kind holds for a mode, and where the AI's planning reads its sizes (for GAR_ARMY: g_aiCap)
+static DWORD garrison_want(int mode, DWORD lim, DWORD want[5])
+{
+	for (int k = 0; k < 5; k++) {
+		g_aiCap[k] = min(lim, kCastleCap[k]);
+		want[k] = mode == GAR_ARMY ? lim : mode == GAR_OWN ? min(lim, (DWORD)g_garMen[k]) : kCastleCap[k];
+	}
+	return mode == GAR_ARMY ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+}
 static BOOL code_put(DWORD at, const void *b, int n)
 {
 	DWORD old;
@@ -5014,7 +5035,8 @@ static void jen_castle_check(void)
 	g_jcOk[JC_RECLAIM] = reclaim_hold(RECLAIM_WORK, RECLAIM_MEN);
 	g_jcOk[JC_GARRISON] = memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0 && memcmp((const void *)AI_CAP_READ, "\x8B\x04\x85", 3) == 0 &&
 		*(const DWORD *)(AI_CAP_READ + 3) == (DWORD)CASTLE_CAP && *(const BYTE *)0x004a97c1 == 0x81 && army_limit() >= 50;
-	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE; g_jcNow.garrison = 0;
+	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE;
+	memcpy(g_jcNow.gar, kCastleCap, sizeof kCastleCap); g_jcNow.garRead = (DWORD)CASTLE_CAP;
 	g_jcNow.doorIn = DOOR_IN; g_jcNow.doorOut = DOOR_OUT; g_jcNow.work = RECLAIM_WORK; g_jcNow.men = RECLAIM_MEN;
 	static const char *const kWhat[JC_COUNT] = { "00449c79 (weather and fields)", "00466814 (pillaging)", "00483aeb (castle doors)",
 		"0044c15a (field reclaim)", "004d8a10 (castle garrisons)" };
@@ -5057,24 +5079,18 @@ static void jen_sync(void)
 		else logf_("field reclaim: failed: unexpected code");
 	}
 	// (by the army limit as it is now: a garrison follows a changed army size)
-	DWORD lim = army_limit(), cap = on && g_jenGarrison ? lim : 0;
-	if (g_jcOk[JC_GARRISON] && cap != (DWORD)g_jcNow.garrison) {
-		BOOL garrison = cap != 0;
-		DWORD want[5], was[5];
-		for (int k = 0; k < 5; k++) {
-			want[k] = garrison ? cap : kCastleCap[k];
-			was[k] = g_jcNow.garrison ? (DWORD)g_jcNow.garrison : kCastleCap[k];
-		}
-		DWORD readWas = g_jcNow.garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
-		BOOL ok = memcmp(CASTLE_CAP, was, sizeof was) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == readWas;
-		for (int k = 0; k < 5; k++) g_aiCap[k] = min(lim, kCastleCap[k]);
-		DWORD read = garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+	int mode = on && g_jenGarrison == GAR_ARMY ? GAR_ARMY : g_garOwn && !*(int *)0x00553030 ? GAR_OWN : GAR_ORIGINAL;   // (Jen's Army size wins)
+	DWORD want[5], read = garrison_want(mode, army_limit(), want);
+	if (g_jcOk[JC_GARRISON] && (memcmp(want, g_jcNow.gar, sizeof want) || read != g_jcNow.garRead)) {
+		BOOL ok = memcmp(CASTLE_CAP, g_jcNow.gar, sizeof want) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == g_jcNow.garRead;
 		ok = ok && code_put((DWORD)CASTLE_CAP, want, sizeof want) && code_put(AI_CAP_READ + 3, &read, 4);
 		g_jcOk[JC_GARRISON] = ok;
-		if (ok) g_jcNow.garrison = (int)cap;
+		if (ok) { memcpy(g_jcNow.gar, want, sizeof want); g_jcNow.garRead = read; }
 		if (!ok) logf_("castle garrisons: failed: unexpected code");
-		else if (garrison) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)cap,
+		else if (mode == GAR_ARMY) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)want[0],
 			(unsigned long)g_aiCap[0], (unsigned long)g_aiCap[1], (unsigned long)g_aiCap[2], (unsigned long)g_aiCap[3], (unsigned long)g_aiCap[4]);
+		else if (mode == GAR_OWN) logf_("castle garrisons: own sizes %lu %lu %lu %lu %lu (the AI plans for the same)", (unsigned long)want[0],
+			(unsigned long)want[1], (unsigned long)want[2], (unsigned long)want[3], (unsigned long)want[4]);
 		else logf_("castle garrisons: the game's own (150 200 200 400 600)");
 	}
 }
@@ -5201,13 +5217,13 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_LSIEGE, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
 	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
-	// and M_BSKEYS to M_MUARCH: the 1.8.0 battle settings (menu18_*); M_JEN_DESIGN + kind;
+	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
 static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LAST) || (i >= M_JEN_COST && i <= M_JEN_COST_LAST); }
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
@@ -5221,16 +5237,17 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_BATTLES 4
 #define TAB_BSCREEN 5
 #define TAB_MOVEMENT 6
-#define TAB_CONTROLS 7   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
-#define MODS_TAB0 8
-#define TAB_GAME 8
-#define TAB_ECONOMY 9
-#define TAB_BUILDINGS 10
-#define TAB_UNITS 11
-#define TAB_STATS 12
-#define TAB_COSTS 13
-#define TAB_FIXES 14
-#define TAB_DEBUG 15   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
+#define TAB_CASTLES 7    // the garrison sizes (not Jen's: they work without his mods)
+#define TAB_CONTROLS 8   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
+#define MODS_TAB0 9
+#define TAB_GAME 9
+#define TAB_ECONOMY 10
+#define TAB_BUILDINGS 11
+#define TAB_UNITS 12
+#define TAB_STATS 13
+#define TAB_COSTS 14
+#define TAB_FIXES 15
+#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5239,15 +5256,16 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
+	{ M_GARRISON, M_GKIND, M_GMEN, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -5342,7 +5360,7 @@ static BOOL menu_tab_shown(int tab) // the open panel's
 	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
-static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MUARCH); }   // (1.8.0's)
+static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
@@ -5395,7 +5413,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
-	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx", g_lsiegeSet); else snprintf(v, n, "Off"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
 	case M_DBG_TILT: snprintf(v, n, "%s", !g_tiltSet ? "Off" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
@@ -5412,9 +5430,21 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_JEN_GARRISON:
-		if (g_jenGarrison) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		if (g_jenGarrison == GAR_ARMY) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		else snprintf(v, n, "Original (150 to 600)%s", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
+	case M_GARRISON:
+		snprintf(v, n, "%s%s%s", g_garOwn ? "Own sizes" : "Original (150 to 600)",
+			g_garOwn && g_jenMods && g_jenGarrison == GAR_ARMY ? " (Jen's Army size wins)" : "", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		break;
+	case M_GKIND: snprintf(v, n, "%s", kCastleKind[g_garSel]); break;
+	case M_GMEN: {
+		int x = g_garMen[g_garSel];
+		snprintf(v, n, "%d%s%s%s", x, x == (int)kCastleCap[g_garSel] ? " (original)" : "",
+			!g_garOwn ? " (not in use)" : (DWORD)x > army_limit() ? " (held to the army size)" : "",
+			g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		break;
+	}
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", g_jenSpeed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", g_jenPlague == 2 ? "Off" : g_jenPlague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -5456,8 +5486,8 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers",
-	"Legendary sieges", "2.5D battlefield", "Tilted view", "High ground",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "Tilted view", "High ground",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5546,7 +5576,7 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
-	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "LegendarySieges", g_lsiegeSet); break;
+	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Experimental", "Battle25DTilt", g_tiltSet); break;
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
@@ -5562,7 +5592,13 @@ static void resound_sample(void)
 	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, 6); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
-	case M_JEN_GARRISON: g_jenGarrison = !g_jenGarrison; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
+	case M_GKIND: g_garSel = (g_garSel + 1) % 5; break;
+	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
+		g_garMen[g_garSel] = step_next(g_garMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_garMen[g_garSel]);
+		if (!g_garOwn) { g_garOwn = TRUE; ini_set("Game", "OwnGarrisons", 1); }
+		break;
 	case M_JEN_SPEED: g_jenSpeed = !g_jenSpeed; ini_set("Game", "UncappedSpeed", g_jenSpeed); break;
 	case M_JEN_PLAGUE: g_jenPlague = (g_jenPlague + 1) % 3; ini_set("Game", "BlackDeath", g_jenPlague); break;
 	case M_JEN_POP: g_jenPop = step_next(g_jenPop, kPopSteps, 9); ini_set("Game", "PopulationTarget", g_jenPop); break;
@@ -5581,7 +5617,7 @@ static void resound_sample(void)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if (i >= M_JEN) jen_sync();   // (in at once; the game's own in a multiplayer game)
+	if (i >= M_JEN || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -5596,7 +5632,7 @@ static void menu_reset_jen(void)
 	g_jenDoorOut = DOOR_OUT; ini_set("Game", "OuterDoor", DOOR_OUT);
 	g_jenWork = RECLAIM_WORK; ini_set("Game", "ReclaimWork", RECLAIM_WORK);
 	g_jenMen = RECLAIM_MEN; ini_set("Game", "ReclaimPerSeason", RECLAIM_MEN);
-	g_jenGarrison = FALSE; ini_set("Game", "GarrisonLimits", 0);
+	g_jenGarrison = GAR_ORIGINAL; ini_set("Game", "GarrisonLimits", GAR_ORIGINAL);
 	for (int k = 0; k < 5; k++) { g_jenDesign[k] = 0; WritePrivateProfileStringA("Game", kCdKey[k], "Original", g_iniPath); }
 	g_jenSpeed = 0; ini_set("Game", "UncappedSpeed", 0);
 	g_jenPlague = 0; ini_set("Game", "BlackDeath", 0);
@@ -5874,13 +5910,14 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_DEBUG || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
 			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
+			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
 			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
@@ -13357,9 +13394,13 @@ static void menu_scroll_draw(void)
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_BSCREEN) { // under its 5 rows (the last ends at y0 + 147)
-		ctext("Battle controls from the next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
-		ctext("Battle speed keys in single player only", x0, y0 + 214, MS_W, small, ink);
+	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
+		ctext("Controls and soldiers: next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
+		ctext("Speed keys and soldiers in single player only", x0, y0 + 214, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_CASTLES) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("At once, for you and the computer lords", x0, y0 + 200, MS_W, small, ink);
+		ctext("Single player only; Jen's Army size (F11) wins", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_MOVEMENT) {
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -20648,6 +20689,8 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
 // off then) says "(restart to apply)" when turned on.
+static BOOL g_moreFigures;                 // (More figures, below)
+static void (__cdecl *o_mf_tiers)(void);
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
 static void menu18_value(int i, char *v, int n, BOOL *restart)
 {
@@ -20664,6 +20707,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
+	case M_MOREFIG: snprintf(v, n, "%s", g_moreFigures ? "More" : "Original"); *restart = g_moreFigures && !o_mf_tiers; break;   // (from the next battle)
 	default: if (n > 0) v[0] = 0; break;
 	}
 }
@@ -20684,6 +20728,7 @@ static void menu18_change(int i)
 	case M_CHOKE: g_fixChokeWait = !g_fixChokeWait; ini_set("Game", "ChokeWait", g_fixChokeWait); break;
 	case M_CATSTOP: g_fixCatStop = !g_fixCatStop; ini_set("Game", "CatapultStop", g_fixCatStop); break;
 	case M_MUARCH: g_fixMopUpArchers = !g_fixMopUpArchers; ini_set("Game", "MopUpArchers", g_fixMopUpArchers); break;
+	case M_MOREFIG: g_moreFigures = !g_moreFigures; ini_set("Game", "MoreFigures", g_moreFigures); break;
 	}
 }
 
@@ -22511,8 +22556,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 	o_castle_enter(army, county);
 }
 
-// Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
-// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges) times the castle's garrison in
+// Enemy sieges: at every Enemy tactics level, single player only, a computer lord's army
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Enemy sieges need) times the castle's garrison in
 // men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
@@ -22546,7 +22591,7 @@ static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsi
 #define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
 #define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
 static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
-static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(g_aiLevelSet == 2); }
+static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(TRUE); }
 static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
 {
 	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
@@ -22610,7 +22655,7 @@ static void lsiege_log(int a, int c, const char *what, int to)
 	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
 	last[a][0] = (BYTE)c; last[a][1] = (BYTE)(what[0] + to);
 	int g = S3_GARRISON(c);
-	logf_("legendary sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
+	logf_("enemy sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
 		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
 		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
 }
@@ -22655,7 +22700,7 @@ static void __cdecl h_siege_start(int army, unsigned county)
 		static int lastArmy, lastCounty;
 		if (army != lastArmy || (int)county != lastCounty)
 			logf_("computer siege: army %d (lord %d, %d men) besieges county %d's castle (garrison %d, %s %d)", army,
-				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "Legendary would need", lsiege_need(g));
+				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "would need", lsiege_need(g));
 		lastArmy = army; lastCounty = (int)county;
 	}
 	o_siege_start(army, county);
@@ -22863,6 +22908,231 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 	return 0;
 }
 
+// ---------------------------------------------------------------------------------------------
+// More figures ([Game] MoreFigures=1, also F9 > Battle screen > Soldiers in big battles; 0, the default, installs nothing). A prototype, single player only.
+// A battle has 80 figure slots for both armies. The game picks a step from the total men and fights with 4, 8, 16,
+// 32, 64... men per figure (0x004d9658), so one man over a limit halves the figures (2432 men: about 76, 2433: about
+// 39). This picks a value between the last step's and this step's: the smallest whose figures, counted as the game
+// makes them, fit in the 80 slots with nobody left out. Never above the game's own value, for either army; if
+// nothing fits, the game's value stays.
+// - Each troop type (hired men apart) takes men / value figures, rounded up; an engine is one figure. Full groups
+//   have no rounding of their own, so the group sizes don't matter here.
+// - An army under 9 figures fights with half the men per figure (the game's rule, 64 at most).
+// - A field army (and a besieger) has 12 starting places, one per group, read without a check (FUN_0048169e): the
+//   groups may not pass 12 unless the game's own value already does. A castle's garrison is placed by type.
+// - The step itself (0x00522f6c) stays, with what else uses it (FUN_00492c8b's damage cap on engines, FUN_0049459a).
+// - A figure's melee and missile damage falls at three men counts set by the step (FUN_0047f42d). They follow the new
+//   value: at 48/32/12 a fresh figure of 33 men would already strike like a battered one (MF_TIERS).
+// - An engine's men are its toughness: it keeps the game's number (MF_ENGINES).
+// - The strength bar over a figure is its men shifted by the step: full at the new value too (MF_BARS).
+// [Debug] MoreFiguresParts (1 tiers, 2 engines, 4 bars) keeps only those, to measure each.
+#define MF_SLOTS  80
+#define MF_PLACES 12
+enum { MF_TIERS = 1, MF_ENGINES = 2, MF_BARS = 4, MF_ALL = 7 };
+typedef struct { int n[11], merc, mercType, total; BOOL garrison; } MfArmy;
+typedef struct { int orig, value, origPer[2], per[2], origFigs, figs, origGroups[2], groups[2]; } MfPlan;
+static BOOL g_moreFigures;
+static int g_mfParts = MF_ALL;
+static MfPlan g_mfPlan;      // the battle's (value == orig: the game's own)
+static BOOL g_mfBuilding;    // inside FUN_0047efee
+static char g_mfTest[256];   // [Debug] TestArmies
+
+static int mf_div_up(int a, int b) { return a > 0 ? (a + b - 1) / b : 0; }
+static int mf_per(int total, int v)   // the small army rule of FUN_0047fea7 and FUN_004801f8, also between its values
+{
+	if (v <= 7 || total / v >= 9) return v;
+	return v >= 128 ? 64 : v / 2;
+}
+static int mf_army_figs(const MfArmy *a, int per)
+{
+	int n = mf_div_up(a->merc, per);
+	for (int t = 0; t < 11; t++)
+		if (t < 7) n += mf_div_up(a->n[t], per);
+		else if (!a->garrison || t == 10) n += max(a->n[t], 0);   // (a garrison's list has no other engines)
+	return n;
+}
+static int mf_group_size(int type) { int g = *(const int *)(0x004d96d0 + type * 0x14); return g > 0 ? g : 1; }
+static int mf_army_groups(const MfArmy *a, int per)   // not a garrison's
+{
+	int n = a->merc > 0 ? mf_div_up(a->merc, mf_group_size(a->mercType) * per) : 0;
+	for (int t = 0; t < 11; t++) n += mf_div_up(a->n[t], mf_group_size(t) * (t < 7 ? per : 1));
+	return n;
+}
+static void mf_choose(const MfArmy a[2], int prev, int orig, MfPlan *p)   // prev: the last step's value, 0 at the first step
+{
+	memset(p, 0, sizeof *p);
+	p->orig = p->value = orig;
+	for (int i = 0; i < 2; i++) {
+		p->origPer[i] = p->per[i] = mf_per(a[i].total, orig);
+		p->origFigs += mf_army_figs(&a[i], p->per[i]);
+		p->origGroups[i] = p->groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], p->per[i]);
+	}
+	p->figs = p->origFigs;
+	for (int v = prev; prev > 0 && v < orig; v++) {   // (the small army rule: not always fewer figures as v grows)
+		int per[2], groups[2], figs = 0;
+		BOOL fits = TRUE;
+		for (int i = 0; i < 2; i++) {
+			per[i] = min(mf_per(a[i].total, v), p->origPer[i]);
+			figs += mf_army_figs(&a[i], per[i]);
+			groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], per[i]);
+			if (groups[i] > max(MF_PLACES, p->origGroups[i])) fits = FALSE;
+		}
+		if (!fits || figs > MF_SLOTS) continue;
+		p->value = v; p->figs = figs;
+		for (int i = 0; i < 2; i++) { p->per[i] = per[i]; p->groups[i] = groups[i]; }
+		return;
+	}
+}
+
+#define MF_ARMY(side) (*(const int *)((side) ? 0x00568218 : 0x00568210))   // the attacker's record, the defender's
+static BYTE *mf_rec(int army) { return (BYTE *)(0x0052f0b0 + army * 0x1a4); }   // +0 owner, +0x168 men, +0x16c each type
+static BOOL mf_on(void) { return fix_on(TRUE) && g_mfPlan.value < g_mfPlan.orig; }   // (the plan is made at a battle's build, and only with the switch on: a change in F9 counts from the next battle)
+static int mf_side(int fig)   // a figure's army: 0 the attacker's, 1 the defender's, -1 neither
+{
+	for (int s = 0; s < 2; s++) if (FIG(fig)[0x2c] && FIG(fig)[0x2c] == mf_rec(MF_ARMY(s))[0]) return s;
+	return -1;
+}
+static void mf_read(MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int s = 0; s < 2; s++) {
+		const BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) a[s].n[t] = *(const short *)(r + 0x16c + 2 * t);
+		a[s].total = *(const int *)(r + 0x168);
+		a[s].mercType = r[0x195] < 11 ? r[0x195] : 0; a[s].merc = r[0x196];
+		a[s].garrison = s == 1 && *(const int *)0x0053e8fc;
+	}
+}
+static void (__cdecl *o_mf_tiers)(void);
+static void __cdecl h_mf_tiers(void)   // FUN_0047f42d: at a battle's build, once the step is set, and when a saved one loads
+{
+	memset(&g_mfPlan, 0, sizeof g_mfPlan);
+	if (o_mf_tiers) o_mf_tiers();
+	int step = *(const int *)0x00522f6c;
+	if (!fix_on(g_moreFigures) || step < 0 || step > 8) return;
+	const int *men = (const int *)0x004d9658;
+	MfArmy a[2];
+	mf_read(a);
+	mf_choose(a, step > 0 ? men[step - 1] : 0, men[step], &g_mfPlan);
+	if (!g_mfBuilding)   // a loaded battle that was built with the game's own value keeps it
+		for (int i = 1; i < 0x51; i++) {
+			int s = FIG(i)[0x12] < 7 ? mf_side(i) : -1;
+			if (s >= 0 && FIG_S(i, 0x1a0) > g_mfPlan.per[s]) { g_mfPlan.value = g_mfPlan.orig; break; }
+		}
+	if (!mf_on() || !(g_mfParts & MF_TIERS)) return;
+	static const DWORD kTier[] = { 0x0053e86c, 0x00522f54, 0x00522f5c };
+	for (int i = 0; i < 3; i++) *(int *)kTier[i] = max(1, *(int *)kTier[i] * g_mfPlan.value / g_mfPlan.orig);
+}
+__attribute__((used)) void __cdecl l2hd_mf_set(int army)   // after the small army rule; the engines' men come next
+{
+	if (mf_on()) *(int *)0x004eea9c = g_mfPlan.per[army != MF_ARMY(0)];
+}
+__attribute__((naked)) static void mf_field_stub(void)   // FUN_0047fea7
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eead0\n\t" "pushl $0x0047ff93\n\t" "ret");
+}
+__attribute__((naked)) static void mf_garrison_stub(void)   // FUN_004801f8
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eeafc\n\t" "pushl $0x004802e4\n\t" "ret");
+}
+// the men FUN_004be070 draws a figure's strength bar for (at: figure * 0x1b0)
+__attribute__((used)) int __cdecl l2hd_mf_bar(int at)
+{
+	int men = *(const short *)(0x00554620 + at), type = *(const BYTE *)(0x00554492 + at);
+	if (!mf_on() || !(g_mfParts & MF_BARS) || (type >= 7 && (g_mfParts & MF_ENGINES))) return men;
+	return min(men * g_mfPlan.orig / g_mfPlan.value, g_mfPlan.orig);
+}
+#define MF_BAR_STUB(name, back) __attribute__((naked)) static void name(void) \
+	{ __asm__("pushl %ecx\n\t" "pushl %edx\n\t" "pushl %eax\n\t" "call _l2hd_mf_bar\n\t" "addl $4, %esp\n\t" \
+		"popl %edx\n\t" "popl %ecx\n\t" "pushl $" back "\n\t" "ret"); }
+MF_BAR_STUB(mf_bar_right_stub, "0x004be1d7")
+MF_BAR_STUB(mf_bar_left_stub, "0x004be1fd")
+
+// [Debug] TestArmies=<attacker>/<defender>: a custom battle's armies, each the 11 counts by type (peasants,
+// crossbows, maces, swords, pikes, archers, knights, catapults, towers, rams, oil), then maybe a hired type and count.
+static BOOL mf_test_parse(const char *s, MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int side = 0; side < 2; side++) {
+		int v[13] = { 0 }, n = 0;
+		for (;; s++) {
+			char *e;
+			long x = strtol(s, &e, 10);
+			if (e == s || n >= 13 || x < 0 || x > 30000) return FALSE;
+			v[n++] = (int)x;
+			s = e;
+			if (*s != ',') break;
+		}
+		if ((n != 11 && n != 13) || (n == 13 && (v[11] > 6 || v[12] > 255)) || *s != (side ? 0 : '/')) return FALSE;
+		s++;
+		for (int t = 0; t < 11; t++) { a[side].n[t] = v[t]; if (t < 7) a[side].total += v[t]; }
+		a[side].mercType = v[11]; a[side].merc = v[12]; a[side].total += v[12];
+	}
+	return TRUE;
+}
+static void mf_test_armies(void)
+{
+	MfArmy a[2];
+	if (!g_mfTest[0] || *(int *)0x00553030 || !*(int *)0x0057a0f0) return;   // custom battles in single player only
+	if (!mf_test_parse(g_mfTest, a)) { logf_("TestArmies: can't read '%s'", g_mfTest); return; }
+	for (int s = 0; s < 2; s++) {
+		BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) *(short *)(r + 0x16c + 2 * t) = (short)a[s].n[t];
+		*(int *)(r + 0x168) = a[s].total;
+		r[0x195] = (BYTE)a[s].mercType; r[0x196] = (BYTE)a[s].merc; r[0x197] = a[s].merc > 0;
+	}
+}
+static void (__cdecl *o_mf_build)(void);
+static void __cdecl h_mf_build(void)   // FUN_0047efee makes both armies' figures
+{
+	mf_test_armies();
+	g_mfBuilding = TRUE;
+	if (o_mf_build) o_mf_build();
+	g_mfBuilding = FALSE;
+	int figs[2] = { 0, 0 }, men[2] = { 0, 0 }, engines = 0;
+	for (int i = 1; i < 0x51; i++) {
+		int s = mf_side(i);
+		if (s < 0) continue;
+		figs[s]++;
+		if (FIG(i)[0x12] < 7) men[s] += FIG_S(i, 0x1a0);
+		else { engines++; if (mf_on() && (g_mfParts & MF_ENGINES)) FIG_S(i, 0x1a0) = (short)g_mfPlan.origPer[s]; }
+	}
+	int want[2] = { *(const int *)(mf_rec(MF_ARMY(0)) + 0x168), *(const int *)(mf_rec(MF_ARMY(1)) + 0x168) };
+	logf_("battle figures: %s, step %d, men per figure %d (game %d; armies %d/%d, game %d/%d), figures %d+%d (counted %d, game %d; %d engines), "
+		"groups %d/%d (game %d/%d), men %d/%d of %d/%d, left out %d, tiers %d/%d/%d",
+		mf_on() ? "more" : "game's own", *(const int *)0x00522f6c, g_mfPlan.value, g_mfPlan.orig, g_mfPlan.per[0], g_mfPlan.per[1],
+		g_mfPlan.origPer[0], g_mfPlan.origPer[1], figs[0], figs[1], g_mfPlan.figs, g_mfPlan.origFigs, engines,
+		g_mfPlan.groups[0], g_mfPlan.groups[1], g_mfPlan.origGroups[0], g_mfPlan.origGroups[1], men[0], men[1], want[0], want[1],
+		want[0] + want[1] - men[0] - men[1], *(const int *)0x0053e86c, *(const int *)0x00522f54, *(const int *)0x00522f5c);
+}
+static void mf_install(void)
+{
+	g_moreFigures = GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;
+	g_mfParts = GetPrivateProfileIntA("Debug", "MoreFiguresParts", MF_ALL, g_iniPath) & MF_ALL;
+	GetPrivateProfileStringA("Debug", "TestArmies", "", g_mfTest, sizeof g_mfTest, g_iniPath);
+	static const BYTE kBuild[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
+	static const BYTE kTiers[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi
+	static const struct { DWORD at; BYTE n; BYTE game[10]; void (*stub)(void); } kSite[] = {
+		{ 0x0047ff89, 10, { 0xC7, 0x05, 0xD0, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_field_stub },      // mov [4eead0],0
+		{ 0x004802da, 10, { 0xC7, 0x05, 0xFC, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_garrison_stub },   // mov [4eeafc],0
+		{ 0x004be1d0, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_right_stub },         // movsx eax,[eax+554620]
+		{ 0x004be1f6, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_left_stub },
+	};
+	if (g_moreFigures) {   // every site checked before any is changed
+		BOOL ok = !memcmp((BYTE *)0x0047efee, kBuild, sizeof kBuild);
+		for (int i = 0; i < 4; i++) ok = ok && !memcmp((BYTE *)kSite[i].at, kSite[i].game, kSite[i].n);
+		ok = ok && hook_code((BYTE *)0x0047f42d, kTiers, sizeof kTiers, h_mf_tiers, &o_mf_tiers);
+		for (int i = 0; i < 4; i++) ok = ok && redirect((BYTE *)kSite[i].at, kSite[i].n, kSite[i].stub);
+		if (!ok) g_moreFigures = FALSE;   // (whatever went in then does what the game did)
+	}
+	// the build's hook: the engines' men, the log line and TestArmies; with the switch off only for test runs
+	if ((g_moreFigures || g_mfTest[0]) && !hook_code((BYTE *)0x0047efee, kBuild, sizeof kBuild, h_mf_build, &o_mf_build))
+		g_moreFigures = FALSE;
+	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
@@ -22878,7 +23148,7 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a6270, kStep18, sizeof kStep18, h_ai_march, &o_ai_march);
 	if (!g_canSiege) g_fixSiegeGarrison = FALSE;
 	logf_("siege garrison fix %s", g_fixSiegeGarrison ? "on" : "off");
-	// Legendary sieges (on with Enemy tactics at Legendary, single player): at Normal and Hard the hooks only run the
+	// Enemy sieges (F9 Battles, single player): at Any army, the default, the hooks only run the
 	// game's own functions.
 	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
 		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
@@ -22887,10 +23157,10 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
 		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
 		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
-	int ls = GetPrivateProfileIntA("Game", "LegendarySieges", 2, g_iniPath);   // (2 = LSIEGE_FACTOR)
+	int ls = GetPrivateProfileIntA("Game", "EnemySieges", 0, g_iniPath);   // (0 = Any army, the default)
 	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
-	if (g_lsiegeSet) logf_("legendary sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
-	else logf_("legendary sieges off");
+	if (g_lsiegeSet) logf_("enemy sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
+	else logf_("enemy sieges off (any army)");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
@@ -22937,7 +23207,9 @@ static void install_game_fixes(void)
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);
 	g_jenMen = clamp_ini("ReclaimPerSeason", RECLAIM_MEN, RECLAIM_MAX);
-	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath) != 0;
+	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath) != 0 ? GAR_ARMY : GAR_ORIGINAL;
+	g_garOwn = GetPrivateProfileIntA("Game", "OwnGarrisons", 0, g_iniPath) != 0;
+	for (int k = 0; k < 5; k++) g_garMen[k] = clamp_ini(kGarKey[k], (int)kCastleCap[k], GARRISON_MAX);
 	g_jenSpeed = GetPrivateProfileIntA("Game", "UncappedSpeed", 0, g_iniPath) != 0;
 	g_jenPlague = max(0, min(2, (int)GetPrivateProfileIntA("Game", "BlackDeath", 0, g_iniPath)));
 	g_jenPop = GetPrivateProfileIntA("Game", "PopulationTarget", 0, g_iniPath);
@@ -22993,6 +23265,7 @@ static void install_game_fixes(void)
 		if (g_chaseHookFailed || !hook_code((BYTE *)0x0047a76d, kMopUp, sizeof kMopUp, h_mopup, &o_mopup)) g_fixMopUpArchers = FALSE;
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
 	}
+	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);
 	if (g_aiLevelSet < 0 || g_aiLevelSet >= AI_LEVELS) g_aiLevelSet = 0;
 	g_aiParts = GetPrivateProfileIntA("Debug", "AiParts", AI_ALL, g_iniPath);

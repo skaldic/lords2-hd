@@ -174,7 +174,7 @@ TEST(siege_reinforcements_turned_away)
 	CHECK_EQ(t_calls, 4);
 }
 
-/* ================================ Legendary sieges: twice the garrison (LSIEGE_FACTOR; F9 Battles: 2x, 3x, Off) */
+/* ================================ Enemy sieges: twice the garrison (LSIEGE_FACTOR; F9 Battles: 2x, 3x, Any army) */
 
 /* 10 counties along a line (centre cell x = +0x6c). Lord 1 is human, lords 2 and 3 the computer; every lord is at war
  * with every other and borders everything. County 2 (x 10): lord 2's home. County 4 (x 12): lord 1's royal castle,
@@ -222,7 +222,7 @@ TEST(lsiege_men_needed)
 	*(DWORD *)0x004a97c4 = 2000;                  // a larger army limit (Jen With a B's Army Size)
 	CHECK_EQ(lsiege_need(800), 1600);
 }
-TEST(lsiege_too_weak_only_for_the_computer_on_legendary)
+TEST(lsiege_too_weak_only_for_the_computer_at_every_level)
 {
 	t_s3();
 	CHECK(lsiege_weak(9, 4));                    // 1000 against 600: needs 1200
@@ -238,8 +238,8 @@ TEST(lsiege_too_weak_only_for_the_computer_on_legendary)
 	CHECK(!lsiege_weak(9, 2));                   // its own county
 	ARMY_B(10, 0x0052f0b0) = 1; T_MEN(10) = 10;   // the human lord's army: the game's own rules
 	CHECK(!lsiege_weak(10, 6));
-	g_aiLevelSet = 1; CHECK(!lsiege_weak(9, 4)); // Hard
-	g_aiLevelSet = 0; CHECK(!lsiege_weak(9, 4)); // Normal
+	g_aiLevelSet = 1; CHECK(lsiege_weak(9, 4));  // Hard too
+	g_aiLevelSet = 0; CHECK(lsiege_weak(9, 4));  // and Normal
 	g_aiLevelSet = 2; MP_SESSION = 1; CHECK(!lsiege_weak(9, 4)); MP_SESSION = 0;
 	g_lsiegeOk = FALSE; CHECK(!lsiege_weak(9, 4)); g_lsiegeOk = TRUE;
 	g_lsiegeSet = 0; CHECK(!lsiege_weak(9, 4)); T_MEN(9) = 10; CHECK(!lsiege_weak(9, 6)); T_MEN(9) = 1000;   // F9: Off
@@ -275,8 +275,8 @@ TEST(lsiege_start_turns_a_weak_army_away)
 	CHECK_EQ(ARMY_B(9, 0x0052f1fc), 0);
 	h_siege_start(9, 6);                          // strong enough
 	CHECK_EQ(t_calls, 1); CHECK_EQ(t_s3Walk[1], 6);
-	g_aiLevelSet = 1;
-	h_siege_start(9, 4);                          // Hard: the game's own
+	g_lsiegeSet = 0;
+	h_siege_start(9, 4);                          // Any army: the game's own
 	CHECK_EQ(t_calls, 2); CHECK_EQ(t_s3Walk[1], 4);
 }
 TEST(lsiege_pick_leaves_out_castles_too_strong)
@@ -294,7 +294,7 @@ TEST(lsiege_pick_leaves_out_castles_too_strong)
 	h_ai_roam(9); CHECK_EQ(t_s3Pick, 6);
 	CHECK_EQ(g_lsiegeArmy, 0);
 	CHECK_EQ(h_ai_target(2, 2), 77);              // not from a roaming step: the game's own
-	g_aiLevelSet = 1; h_ai_roam(9); CHECK_EQ(t_s3Pick, 77);
+	g_lsiegeSet = 0; h_ai_roam(9); CHECK_EQ(t_s3Pick, 77);   // Any army: the game's own
 }
 TEST(lsiege_walk_goes_elsewhere_or_home)
 {
@@ -316,7 +316,7 @@ TEST(lsiege_walk_goes_elsewhere_or_home)
 	ARMY_B(9, 0x0052f0ba) = 33; ARMY_B(9, 0x0052f0bb) = 44;
 	h_ai_walk(9, 4);
 	CHECK_EQ(t_calls, 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 33); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 44);
-	g_aiLevelSet = 0; h_ai_walk(9, 4);            // Normal: the game's own
+	g_lsiegeSet = 0; h_ai_walk(9, 4);             // Any army: the game's own
 	CHECK_EQ(t_s3Walk[1], 4);
 }
 TEST(lsiege_campaign_attack_changes_target)
@@ -328,7 +328,7 @@ TEST(lsiege_campaign_attack_changes_target)
 	CHECK_EQ(t_s3Walk[1], 6);
 	T_MEN(9) = 1500; h_ai_campaign(2, 9);         // a full army: as the game sent it
 	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 6); CHECK_EQ(ARMY_B(9, 0x0052f201), 4);
-	T_MEN(9) = 1000; g_aiLevelSet = 1; h_ai_campaign(2, 9);
+	T_MEN(9) = 1000; g_lsiegeSet = 0; h_ai_campaign(2, 9);   // Any army: the game's own
 	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 6); CHECK_EQ(ARMY_B(9, 0x0052f201), 4);
 }
 

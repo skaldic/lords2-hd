@@ -261,6 +261,8 @@ static void t_shipped_settings(void)
 	g_wantWideSet = g_wantWide; g_battleZoomSet = g_battleZoom;
 	*(int *)0x0053f24c = 1;                     // the game's own tutorial option: on, as it ships
 	g_unitSel = 1;                              // the unit rows show archers, as at start-up
+	g_garSel = 0;                               // the garrison rows show the wooden palisade, as at start-up
+	for (int k = 0; k < 5; k++) g_garMen[k] = (int)kCastleCap[k];
 	t_ini18();
 }
 /* The panel's value of an item, as an int. */
@@ -281,6 +283,7 @@ static int t_panel(int i)
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
+	case M_MOREFIG: return g_moreFigures;
 	case M_DBG_25D: return g_b25dSet;     case M_DBG_TILT: return g_tiltSet;    case M_DBG_HG: return g_hgSet;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
@@ -289,6 +292,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
 	default: return g_bfSet[i - M_BF_PATH];
 	}
 }
@@ -302,6 +306,7 @@ static int t_read_back(int i)
 	switch (i) {
 	case M_SCREENS: return g_hdScreens; case M_TILES: return g_hdTiles; case M_WIDE: return g_wantWide;
 	case M_ZOOM: return g_battleZoom;   case M_RENDERER: return g_gpuWanted;
+	case M_MOREFIG: return GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;   // (its hooks need the game's code)
 	default: return t_panel(i);         // (the same variable: read_settings / install_game_fixes set it)
 	}
 }
@@ -312,7 +317,8 @@ TEST(f10_changes_are_saved_and_read_back)
 	for (int i = 0; i < M_COUNT; i++) {
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE ? 3 : i == M_JEN_DOOR_IN ? 7 :
 			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
-			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : 2;
+			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
+			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
 		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
 		int first = t_panel(i);
 		for (int s = 0; s < states; s++) {
@@ -377,7 +383,8 @@ TEST(f10_readme_table_matches_the_panel)
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
 		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_DBG_HG ? "Experimental" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C); t_shipped_settings(); continue; }   // (the unit rows' unit: not saved)
+		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
@@ -510,11 +517,13 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
 	CHECK(menu_key(VK_F9));                     // F9: the battle settings, their own tabs only
 	CHECK(g_menuOpen && g_menuBattle && !g_menuMods); CHECK_EQ(g_menuTab, TAB_BATTLES);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_MOVEMENT);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CASTLES);
 	CHECK(!strcmp(menu_title(), "Battle  settings"));   // (two spaces: the title lettering's space is narrow)
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BSCREEN);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
+	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab wraps within the panel
+	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
@@ -547,7 +556,7 @@ TEST(f9_controls_tab_only_with_modern)
 	CHECK(!menu_tab_shown(TAB_CONTROLS));       // Classic: no tab
 	g_bcSet = TRUE;                             // Modern chosen: there at once
 	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CONTROLS);
-	menu_set_tab(TAB_MOVEMENT);
+	menu_set_tab(TAB_CASTLES);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab goes through it
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
@@ -588,9 +597,9 @@ TEST(f9_controls_tab_only_with_modern)
 	fread(after, 1, 65535, f); fclose(f);
 	CHECK(before[0] && !strcmp(before, after));
 	free(before); free(after);
-	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the panel on Movement
+	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the panel on Castles
 	CHECK(!menu_tab_shown(g_menuTab));
-	menu_set_tab(0); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // (as the panel does when drawn)
+	menu_set_tab(0); CHECK_EQ(g_menuTab, TAB_CASTLES);    // (as the panel does when drawn)
 	*(int *)0x0057c8fc = 2; g_bcInBattle = TRUE;   // in a battle
 	g_bcModern = TRUE; CHECK(menu_tab_shown(TAB_CONTROLS));    // one on Modern, Classic chosen for the next
 	*(int *)0x00553030 = 1; CHECK(menu_tab_shown(TAB_CONTROLS));   // multiplayer, the host locked Modern
@@ -695,6 +704,34 @@ TEST(jen_castle_mods_go_in_and_out)
 	g_jenArmy = ARMY_SIZE;
 	jen_sync();
 	CHECK_EQ(CASTLE_CAP[2], 1500); CHECK_EQ(g_aiCap[4], 600);
+	g_garOwn = TRUE; jen_sync();                // Own sizes (F9 Castles) with Jen's Army size on: Army size wins
+	CHECK_EQ(CASTLE_CAP[1], 1500); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap);
+	g_garOwn = FALSE;
+	menu_change(M_JEN_GARRISON); CHECK_EQ(g_jenGarrison, GAR_ORIGINAL);   // Jen's row: two ways only
+	menu_change(M_GARRISON);                    // Own sizes, all at the originals: the game's table, its own AI read
+	CHECK(g_garOwn);
+	CHECK(memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
+	g_garSel = 1; menu_change(M_GMEN);      // the motte 200 -> 250
+	g_garSel = 2; menu_change(M_GMEN); menu_change(M_GMEN); // the keep 200 -> 250 -> 300
+	CHECK_EQ(CASTLE_CAP[0], 150); CHECK_EQ(CASTLE_CAP[1], 250); CHECK_EQ(CASTLE_CAP[2], 300);
+	CHECK_EQ(CASTLE_CAP[3], 400); CHECK_EQ(CASTLE_CAP[4], 600); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "KeepGarrison", 0, g_iniPath), 300);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "OwnGarrisons", 0, g_iniPath), 1);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "GarrisonLimits", 1, g_iniPath), 0);
+	g_garMen[4] = 2000;                      // more than an army may: held to the army limit
+	jen_sync();
+	CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(CASTLE_CAP[2], 300);
+	g_jenMods = FALSE; jen_sync();              // without Jen's mods: the own sizes stay (not one of his)
+	CHECK_EQ(CASTLE_CAP[2], 300); CHECK_EQ(*(BYTE *)0x00449c79, 0x0F);
+	*(int *)0x00553030 = 1; jen_sync();         // a multiplayer game: the original sizes
+	CHECK(memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0);
+	*(int *)0x00553030 = 0; g_jenMods = TRUE; jen_sync();
+	CHECK_EQ(CASTLE_CAP[2], 300);
+	g_garOwn = FALSE; g_jenGarrison = GAR_ARMY;  // back to Army size: every castle as an army, the AI from g_aiCap
+	jen_sync();
+	CHECK_EQ(CASTLE_CAP[1], 1500); CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap);
+	for (int k = 0; k < 5; k++) g_garMen[k] = (int)kCastleCap[k];
+	g_garSel = 0;
 
 	*(int *)0x00553030 = 1;                     // a multiplayer game: the game's own, the switches kept
 	jen_sync();
@@ -983,9 +1020,17 @@ TEST(f10_restart_marks)
 	o_mopup = NULL;                             // Mop-Up archers was off at start-up: its hook isn't in
 	menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_MUARCH); menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(!rs);   // off again: nothing to wait for
-	g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x")); CHECK(rs);   // its hooks failed
-	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(!rs);
-	g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeOk = lsOk;
+	g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x the garrison")); CHECK(rs);   // its hooks failed
+	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Any army (original)")); CHECK(!rs);
+	g_lsiegeOk = lsOk;   // (g_lsiegeSet 0 again: the default)
+	void (__cdecl *mfWas)(void) = o_mf_tiers;   // More figures off at start-up: its hooks aren't in, so a restart
+	o_mf_tiers = NULL;
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "More")); CHECK(rs);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath), 1);
+	o_mf_tiers = (void (__cdecl *)(void))1;     // on at start-up: from the next battle, nothing to wait for
+	menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!rs);
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "Original")); CHECK(!rs);
+	o_mf_tiers = mfWas;
 	o_route_search = NULL; menu_value(M_ASTAR, v, sizeof v, &rs); CHECK(rs);
 	o_mover = NULL; menu_value(M_CATSTOP, v, sizeof v, &rs); CHECK(rs);
 	g_bcOk = FALSE; menu_change(M_BCTRL); menu_value(M_BCTRL, v, sizeof v, &rs); CHECK(!strcmp(v, "Modern")); CHECK(rs);
