@@ -402,8 +402,8 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+Press **F10** in the game: a scroll lists the settings on six tabs, Display, Performance, Quality
+of life, System, Experimental and County map (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
 tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
@@ -503,10 +503,23 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
+| County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
+| County map | Info on hover | Off, On | Off | `CountyHover` |
+| County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
 
 The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
+
+The **County map** tab shows your own counties' figures on the county map, at its normal size and zoomed out
+(all off by default). **Overlay** tints each of your counties by its happiness (the game's own bands: under 25
+its people start towards a revolt), food (the seasons its grain lasts at the current ration, or "herd only"
+when its people eat no grain), people or garrison, with a legend at the map's top left. **Info on hover**: pointing
+at one of your counties shows its people, happiness, grain, herd, fields and garrison. **Ledger and keys**: L
+opens a table of your counties with the same figures and totals; a click on a column's head sorts by it, a click
+on a county centres the map there (as , and . do); L, Esc or a right-click on it closes it. O cycles the overlay.
+Only your own counties are shown, as the game's side panel shows people and happiness only for them, so the views
+reveal nothing in multiplayer games and send nothing.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
