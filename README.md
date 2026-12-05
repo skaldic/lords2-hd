@@ -461,11 +461,11 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Unit costs | Buy price | Original (sell price + the merchant's share), or a price (never below the sell price) | Original | `<Unit>BuyPrice` in `[Units]` |
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
-| Debug | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Debug]` |
-| Debug | Tilted view | Off, On | Off | `Battle25DTilt` in `[Debug]` |
-| Debug | High ground | Off, On | Off | `Battle25DHighGround` in `[Debug]` |
+| Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
+| Experimental | Tilted view | Off, On | Off | `Battle25DTilt` in `[Experimental]` |
+| Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 
-The Debug tab holds tests for 1.9.0, from the next battle, in field battles only (sieges later). The 2.5D
+The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. Tilted view
 shows it from a tilted camera. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.

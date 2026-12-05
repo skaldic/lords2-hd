@@ -45,10 +45,10 @@ static int g_frameH = GAME_H; // taller with the zoomed-out battle view
 static int g_extra;          // columns the county map shows left of the game's x = 0
 #define PANEL_X 478          // where the side panel starts, in the game's coordinates
 static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
-static BOOL g_battleLight;   // [Debug] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
+static BOOL g_battleLight;   // [Experimental] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
 static int g_blSeason;       // [Debug] Battle25DSeason: 1-4 lights every battle as spring, summer, autumn or winter (0: the campaign's)
-static BOOL g_tilt;          // [Debug] Battle25DTilt (with Battle25D): the battlefield seen from a tilted camera (tl_*)
-// (F10, Debug: the switches as set; g_battleLight, g_tilt and g_highGround take them at each battle's start, battle_reset)
+static BOOL g_tilt;          // [Experimental] Battle25DTilt (with Battle25D): the battlefield seen from a tilted camera (tl_*)
+// (F10, Experimental: the switches as set; g_battleLight, g_tilt and g_highGround take them at each battle's start, battle_reset)
 static BOOL g_b25dSet, g_tiltSet, g_hgSet;
 static BOOL g_hgHooked;      // high ground: the arrows' hook is in
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
@@ -253,11 +253,14 @@ static void read_settings(void)
 	g_integerScale = GetPrivateProfileIntA("Display", "IntegerScale", 0, g_iniPath) != 0;
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
-	g_battleLight = g_b25dSet = GetPrivateProfileIntA("Debug", "Battle25D", 0, g_iniPath) != 0;   // (a prototype for 1.9.0)
+	// [Experimental] (F10, Experimental): the 2.5D battlefield's switches. Up to the 1.9.0 tests they were in [Debug]:
+	// a key not in [Experimental] yet is read from there, so a player's switches carry over
+	#define EXP_INT(k, d) GetPrivateProfileIntA("Experimental", k, GetPrivateProfileIntA("Debug", k, d, g_iniPath), g_iniPath)
+	g_battleLight = g_b25dSet = EXP_INT("Battle25D", 0) != 0;
 	g_blSeason = GetPrivateProfileIntA("Debug", "Battle25DSeason", 0, g_iniPath);   // (custom battles are always season 0: summer)
-	g_tiltSet = GetPrivateProfileIntA("Debug", "Battle25DTilt", 0, g_iniPath) != 0;   // (stage 2 of it)
+	g_tiltSet = EXP_INT("Battle25DTilt", 0) != 0;   // (stage 2 of it)
 	g_tilt = g_battleLight && g_tiltSet;
-	g_hgSet = GetPrivateProfileIntA("Debug", "Battle25DHighGround", 0, g_iniPath) != 0;   // (high ground: its hook, below)
+	g_hgSet = EXP_INT("Battle25DHighGround", 0) != 0;   // (high ground: its hook, below)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -2895,8 +2898,8 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	if (kind == BT_TROOP && !map) kind = BT_OTHER; // (nor for the frame's shadow)
 	if (battle_zoom_on() && g_btLayer && !g_ownScroll) { // (the settings scroll is not the battle's: its ground keeps its HD art)
 		rows_dirty(g_btDirty, y, y + h);
-		fs_record(buf, setName, idx, x, y, w, h);   // [Debug] Battle25D: the troops' shadows
-		tl_record(buf, setName, idx, x, y, w, h);   // [Debug] Battle25DTilt: the troops stood upright
+		fs_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25D: the troops' shadows
+		tl_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25DTilt: the troops stood upright
 		if (g_btDefer) { bt_queue(idx, hd, map, x, y, w, h, kind); return; } // during a battlefield redraw: batched (bt_flush)
 		for (int r = 0; r < h; r++) {
 			int fy = y + r;
@@ -5227,7 +5230,7 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 12
 #define TAB_COSTS 13
 #define TAB_FIXES 14
-#define TAB_DEBUG 15   // F10's last tab: test settings (the 1.9.0 prototypes), after the Mods panel's in the list
+#define TAB_DEBUG 15   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5236,7 +5239,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Debug" };
+	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5544,9 +5547,9 @@ static void resound_sample(void)
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "LegendarySieges", g_lsiegeSet); break;
-	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Debug", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
-	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Debug", "Battle25DTilt", g_tiltSet); break;
-	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Debug", "Battle25DHighGround", g_hgSet); break;
+	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
+	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Experimental", "Battle25DTilt", g_tiltSet); break;
+	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -5878,7 +5881,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Tests for 1.9.0: from the next battle; field battles only, sieges later"
+			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -6320,7 +6323,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
 	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
 	if (!sv) sv = g_gpu.srcV;
-	sv = tl_gpu(sv, src, sw, sh);   // [Debug] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
+	sv = tl_gpu(sv, src, sw, sh);   // [Experimental] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
 	int mode = g_upscaleCR;
 	tSub1 = perf_now();
 	if (mode == 2) { // FSR: EASU (Catmull-Rom when not enlarging) into a window-sized texture, RCAS onto the screen
@@ -6740,6 +6743,12 @@ static void bt_double_job(int band, int me)
 // everything it does are unchanged: this is the picture only.
 static volatile int g_scrollTrace = 120;   // Timing=1: lines of "scroll trace" left
 static volatile LONG g_primaryView = -1;   // battle view (col + row * 256) of the frame last copied to the screen surface
+// The same, set in copy_rect while the copy holds g_lock, and read by the presenter in the lock with the frame it
+// takes (g_snapView): g_primaryView is set after the game's copy let go of the locks, so the presenter could take a
+// new frame with the old view, and the tilt's ground built from the view (the field beyond the frame, its heights and
+// light) stood a cell off the frame's own pixels for a picture: a split while scrolling.
+static volatile LONG g_copyView = -1;
+static LONG g_snapView = -1;
 static double g_ssRemSum, g_ssRemMax; static int g_ssSteps;   // smooth scroll: what was left at each step
 static volatile LONG g_ssSliding;   // the last battle picture was a sliding one (the next is due at once)
 // cur: the new picture; old1/old2: the pictures of the one and two views before (each a step away,
@@ -7059,7 +7068,7 @@ static void wz_pan_frame(int dc, int dr)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Battle light (the 2.5D view, stage 1; [Debug] Battle25D=1, off by default: a prototype for 1.9.0). Field battlefields are
+// Battle light (the 2.5D view, stage 1; [Experimental] Battle25D=1, off by default: a prototype for 1.9.0). Field battlefields are
 // flat in the game's data (every cell's height byte is 0), so the ground's shape comes from its
 // geography: it rolls up from the rivers and lakes, with a firm bank at the water, woods stand as a
 // canopy, bridges follow the banks they join. A sun for the campaign's season lights that shape, with soft cast
@@ -7255,7 +7264,7 @@ static void bl_dump(const DWORD *col, const DWORD *light, const float *hgt, int 
 static float g_hgCell[6400];
 static BOOL g_hgBuilt;   // g_hgCell holds the field bl_build last built
 static BOOL g_hgValid;   // ... and that is this battle's field (bl_check; battle_reset clears it)
-static BOOL g_highGround;      // [Debug] Battle25DHighGround (F10, Debug) with Battle25D, this battle
+static BOOL g_highGround;      // [Experimental] Battle25DHighGround (F10, Experimental) with Battle25D, this battle
 static int g_hgSteps[2];       // flight steps run weaker, stronger in this battle (the battle log)
 static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot);
 static void bl_build(int season)
@@ -7452,7 +7461,7 @@ static void bl_build(int season)
 		}
 		out[i] = m;
 	}
-	tl_keep(hgt, out, data, slot);   // [Debug] Battle25DTilt: the heights and the ground's tiles for the tilted view
+	tl_keep(hgt, out, data, slot);   // [Experimental] Battle25DTilt: the heights and the ground's tiles for the tilted view
 	MemoryBarrier();
 	g_blMap = out;
 	g_blBuilt++;
@@ -7688,7 +7697,7 @@ static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh)
 static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	const DWORD *map = g_blMap;
-	LONG view = g_primaryView;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;   // (the frame's own view: g_snapView)
 	g_blg.pic = NULL; g_blg.zoom = FALSE;
 	if (!g_battleLight || !map || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen) return;
 	int vc = view % 256, vr = view / 256, fw = battle_map_w();
@@ -7721,7 +7730,7 @@ static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
 	}
 }
 
-// Figure shadows (the 2.5D view, with the battle light: [Debug] Battle25D=1). Each soldier, horse and siege
+// Figure shadows (the 2.5D view, with the battle light: [Experimental] Battle25D=1). Each soldier, horse and siege
 // engine casts a soft shadow on the ground, away from the battle light's sun (kSun in bl_build), so the troops
 // stand on the lit ground instead of looking stamped on it. The shadow is the sprite's own mask laid down from
 // its feet (its lowest row): a pixel h rows above the feet falls h * the shadow's length further along the
@@ -7987,7 +7996,7 @@ static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The tilted battlefield (the 2.5D view, stage 2; [Debug] Battle25DTilt=1 with Battle25D=1, both off by
+// The tilted battlefield (the 2.5D view, stage 2; [Experimental] Battle25DTilt=1 with Battle25D=1, both off by
 // default: a prototype for 1.9.0). The zoomed-out battle seen from a camera tilted back over the field: the
 // game's axes are kept (the troops' sprites and the tiles are drawn for its straight-on camera), the rows
 // further away are squashed (Battle25DSquash, percent, 72) and the ground is lifted by the battle light's
@@ -8247,7 +8256,7 @@ static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	g_tlg.pic = NULL;
 	const tl_field *F = g_tlField;
-	LONG view = g_primaryView;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
 	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !tl_screen() || !g_bt.frame) return;   // (the bare field, 41 or 42, or a drop-down open on it, 50 (put back flat below): the end-of-battle scroll, 34, the dialogs, 30, stay flat)
 	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
 	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
@@ -8622,7 +8631,8 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	if (!held && g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down() && g_tlField) {
 		const tl_field *Fb = g_tlField;
 		int mapW = battle_map_w(), fh = 2 * GAME_H - 48, gx0 = PANEL_X - mapW;
-		int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
+		LONG bv = g_snapView >= 0 ? g_snapView : BATTLE_VIEW_NOW();   // (the view of the frame shown, as the ground)
+		int vc = bv % 256, vr = bv / 256, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
 		float ax = vc * 32.0f - left + PANEL_X - mapW, ay = vr * 32.0f - topG - 24, P = (float)(fh + 48), Lf = g_tlLift / 2;
 		int gx[2] = { g_tlBox.sx, g_tlBox.cx }, gy[2] = { g_tlBox.sy, g_tlBox.cy };
 		float X[2], Y[2];
@@ -8773,6 +8783,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	EnterCriticalSection(&g_lock);
 	memcpy(copy, g_primary->bits, pitch * fh);
 	g_paceReadSeq = g_pacePrimarySeq;
+	g_snapView = g_copyView;   // (the view of the frame just taken)
 	LeaveCriticalSection(&g_lock);
 	RECT v, c;
 	view_rect(&v);
@@ -8904,9 +8915,9 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
-	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] Battle25D: the troops' shadows, under the light
+	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25D: the troops' shadows, under the light
 	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
-	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] Battle25DTilt: what the card needs to tilt it
+	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25DTilt: what the card needs to tilt it
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
 		static int lastCol = -9999, lastRow = -9999;
@@ -10164,6 +10175,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		memmove(dst->bits + (dy + y) * dst->pitch + dx, src->bits + (sy + y) * src->pitch + sx, w);
 	if (dst->primary && src == g_back && dy == sy) {
 		g_pacePrimarySeq = g_paceCopying;
+		g_copyView = *(int *)0x004e657c + *(int *)0x004e6580 * 256;   // (the view the frame was drawn with: FUN_004bc142 sets it, then draws the map; BATTLE_COL is where it is going)
 		text_publish(dy, dy + h);
 		bt_publish(dy, dy + h);
 		fs_publish(dx - dst->org, dy, w, h);
@@ -13332,7 +13344,7 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
 	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
-		ctext("Tests for 1.9.0, from the next battle", x0, y0 + 188, MS_W, small, ink);
+		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
 		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
@@ -13645,7 +13657,7 @@ static void __cdecl h_battle_draw(int col, int row)
 	}
 	if (col > 0x41 - g_battleK) BATTLE_COL = col = 0x41 - g_battleK;
 	if (row > 0x42 - g_battleR) BATTLE_ROW = row = 0x42 - g_battleR;
-	bl_check();   // [Debug] Battle25D: a new field's light map
+	bl_check();   // [Experimental] Battle25D: a new field's light map
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
 	double a = perf_now();
 	g_btDefer = battle_zoom_on() && g_btLayer && g_btShadow && g_btValid; // the stamps batched (bt_queue)
@@ -15817,7 +15829,7 @@ static BOOL ai_on(void) { return g_aiLevel >= 1 && fix_on(TRUE) && *(int *)0x005
 static BOOL ai_part(int p) { return (g_aiParts & p) && ai_on(); }
 static BOOL ai_legend(int p) { return g_aiLevel >= 2 && ai_part(p); }   // one of Legendary's own rules
 
-// High ground ([Debug] Battle25DHighGround=1 with Battle25D; off by default; single player, field battles). An arrow
+// High ground ([Experimental] Battle25DHighGround=1 with Battle25D; off by default; single player, field battles). An arrow
 // or bolt shot up at higher ground does less damage, as the castle's levels do (490000.c:1332-1347 cut it to a
 // third two levels up, a fifth four up); on Legendary one shot down does more, for both sides. Milder than walls:
 // HG_STEP higher 10% less, twice that 25% less; on Legendary as much lower 10% more, then 25% more. The heights are the
@@ -18274,7 +18286,7 @@ static void __cdecl h_bc_draw(void)
 	g_bcViewW = *(int *)0x004e5d5c; g_bcViewH = *(int *)0x004e5d4c;
 	if (o_bc_draw) o_bc_draw();
 }
-// [Debug] Battle25DTilt: what FUN_004be070 draws over a selected man (his health bar) isn't one of his sprites, so the tilted
+// [Experimental] Battle25DTilt: what FUN_004be070 draws over a selected man (his health bar) isn't one of his sprites, so the tilted
 // view took it for ground and stood the man up over it. Its pixels (the frame before and after, in a box round him) are
 // kept as a record of their own with his feet, so they stand up with him (tl_apply, tl_gpu).
 #define TL_BAR_W 96
@@ -21251,7 +21263,7 @@ static void battle_reset(void)
 	memset(g_fHold, 0, sizeof g_fHold); memset(g_fLogNext, 0, sizeof g_fLogNext); g_bfire = 0;
 	memset(g_fEnter, 0, sizeof g_fEnter);
 	g_aiListed = FALSE; g_aiStatsDone = FALSE;
-	// F10, Debug: the 2.5D ground, its tilt and high ground switched between battles only
+	// F10, Experimental: the 2.5D ground, its tilt and high ground switched between battles only
 	g_battleLight = g_b25dSet && !*(int *)0x0053e8fc; g_tilt = g_battleLight && g_tiltSet; g_highGround = g_hgHooked && g_battleLight && g_hgSet;   // (field battles: bl_check)
 	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	g_aiLevel = g_aiOk ? g_aiLevelSet : 0; g_aiDecided = FALSE; g_aiAttack = FALSE; g_aiWeighs = 0; g_aiInvader = FALSE;
