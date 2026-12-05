@@ -112,6 +112,14 @@ TEST(screenfix_typing_replaces_the_default)
 	t_sf_field("");                             // an empty field: nothing to clear
 	t_sf_type("Ab");
 	CHECK(!strcmp(SF_EDIT_BUF, "Ab"));
+	char *letter = (char *)0x0053f380;          // a diplomatic letter (the insult): the game's own editing
+	lstrcpyA(letter, "Your lands are poor");
+	memset(SF_EDIT_BUF, 0, 2000);
+	lstrcpyA(SF_EDIT_BUF, letter);
+	SF_EDIT_CARET = 0; SF_EDIT_INSERT = 0; SF_EDIT_ON = 1;
+	sf_edit_begun(letter, 0xc8, 0x180, 0);
+	t_sf_type("M");
+	CHECK(!strcmp(SF_EDIT_BUF, "Mour lands are poor"));
 	t_sf_end();
 }
 

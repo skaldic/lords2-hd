@@ -23208,7 +23208,9 @@ static struct { BOOL fresh; char text[256]; } g_sfEdit;
 static void sf_edit_begun(const char *text, int max, int width, int mode)
 {
 	(void)max, (void)width, (void)mode;
-	g_sfEdit.fresh = text && text[0] && strlen(text) < sizeof g_sfEdit.text;
+	// (not the four diplomatic letters, DAT_0053f2b8 to DAT_0053f510: their text is written to be edited, not a name)
+	BOOL letter = (DWORD)text >= 0x0053f2b8 && (DWORD)text < 0x0053f510 + 0xc8;
+	g_sfEdit.fresh = text && !letter && text[0] && strlen(text) < sizeof g_sfEdit.text;
 	if (g_sfEdit.fresh) lstrcpynA(g_sfEdit.text, text, sizeof g_sfEdit.text);
 }
 static void __cdecl h_sf_edit_put(BYTE c)
