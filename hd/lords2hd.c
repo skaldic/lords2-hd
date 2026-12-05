@@ -70,6 +70,10 @@ static BOOL g_abReportUp;   // the battle report is on screen (until a click)
 static void ab_frame(void);
 static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep);
 static void ab_undo(DWORD *px, int w);
+static BOOL ab_undo_band(int i, int *y0, int *rows, const DWORD **px);
+#define AB_FLAT_MAX 40
+static RECT g_abFlat[AB_FLAT_MAX];   // where ab_draw drew, in the picture's pixels: the tilt puts these back flat (tl_gpu)
+static int g_abFlatN;
 static BOOL ab_mouse(UINT msg, int px, int py, int pw);
 static BOOL ab_client_p(int x, int y, int *px, int *py, int *pw);
 static BOOL ab_game_p(int gx, int gy, int *px, int *py, int *pw);
@@ -8219,6 +8223,7 @@ static struct {
 	ID3D11Texture2D *hT, *lT, *aT, *cT; ID3D11ShaderResourceView *hV, *lV, *aV, *cV; int upBuilt;
 	ID3D11Texture2D *mT; ID3D11ShaderResourceView *mV; int mW, mH;
 	ID3D11Texture2D *fT; ID3D11ShaderResourceView *fV;
+	ID3D11Texture2D *clT; ID3D11ShaderResourceView *clV; int clW, clH;   // the picture without the army bar, gauge and report (ab_draw)
 } g_tlg;
 #define TL_FW 1024                            // the far atlas: 1024 x 1024
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
@@ -8383,7 +8388,7 @@ static void tl_gpu_release(void)
 {
 	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
 	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
-	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT);
+	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT); REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
 	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
 }
 static void tl_gpu_fail(const char *why)
@@ -8506,7 +8511,31 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11Resource *srcR = NULL;
 	ID3D11ShaderResourceView_GetResource(sv, &srcR);
 	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, srcR);
-	ID3D11ShaderResourceView *none[8] = { NULL }, *ps[8] = { sv, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV, NULL, g_tlg.fV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
+	// the ground and the troops are read from the picture as it was before ab_draw: the army bar, gauge and report
+	// would be tilted with the ground (they are put back flat at the end)
+	ID3D11ShaderResourceView *picV = sv;
+	if (g_abFlatN) {
+		if (g_tlg.clW != sw || g_tlg.clH != sh) {
+			REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
+			D3D11_TEXTURE2D_DESC td;
+			ID3D11Texture2D_GetDesc((ID3D11Texture2D *)srcR, &td);
+			td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = 0; td.MiscFlags = 0;
+			if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.clT)) &&
+				SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_tlg.clT, NULL, &g_tlg.clV))) { g_tlg.clW = sw; g_tlg.clH = sh; }
+			else { REL(g_tlg.clV); REL(g_tlg.clT); }
+		}
+		if (g_tlg.clV) {
+			ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.clT, srcR);
+			int y0, rows; const DWORD *was;
+			for (int i = 0; ab_undo_band(i, &y0, &rows, &was); i++) {
+				if (y0 < 0 || y0 + rows > sh) continue;
+				D3D11_BOX box = { 0, (UINT)y0, 0, (UINT)sw, (UINT)(y0 + rows), 1 };
+				ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_tlg.clT, 0, &box, was, sw * 4, 0);
+			}
+			picV = g_tlg.clV;
+		}
+	}
+	ID3D11ShaderResourceView *none[8] = { NULL }, *ps[8] = { picV, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV, NULL, g_tlg.fV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
 	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, none);
 	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
 	D3D11_RECT field = { 0, top, cols, sh };
@@ -8543,6 +8572,13 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	if (!IsRectEmpty(&g_tlg.menu)) {
 		D3D11_BOX box = { g_tlg.menu.left, g_tlg.menu.top, 0, g_tlg.menu.right, g_tlg.menu.bottom, 1 };
 		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, 0, g_tlg.menu.left, g_tlg.menu.top, 0, srcR, 0, &box);
+	}
+	// so do the strength gauge, the army bar and the battle report (ab_draw drew them into the flat picture)
+	for (int i = 0; i < g_abFlatN; i++) {
+		RECT r = g_abFlat[i], f = { 0, top, cols, sh };
+		if (!IntersectRect(&r, &r, &f)) continue;
+		D3D11_BOX box = { (UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1 };
+		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, 0, r.left, r.top, 0, srcR, 0, &box);
 	}
 	REL(srcR);
 	// as gpu_pass expects it
@@ -21641,13 +21677,22 @@ static void ab_band_done(const ab_cv *cv, DWORD *px, BOOL keep)
 	else if (keep) return;
 	memcpy(px + (size_t)cv->y0 * cv->w, cv->px, n * 4);
 }
-static void ab_undo(DWORD *px, int w)
+static BOOL ab_undo_band(int i, int *y0, int *rows, const DWORD **px)   // the rows ab_draw drew over, as they were
+{
+	if (i < 0 || i >= g_abUndo.n) return FALSE;
+	*y0 = g_abUndo.y0[i]; *rows = g_abUndo.rows[i]; *px = g_abUndo.save + g_abUndo.off[i];
+	return TRUE;
+} void ab_undo(DWORD *px, int w)
 {
 	for (int i = g_abUndo.n - 1; i >= 0; i--)
 		memcpy(px + (size_t)g_abUndo.y0[i] * w, g_abUndo.save + g_abUndo.off[i], (size_t)g_abUndo.rows[i] * w * 4);
 	g_abUndo.n = 0; g_abUndo.used = 0;
 }
 // a rectangle in units, blended with colour c (0xRRGGBB) by a of 256
+static void ab_flat(const ab_cv *cv, int x0, int y0, int x1, int y1)   // (units, as ab_fill)
+{
+	if (g_abFlatN < AB_FLAT_MAX) SetRect(&g_abFlat[g_abFlatN++], x0 * cv->s, y0 * cv->s, x1 * cv->s, y1 * cv->s);
+}
 static void ab_fill(const ab_cv *cv, int x0, int y0, int x1, int y1, DWORD c, int a)
 {
 	int s = cv->s;
@@ -21743,7 +21788,7 @@ static void ab_draw_card(const ab_cv *cv, const ab_card *c, const RECT *r, DWORD
 }
 static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 {
-	g_abUndo.n = 0; g_abUndo.used = 0;
+	g_abUndo.n = 0; g_abUndo.used = 0; g_abFlatN = 0;
 	if ((!g_abBar && !g_abGauge && !g_abReport) || !px || s < 1 || g_menuOpen) return;
 	ab_view v;
 	if (!ab_read(&v) || (!v.bar && !v.gauge && !v.report)) return;
@@ -21755,6 +21800,7 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 	if (v.gauge && !menu_doubled() && v.menStart[0] + v.menStart[1] > 0 && ab_band(&cv, px, w, h, s, 48, 76)) {
 		int bw = min(fw / 2, 520), bx = (fw - bw) / 2, by = 57, tot = v.men[0] + v.men[1];
 		int w0 = tot ? (int)((long long)bw * v.men[0] / tot) : bw / 2;
+		ab_flat(&cv, bx - 112, 50, bx + bw + 112, 72);
 		ab_fill(&cv, bx - 112, 50, bx + bw + 112, 72, 0x18120c, 190);
 		ab_frame_box(&cv, bx - 112, 50, bx + bw + 112, 72, 1, 0x6a5a40);
 		ab_fill(&cv, bx, by, bx + w0, by + 8, ab_side_rgb(v.col[0], 0), 256);
@@ -21768,10 +21814,11 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 	}
 	if (v.bar && v.n && ab_band(&cv, px, w, h, s, 2 * GAME_H - 8 - AB_CH, 2 * GAME_H)) {
 		int shown = ab_layout(fw, v.n, 0, NULL);
-		for (int k = 0; k < shown; k++) { RECT r; ab_layout(fw, v.n, k, &r); ab_draw_card(&cv, &v.c[k], &r, now); }
+		for (int k = 0; k < shown; k++) { RECT r; ab_layout(fw, v.n, k, &r); ab_flat(&cv, r.left, r.top, r.right, r.bottom); ab_draw_card(&cv, &v.c[k], &r, now); }
 		if (shown < v.n) {   // groups that don't fit
 			RECT r; ab_layout(fw, v.n, shown - 1, &r);
 			snprintf(t, sizeof t, "+%d", v.n - shown);
+			ab_flat(&cv, r.right - 24, r.top - 14, r.right, r.top);
 			ab_fill(&cv, r.right - 24, r.top - 14, r.right, r.top, 0x18120c, 215);
 			ab_text(&cv, r.right - 24, r.top - 14, r.right, r.top, t, 0xf0e0c0, 10, TRUE, DT_CENTER);
 		}
@@ -21788,6 +21835,7 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 		if (ab_game_p(464 - battle_end_shift(), 100, &sx, &sy, &spw) && sx + 10 + W + 10 <= fw) x0 = sx + (fw - sx - W) / 2;
 		else if (ab_game_p(16 - battle_end_shift(), 100, &sx, &sy, &spw) && sx < x0 + W) x0 = max(8, sx - 10 - W);
 		if (ab_band(&cv, px, w, h, s, y0, y0 + H)) {
+			ab_flat(&cv, x0, y0, x0 + W, y0 + H);
 			ab_fill(&cv, x0, y0, x0 + W, y0 + H, 0x18120c, 225);
 			ab_frame_box(&cv, x0, y0, x0 + W, y0 + H, 2, 0xc8a050);
 			ab_text(&cv, x0, y0 + 6, x0 + W, y0 + 26, "Battle report", 0xf0d890, 16, TRUE, DT_CENTER);
