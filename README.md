@@ -369,8 +369,8 @@ as they are.
 ## Settings
 
 Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
-tabs, Battles, Battle screen and Movement; with the Modern battle controls on, a fourth, Controls,
+of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
 too, and F10 goes back. Click a line (or use the arrow keys
@@ -431,6 +431,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |
+| Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
+| Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
+| Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
@@ -439,7 +442,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Economy | Reclaim work a season | 100, 200, 400, 800 | 200 | `ReclaimPerSeason` |
 | Economy | Uncapped resources | Off (original: 999 a season), On (99,999,999) | Off | `UncappedResources` |
 | Economy | Resource multiplier | 1x (original) to 10x | 1x | `ResourceMultiplier` |
-| Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below), Own sizes (Units tab) | Original | `GarrisonLimits` |
+| Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below) | Original | `GarrisonLimits` |
 | Buildings | Inner castle door | 1000, 2500, 5000, 10000, 20000, 50000, 100000 | 5000 | `InnerDoor` |
 | Buildings | Outer castle door | 5000, 10000, 20000, 40000, 80000, 100000 | 20000 | `OuterDoor` |
 | Buildings | Wooden palisade | Original, River Island | Original | `PalisadeDesign` |
@@ -450,8 +453,6 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Units | Pillaging | On (original), Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), On | Off | `ScaledArmyIcons` |
-| Units | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
-| Units | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |

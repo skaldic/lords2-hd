@@ -262,6 +262,7 @@ static void t_shipped_settings(void)
 	*(int *)0x0053f24c = 1;                     // the game's own tutorial option: on, as it ships
 	g_unitSel = 1;                              // the unit rows show archers, as at start-up
 	g_garSel = 0;                               // the garrison rows show the wooden palisade, as at start-up
+	for (int k = 0; k < 5; k++) g_garMen[k] = (int)kCastleCap[k];
 	t_ini18();
 }
 /* The panel's value of an item, as an int. */
@@ -290,7 +291,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
-	case M_JEN_GKIND: return g_garSel;   case M_JEN_GMEN: return g_jenGarMen[g_garSel];
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
 	default: return g_bfSet[i - M_BF_PATH];
 	}
 }
@@ -315,8 +316,8 @@ TEST(f10_changes_are_saved_and_read_back)
 	for (int i = 0; i < M_COUNT; i++) {
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE ? 3 : i == M_JEN_DOOR_IN ? 7 :
 			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
-			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? GAR_MODES :
-			i == M_JEN_GKIND ? 5 : i == M_JEN_GMEN ? GAR_STEPS : 2;
+			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
+			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
 		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
 		int first = t_panel(i);
 		for (int s = 0; s < states; s++) {
@@ -382,7 +383,7 @@ TEST(f10_readme_table_matches_the_panel)
 		const char *sec = menu_unit_row(it) ? "Units" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_JEN_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
@@ -515,11 +516,13 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
 	CHECK(menu_key(VK_F9));                     // F9: the battle settings, their own tabs only
 	CHECK(g_menuOpen && g_menuBattle && !g_menuMods); CHECK_EQ(g_menuTab, TAB_BATTLES);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_MOVEMENT);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CASTLES);
 	CHECK(!strcmp(menu_title(), "Battle  settings"));   // (two spaces: the title lettering's space is narrow)
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BSCREEN);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
+	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab wraps within the panel
+	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
@@ -552,7 +555,7 @@ TEST(f9_controls_tab_only_with_modern)
 	CHECK(!menu_tab_shown(TAB_CONTROLS));       // Classic: no tab
 	g_bcSet = TRUE;                             // Modern chosen: there at once
 	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CONTROLS);
-	menu_set_tab(TAB_MOVEMENT);
+	menu_set_tab(TAB_CASTLES);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab goes through it
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
@@ -593,9 +596,9 @@ TEST(f9_controls_tab_only_with_modern)
 	fread(after, 1, 65535, f); fclose(f);
 	CHECK(before[0] && !strcmp(before, after));
 	free(before); free(after);
-	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the panel on Movement
+	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the panel on Castles
 	CHECK(!menu_tab_shown(g_menuTab));
-	menu_set_tab(0); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // (as the panel does when drawn)
+	menu_set_tab(0); CHECK_EQ(g_menuTab, TAB_CASTLES);    // (as the panel does when drawn)
 	*(int *)0x0057c8fc = 2; g_bcInBattle = TRUE;   // in a battle
 	g_bcModern = TRUE; CHECK(menu_tab_shown(TAB_CONTROLS));    // one on Modern, Classic chosen for the next
 	*(int *)0x00553030 = 1; CHECK(menu_tab_shown(TAB_CONTROLS));   // multiplayer, the host locked Modern
@@ -700,22 +703,33 @@ TEST(jen_castle_mods_go_in_and_out)
 	g_jenArmy = ARMY_SIZE;
 	jen_sync();
 	CHECK_EQ(CASTLE_CAP[2], 1500); CHECK_EQ(g_aiCap[4], 600);
-	menu_change(M_JEN_GARRISON);                // Own sizes, all at the originals: the game's table, its own AI read
-	CHECK_EQ(g_jenGarrison, GAR_OWN);
+	g_garOwn = TRUE; jen_sync();                // Own sizes (F9 Castles) with Jen's Army size on: Army size wins
+	CHECK_EQ(CASTLE_CAP[1], 1500); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap);
+	g_garOwn = FALSE;
+	menu_change(M_JEN_GARRISON); CHECK_EQ(g_jenGarrison, GAR_ORIGINAL);   // Jen's row: two ways only
+	menu_change(M_GARRISON);                    // Own sizes, all at the originals: the game's table, its own AI read
+	CHECK(g_garOwn);
 	CHECK(memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
-	g_garSel = 1; menu_change(M_JEN_GMEN);      // the motte 200 -> 250
-	g_garSel = 2; menu_change(M_JEN_GMEN); menu_change(M_JEN_GMEN); // the keep 200 -> 250 -> 300
+	g_garSel = 1; menu_change(M_GMEN);      // the motte 200 -> 250
+	g_garSel = 2; menu_change(M_GMEN); menu_change(M_GMEN); // the keep 200 -> 250 -> 300
 	CHECK_EQ(CASTLE_CAP[0], 150); CHECK_EQ(CASTLE_CAP[1], 250); CHECK_EQ(CASTLE_CAP[2], 300);
 	CHECK_EQ(CASTLE_CAP[3], 400); CHECK_EQ(CASTLE_CAP[4], 600); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), 0x004d8a10);
 	CHECK_EQ(GetPrivateProfileIntA("Game", "KeepGarrison", 0, g_iniPath), 300);
-	CHECK_EQ(GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath), GAR_OWN);
-	g_jenGarMen[4] = 2000;                      // more than an army may: held to the army limit
+	CHECK_EQ(GetPrivateProfileIntA("Game", "OwnGarrisons", 0, g_iniPath), 1);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "GarrisonLimits", 1, g_iniPath), 0);
+	g_garMen[4] = 2000;                      // more than an army may: held to the army limit
 	jen_sync();
 	CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(CASTLE_CAP[2], 300);
-	g_jenGarrison = GAR_ARMY;                   // back to Army size: every castle as an army, the AI from g_aiCap
+	g_jenMods = FALSE; jen_sync();              // without Jen's mods: the own sizes stay (not one of his)
+	CHECK_EQ(CASTLE_CAP[2], 300); CHECK_EQ(*(BYTE *)0x00449c79, 0x0F);
+	*(int *)0x00553030 = 1; jen_sync();         // a multiplayer game: the original sizes
+	CHECK(memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0);
+	*(int *)0x00553030 = 0; g_jenMods = TRUE; jen_sync();
+	CHECK_EQ(CASTLE_CAP[2], 300);
+	g_garOwn = FALSE; g_jenGarrison = GAR_ARMY;  // back to Army size: every castle as an army, the AI from g_aiCap
 	jen_sync();
 	CHECK_EQ(CASTLE_CAP[1], 1500); CHECK_EQ(CASTLE_CAP[4], 1500); CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap);
-	for (int k = 0; k < 5; k++) g_jenGarMen[k] = (int)kCastleCap[k];
+	for (int k = 0; k < 5; k++) g_garMen[k] = (int)kCastleCap[k];
 	g_garSel = 0;
 
 	*(int *)0x00553030 = 1;                     // a multiplayer game: the game's own, the switches kept
