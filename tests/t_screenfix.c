@@ -256,6 +256,13 @@ TEST(hooks_screen_fixes_go_in)   // all six sites hold the game's code; on by de
 	CHECK_EQ(*(BYTE *)SF_MUSIC_CALL, 0xE8);
 	CHECK_EQ(*(DWORD *)(SF_MUSIC_CALL + 1) + SF_MUSIC_CALL + 5, (DWORD)h_sf_music_taken);
 	CHECK(o_sf_battle_end && o_sf_edit_put && o_sf_garrison_box && o_sf_castle_block && o_sf_levy);
+	CHECK_EQ(t_count_lines(log, "screen fixes: fields begun seen"), 1);   // 4:3: through its own hook
+	CHECK(o_sf_edit_begin != NULL);
+	free(log);
+	t_unmap_game();
+	log = t_install(1, &on);                    // widescreen: through the letters' hook
+	if (!log) return;
+	if (on) { CHECK_EQ(t_count_lines(log, "screen fixes: fields begun seen by the letters' hook"), 1); CHECK(o_sf_edit_begin == NULL); }
 	free(log);
 	t_unmap_game();
 }

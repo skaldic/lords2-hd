@@ -23223,11 +23223,12 @@ static void __cdecl h_sf_edit_put(BYTE c)
 
 static void __cdecl h_sf_garrison_box(void)
 {
-	if (g_screenFixes && SF_HOTSPOT == 0) {
+	BOOL no = g_screenFixes && SF_HOTSPOT == 0;
+	o_sf_garrison_box();
+	if (no) {   // (after the game's handler: as No and then the scroll's close button)
 		g_sfMsgClose();
 		logf_("screen fixes: No closed the garrison box");
 	}
-	o_sf_garrison_box();
 }
 
 static void __cdecl h_sf_castle_block(int county, int x, int y, int row)
@@ -23256,7 +23257,9 @@ static void __cdecl h_sf_levy(int county, int pct)
 	if (!g_screenFixes || pct != SF_LEVY_PCT || pct < 0 || pct > 100) return;
 	int used = sf_levy_settled(county, pct);
 	if (used != pct) {
-		logf_("screen fixes: levy slider %d%% -> %d%% (what county %d gave)", pct, used, county);
+		static int last = -1;   // (once for each settled percent: the slider's arrows and drags call it often)
+		if (used != last) logf_("screen fixes: levy slider %d%% -> %d%% (what county %d gave)", pct, used, county);
+		last = used;
 		SF_LEVY_PCT = used;
 	}
 }
@@ -23271,6 +23274,21 @@ static void __cdecl h_sf_music_taken(void)
 	SF_LORD_SHARE(me) = now;
 	g_sfMusic();
 	SF_LORD_SHARE(me) = keep;
+}
+
+// FUN_00402009 begins a field: in widescreen install_wide's h_edit_text (the letters) hooks it and tells
+// sf_edit_begun; else this does (called after install_wide).
+static void (__cdecl *o_sf_edit_begin)(char *, int, int, int);
+static void __cdecl h_sf_edit_begin(char *text, int max, int width, int mode)
+{
+	o_sf_edit_begin(text, max, width, mode);
+	sf_edit_begun(text, max, width, mode);
+}
+static void sf_install_edit(void)
+{
+	static const BYTE kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,4
+	BOOL ok = o_edit_text || hook_code((BYTE *)0x00402009, kSub04, sizeof kSub04, h_sf_edit_begin, &o_sf_edit_begin);
+	logf_("screen fixes: fields begun %s", !ok ? "unknown (typing over a default as the game)" : o_edit_text ? "seen by the letters' hook" : "seen");
 }
 
 static void sf_install(void)
@@ -23661,6 +23679,7 @@ static void install(void)
 	hook_code((BYTE *)0x0040da1e, kRedrawPrologue, sizeof kRedrawPrologue, h_qty_buttons, &o_qty_buttons);
 	menu_bar_install(); // (before install_wide: its title moves use the new table)
 	install_wide();
+	sf_install_edit();   // (after install_wide, which may hook the same function)
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
 }
