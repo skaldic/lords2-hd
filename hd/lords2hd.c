@@ -18012,7 +18012,7 @@ static void __cdecl h_idle(void)
 //   lost, hired men stay) and keeps the army if 50 or more men are left (else message 0x120 and it is gone); a besieging
 //   army lifts its siege. That is FUN_0043be65's tail without its autocalc (which clears DAT_0056d5c8 and the loser's men).
 //   A county's raised peasants (+0x167 = 1) and a castle's garrison (+0x198) don't withdraw: for them Retreat is Autocalc.
-// Its hook on FUN_0043be65 goes in only with the switch on; it tells the buttons apart by where it was called from
+// Its hook on FUN_0043be65 goes in only with the switch on (or [Debug] BattleLog, to log the armies); it tells the buttons apart by where it was called from
 // (FUN_0043bdcd's call returns to 0x0043be60, FUN_0043bbd7's to 0x0043bbe2). The multiplayer callers (the messages
 // FUN_00444c66, FUN_00444cb5, FUN_00448027) and a multiplayer game always get the game's own.
 #define GU_RET_AUTOCALC ((const void *)0x0043be60)
@@ -18068,12 +18068,13 @@ static void gu_run(const void *ret)
 	if (!o_give_up) return;   // (its hook goes in with the switch)
 	int kind = gu_kind(ret);
 	BOOL custom = *(int *)0x0057a0f0 != 0;
-	if (*(int *)0x0057c8fc == 2 && !*(int *)0x00553030 && (ret == GU_RET_AUTOCALC || ret == GU_RET_RETREAT)) {
+	BOOL logged = *(int *)0x0057c8fc == 2 && !*(int *)0x00553030 && (ret == GU_RET_AUTOCALC || ret == GU_RET_RETREAT);
+	if (logged) {
 		logf_("leaving the battle early (%s, button %s): %s", custom ? "custom battle" : "campaign",
 			ret == GU_RET_AUTOCALC ? "Autocalc" : *(int *)0x005653f4 == 2 ? "Surrender" : "Retreat", kGuKind[kind]);
 		gu_log_armies("before");
 	}
-	if (kind == GU_GAME) { o_give_up(); return; }
+	if (kind == GU_GAME) { o_give_up(); if (logged) gu_log_armies("after"); return; }
 	if (!custom) gp_castle_damage();
 	gp_write_back();
 	gu_log_armies("written back");
@@ -23369,15 +23370,16 @@ static void install_game_fixes(void)
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
 	}
 	g_fixRetreat = GetPrivateProfileIntA("Game", "RetreatFix", 0, g_iniPath) != 0;
-	if (g_fixRetreat) {   // (off: no hook, the game's own Retreat, Surrender and Autocalc)
+	if (g_fixRetreat || g_battleLog) {   // (off: no hook, the game's own Retreat, Surrender and Autocalc; [Debug] BattleLog:
+		// the hook goes in to log the armies, and with the switch off it only calls the game's own)
 		static const BYTE kGiveUp[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 },   // push ebp; mov ebp,esp; push ebx/esi/edi
 			kCallAutocalc[] = { 0xE8, 0x05, 0x00, 0x00, 0x00 }, kCallRetreat[] = { 0xE8, 0x83, 0x02, 0x00, 0x00 };   // the two callers' calls
-		if (memcmp((const void *)0x0043be5b, kCallAutocalc, 5) || memcmp((const void *)0x0043bbdd, kCallRetreat, 5)) {
+		BOOL in = FALSE;
+		if (memcmp((const void *)0x0043be5b, kCallAutocalc, 5) || memcmp((const void *)0x0043bbdd, kCallRetreat, 5))
 			logf_("not hooked: unexpected code at the Retreat and Autocalc calls");
-			g_fixRetreat = FALSE;
-		}
-		else if (!hook_code((BYTE *)0x0043be65, kGiveUp, sizeof kGiveUp, h_give_up, &o_give_up)) g_fixRetreat = FALSE;
-		logf_("leaving a battle early keeps its losses %s", g_fixRetreat ? "on" : "failed");
+		else in = hook_code((BYTE *)0x0043be65, kGiveUp, sizeof kGiveUp, h_give_up, &o_give_up);
+		if (!in) g_fixRetreat = FALSE;
+		if (g_fixRetreat || !in) logf_("leaving a battle early keeps its losses %s", g_fixRetreat ? "on" : "failed");
 	}
 	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);

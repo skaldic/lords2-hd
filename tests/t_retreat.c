@@ -172,5 +172,13 @@ TEST(hooks_retreat_fix_setting)   // [Game] RetreatFix: off as shipped (no hook)
 	CHECK_EQ(*(BYTE *)0x0043be65, 0xE9);               // the hook's jump
 	free(log);
 	t_unmap_game();
+	o_give_up = NULL;
+	log = t_install_with(0, "BattleLog=1\r\n", &on);   // [Debug] BattleLog: the hook goes in to log, the switch stays off
+	if (!log) return;
+	CHECK_EQ(t_count_lines(log, "leaving a battle early"), 0);
+	CHECK(!g_fixRetreat);
+	CHECK(o_give_up != NULL);
+	free(log);
+	t_unmap_game();
 	g_fixRetreat = FALSE; o_give_up = NULL;
 }
