@@ -258,7 +258,7 @@ static void read_settings(void)
 	#define EXP_INT(k, d) GetPrivateProfileIntA("Experimental", k, GetPrivateProfileIntA("Debug", k, d, g_iniPath), g_iniPath)
 	g_battleLight = g_b25dSet = EXP_INT("Battle25D", 0) != 0;
 	g_blSeason = GetPrivateProfileIntA("Debug", "Battle25DSeason", 0, g_iniPath);   // (custom battles are always season 0: summer)
-	g_tiltSet = EXP_INT("Battle25DTilt", 0) != 0;   // (stage 2 of it)
+	g_tiltSet = FALSE;   // (stage 2 of it, Battle25DTilt: out of F10 and not read in 1.9.0, the user's call; back with the new scene renderer)
 	g_tilt = g_battleLight && g_tiltSet;
 	g_hgSet = EXP_INT("Battle25DHighGround", 0) != 0;   // (high ground: its hook, below)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
@@ -5217,7 +5217,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5274,7 +5274,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_TILT, M_DBG_HG, -1 },
+	{ M_DBG_25D, M_DBG_HG, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5415,7 +5415,6 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
-	case M_DBG_TILT: snprintf(v, n, "%s", !g_tiltSet ? "Off" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
@@ -5487,7 +5486,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "Tilted view", "High ground",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5578,7 +5577,6 @@ static void resound_sample(void)
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
-	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Experimental", "Battle25DTilt", g_tiltSet); break;
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);

@@ -14,8 +14,7 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
 
 - **Experimental: a 2.5D battlefield** (off by default: F10 → Experimental). Work in progress, for field
   battles (sieges later), from the next battle. **2.5D battlefield** shapes the ground from the map
-  (hills, valleys, woods on high ground) and lights it by the sun; it needs Battle zoom-out. **Tilted
-  view** shows it from a camera tilted back over the field; it needs drawing on the graphics card.
+  (hills, valleys, woods on high ground) and lights it by the sun; it needs Battle zoom-out.
   **High ground** (single player): arrows and bolts shot up at higher ground do less damage, and on
   Legendary shots down do more, and Legendary's computer holds hills with its archers on top. Still
   rough; see [Known issues](#known-issues-in-190).
@@ -39,10 +38,8 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
 
 ### Known issues in 1.9.0
 
-- The battlefield judders a little while it scrolls, row by row, flat or tilted. It's the game's own
-  drawing; a new battlefield renderer planned for the next release replaces it.
-- Tilted view: past the field's far edge there's a band of sky, and troops in the far quarter of the
-  field can't be clicked.
+- The battlefield judders a little while it scrolls, row by row. It's the game's own drawing; a new
+  battlefield renderer planned for the next release replaces it.
 
 ## New in 1.8.0
 
@@ -503,12 +500,10 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
-| Experimental | Tilted view | Off, On | Off | `Battle25DTilt` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 
 The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
-battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. Tilted view
-shows it from a tilted camera. High ground (single player): arrows and bolts shot up at higher ground do less
+battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as

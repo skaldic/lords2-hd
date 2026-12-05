@@ -73,12 +73,11 @@ for both sides). See the README on GitHub for the full rules.
 
 NEW IN 1.9.0
 - Experimental (F10, Experimental; all off by default; work in progress, field battles only, from the
-  next battle): 2.5D battlefield (the ground shaped by the map and lit by the sun; needs BattleZoom),
-  Tilted view (seen from a tilted camera; needs Renderer=gpu) and High ground (single player: shots up
-  at higher ground do less damage, on Legendary shots down do more and the computer holds hills).
-  Known issues: the battlefield judders a little while it scrolls (the game's own drawing, flat too;
-  a new renderer is planned for the next release); in Tilted view a band of sky shows past the field's
-  far edge, and troops in the far quarter can't be clicked
+  next battle): 2.5D battlefield (the ground shaped by the map and lit by the sun; needs BattleZoom)
+  and High ground (single player: shots up at higher ground do less damage, on Legendary shots down
+  do more and the computer holds hills).
+  Known issue: the battlefield judders a little while it scrolls (the game's own drawing; a new
+  renderer is planned for the next release)
 - Enemy sieges need (F9, Battles): a computer lord besieges a castle only with 2x or 3x its garrison
   (default: Any army, the original)
 - Garrison sizes (F9, Castles; single player): each kind of castle holds its own number of men, 100 to
