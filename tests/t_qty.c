@@ -39,16 +39,17 @@ TEST(qty_stops_at_the_games_limit)
 	CHECK_EQ(qty_step_to(-3, t_fake_read, t_fake_step, &q, 100000), 0);
 }
 
-/* Steps bigger than one can't land on every number: it stops at the nearest the game's own clicks reach. */
+/* Steps bigger than one (a letter's gift of gold: 10 crowns a click) can't land on every number: it stops at the
+ * nearest the game's own clicks reach. */
 TEST(qty_big_steps_stop_at_the_nearest_reachable_number)
 {
-	t_fake_qty q = { 0, 0, 0, 0, 0, TRUE, 50 };
+	t_fake_qty q = { 0, 0, 500, 10 };
 	CHECK_EQ(qty_step_to(23, t_fake_read, t_fake_step, &q, 100000), 20);   // 10, 20, 30 is further: back to 20
-	CHECK_EQ(q.v + q.other, 50);                                             // nothing lost on the way
-	t_fake_qty r = { 0, 0, 0, 0, 0, TRUE, 50 };
+	t_fake_qty r = { 0, 0, 500, 10 };
 	CHECK_EQ(qty_step_to(27, t_fake_read, t_fake_step, &r, 100000), 30);
 	t_fake_qty s = { 0, 0, 0, 0, 0, TRUE, 50 };
-	CHECK_EQ(qty_step_to(45, t_fake_read, t_fake_step, &s, 100000), 45);   // 40, then the last 10 one by one
+	CHECK_EQ(qty_step_to(45, t_fake_read, t_fake_step, &s, 100000), 45);   // supplies: 40, then the last 10 one by one
+	CHECK_EQ(s.v + s.other, 50);                                             // nothing lost on the way
 }
 
 /* A runaway selector (a value the steps never settle on) ends after the step limit. */
@@ -169,6 +170,13 @@ static void __cdecl t_qty_game(DWORD fn, int arg)
 		int *l = (int *)(0x0053f6a0 + pl * 0x80 + row * 0x10), *r = l + 1;
 		int *from = fn == 0x00437d65 ? r : l, *to = fn == 0x00437d65 ? l : r;
 		if (*from) { (*from)--; (*to)++; }
+		break;
+	}
+	case 0x0043b1ca: case 0x0043b27a: {   // supplies: left takes from the right, right the other way; 10 while the
+		int *l = (int *)(0x005678c0 + pl * 0x18 + row * 8), *r = l + 1;   // giving side holds 11 or more, else 1
+		int *from = fn == 0x0043b1ca ? r : l, *to = fn == 0x0043b1ca ? l : r;
+		int n = *from >= 11 ? 10 : *from > 0 ? 1 : 0;
+		*from -= n; *to += n;
 		break;
 	}
 	case 0x0043aa83: { BYTE *t = (BYTE *)(0x0053fa69 + arg * 0x300); if (*t < 50) (*t)++; break; }   // tax up (county)
@@ -312,6 +320,55 @@ TEST(qty_shift_click_repeats_the_arrow)
 	CHECK_EQ(t_qcalls, 9);
 }
 
+/* Sending supplies (screen 24): an arrow moves 10 while the side it takes from holds 11 or more, so clicking straight
+ * at a number stepped over it (9 typed from 0 of 15 gave 3, 23 from 0 of 100 gave 20). Every number in 0 .. the total
+ * is reached now, from any start, on either side, and nothing is lost on the way. */
+static void t_qty_supplies(int row, int left, int right)   // the screen, its 3 rows' arrows; the row's two numbers
+{
+	t_qty_setup();
+	SCREEN_ID = 0x18;
+	*(int *)0x0057c8cc = 0;
+	for (int r = 0; r < 3; r++) {
+		t_button(0x004dd538, 2 * r, 120, 262 + 18 * r, 16, 0x0043b1ca, r);
+		t_button(0x004dd538, 2 * r + 1, 300, 262 + 18 * r, 16, 0x0043b27a, r);
+	}
+	int *pair = (int *)(0x005678c0 + row * 8);
+	pair[0] = left; pair[1] = right;
+}
+TEST(qty_supplies_reach_every_typed_number)
+{
+	QtyField fl, fr;
+	t_qty_supplies(1, 0, 15);
+	REQUIRE(qty_field_at(160, 265 + 18 + 5, &fl)); CHECK_EQ(fl.hit.sel->kind, QK_SUPPLY_L); CHECK_EQ(fl.hit.arg, 1);
+	REQUIRE(qty_field_at(340, 265 + 18 + 5, &fr)); CHECK_EQ(fr.hit.sel->kind, QK_SUPPLY_R);
+	int *pair = (int *)(0x005678c0 + 8);
+	CHECK_EQ(qty_set(&fl.hit, 9), 9); CHECK_EQ(pair[0], 9); CHECK_EQ(pair[1], 6);
+	pair[0] = 0; pair[1] = 100;
+	CHECK_EQ(qty_set(&fl.hit, 23), 23); CHECK_EQ(pair[1], 77);
+	CHECK_EQ(qty_set(&fr.hit, 41), 41); CHECK_EQ(pair[0], 59);   // the right number typed
+	CHECK_EQ(qty_set(&fl.hit, 500), 100);                        // more than there is: all of it
+	CHECK_EQ(qty_set(&fl.hit, -5), 0);
+	static const int totals[] = { 0, 1, 5, 10, 11, 12, 15, 19, 20, 21, 29, 50, 101, 237 };
+	int wrong = 0, lost = 0, cases = 0;
+	for (int t = 0; t < (int)(sizeof totals / sizeof *totals); t++) {
+		int total = totals[t], starts[] = { 0, total / 2, total, total - 7, 13, total - 13 };
+		for (int s = 0; s < (int)(sizeof starts / sizeof *starts); s++) {
+			if (starts[s] < 0 || starts[s] > total) continue;
+			for (int side = 0; side < 2; side++)
+				for (int want = 0; want <= total; want++) {
+					pair[0] = starts[s]; pair[1] = total - starts[s];
+					const QtyHit *h = side ? &fr.hit : &fl.hit;
+					if (qty_supply_to(h, want) != want || pair[side] != want) wrong++;
+					if (pair[0] + pair[1] != total) lost++;
+					cases++;
+				}
+		}
+	}
+	CHECK(cases > 2000);
+	CHECK_EQ(wrong, 0);
+	CHECK_EQ(lost, 0);
+}
+
 /* Siege engines (screen 29): in a multiplayer game an arrow only sends the host a message (the number changes when
  * the answer comes), so there typing and Shift/Ctrl stay the game's. */
 /* A custom battle's troops (screen 31, sub-screen 12): a field on each of the 7 rows' numbers, drawn from x 170 (up to
@@ -425,6 +482,45 @@ TEST(qty_click_selects_the_field_and_enter_gives_the_number)
 	CHECK(!qty_key('7', FALSE, FALSE));
 }
 
+/* The window has CS_DBLCLKS, so a double click's second press comes as WM_LBUTTONDBLCLK: it selects the number, and
+ * the game doesn't get it. */
+TEST(qty_double_click_selects_the_number)
+{
+	t_qty_merchant();
+	*(int *)0x00554170 = 345;
+	CHECK(qty_mouse(WM_LBUTTONDOWN, 100, 230));
+	CHECK(qty_mouse(WM_LBUTTONUP, 100, 230));
+	CHECK(qty_key(VK_END, FALSE, FALSE));   // (the first click selected it: the caret to the end)
+	CHECK_EQ(g_qtyShow.anchor, 3);
+	CHECK(qty_mouse(WM_LBUTTONDBLCLK, 100, 230));
+	CHECK(qty_mouse(WM_LBUTTONUP, 100, 230));
+	CHECK(!strcmp((const char *)g_qtyShow.s, "345"));
+	CHECK_EQ(g_qtyShow.anchor, 0); CHECK_EQ(g_qtyShow.caret, 3);
+	CHECK(qty_key('7', FALSE, FALSE));      // typing replaces it
+	CHECK(!strcmp((const char *)g_qtyShow.s, "7"));
+	qty_cancel();
+	CHECK(!qty_mouse(WM_LBUTTONDBLCLK, 300, 300));   // elsewhere: the game's
+}
+
+/* With Scale=sharp or none the patch draws nothing over the game's picture, the fields neither: there the field takes
+ * no clicks or keys (they would type into a box nobody sees). Shift/Ctrl clicks on the arrows still count. */
+TEST(qty_fields_only_where_they_are_drawn)
+{
+	t_qty_merchant();
+	int scale = g_scale;
+	g_scale = SCALE_SHARP;
+	CHECK(!t_click());
+	CHECK(!qty_key('7', FALSE, FALSE));
+	*(int *)0x00554170 = 1;
+	qty_more_clicks((BYTE *)0x004dd838, 0, 10);
+	CHECK_EQ(*(int *)0x00554170, 10);
+	g_scale = SCALE_NONE;
+	CHECK(!t_click());
+	g_scale = scale;
+	CHECK(t_click());
+	qty_cancel();
+}
+
 /* A digit typed with the mouse on a field selects it too; on an arrow (or nowhere) it is the game's. */
 TEST(qty_digit_on_the_field_selects_it_not_on_an_arrow)
 {
@@ -519,6 +615,11 @@ TEST(qty_click_starts_from_the_number_shown)
 {
 	t_qty_merchant();
 	int *q = (int *)0x00554170;
+	*q = 7;
+	CHECK(t_click());                       // selected: typing replaces it (seen in game: 7, then 15 gave 715)
+	CHECK(qty_key('1', FALSE, FALSE)); CHECK(qty_key('5', FALSE, FALSE));
+	CHECK(strcmp((const char *)g_qtyShow.s, "15") == 0);
+	qty_cancel();
 	*q = 25;
 	CHECK(t_click());
 	CHECK(strcmp((const char *)g_qtyShow.s, "25") == 0);
@@ -707,9 +808,11 @@ TEST(qty_click_places_the_caret)
 {
 	t_qty_merchant();
 	*(int *)0x00554170 = 1542;
-	CHECK(qty_mouse_down(93, 230, FALSE, 10000));
+	CHECK(qty_mouse_down(93, 230, FALSE, 10000));             // the first click: the number selected
 	CHECK(strcmp((const char *)g_qtyShow.s, "1542") == 0);
-	CHECK_EQ(g_qty.b.caret, 0);
+	CHECK_EQ(g_qty.b.anchor, 0); CHECK_EQ(g_qty.b.caret, 4);
+	CHECK(qty_mouse_down(93, 230, FALSE, 15000));             // then in the open field: the caret there
+	CHECK_EQ(g_qty.b.caret, 0); CHECK_EQ(g_qty.b.anchor, 0);
 	CHECK(qty_mouse_down(139, 230, FALSE, 20000));
 	CHECK_EQ(g_qty.b.caret, 4); CHECK_EQ(g_qty.b.anchor, 4);
 	CHECK(qty_mouse_down(108, 230, FALSE, 30000));

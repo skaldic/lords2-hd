@@ -45,6 +45,12 @@ static int g_frameH = GAME_H; // taller with the zoomed-out battle view
 static int g_extra;          // columns the county map shows left of the game's x = 0
 #define PANEL_X 478          // where the side panel starts, in the game's coordinates
 static BOOL g_battleZoom;    // [Display] BattleZoom: battles show twice as far
+static BOOL g_battleLight;   // [Experimental] Battle25D: battlefields lit by the sun over ground shaped by their geography (bl_*)
+static int g_blSeason;       // [Debug] Battle25DSeason: 1-4 lights every battle as spring, summer, autumn or winter (0: the campaign's)
+static BOOL g_tilt;          // [Experimental] Battle25DTilt (with Battle25D): the battlefield seen from a tilted camera (tl_*)
+// (F10, Experimental: the switches as set; g_battleLight, g_tilt and g_highGround take them at each battle's start, battle_reset)
+static BOOL g_b25dSet, g_tiltSet, g_hgSet;
+static BOOL g_hgHooked;      // high ground: the arrows' hook is in
 // The zoomed-out view has 28 more columns and 15 more rows of 32-pixel cells (at 16:9).
 #define BATTLE_MORE_COLS ((battle_map_w() - PANEL_X + 31) / 32)
 #define BATTLE_MORE_ROWS 15
@@ -64,6 +70,10 @@ static BOOL g_abReportUp;   // the battle report is on screen (until a click)
 static void ab_frame(void);
 static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep);
 static void ab_undo(DWORD *px, int w);
+static BOOL ab_undo_band(int i, int *y0, int *rows, const DWORD **px);
+#define AB_FLAT_MAX 40
+static RECT g_abFlat[AB_FLAT_MAX];   // where ab_draw drew, in the picture's pixels: the tilt puts these back flat (tl_gpu)
+static int g_abFlatN;
 static BOOL ab_mouse(UINT msg, int px, int py, int pw);
 static BOOL ab_client_p(int x, int y, int *px, int *py, int *pw);
 static BOOL ab_game_p(int gx, int gy, int *px, int *py, int *pw);
@@ -168,6 +178,7 @@ static BOOL cycle_key(int dir);
 static int army_cell(int id);
 static int cycle_button_at(int x, int y);
 static BOOL army_panel_at(int x, int y);
+static BOOL army_click_off_field(int x, int y);
 static int g_apStyle, g_apSig;
 static void cycle_buttons_draw(int sx, int sw);
 static volatile LONG g_wasd;
@@ -242,6 +253,14 @@ static void read_settings(void)
 	g_integerScale = GetPrivateProfileIntA("Display", "IntegerScale", 0, g_iniPath) != 0;
 	g_wantWide = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 	g_battleZoom = g_wantWide && GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
+	// [Experimental] (F10, Experimental): the 2.5D battlefield's switches. Up to the 1.9.0 tests they were in [Debug]:
+	// a key not in [Experimental] yet is read from there, so a player's switches carry over
+	#define EXP_INT(k, d) GetPrivateProfileIntA("Experimental", k, GetPrivateProfileIntA("Debug", k, d, g_iniPath), g_iniPath)
+	g_battleLight = g_b25dSet = EXP_INT("Battle25D", 0) != 0;
+	g_blSeason = GetPrivateProfileIntA("Debug", "Battle25DSeason", 0, g_iniPath);   // (custom battles are always season 0: summer)
+	g_tiltSet = FALSE;   // (stage 2 of it, Battle25DTilt: out of F10 and not read in 1.9.0, the user's call; back with the new scene renderer)
+	g_tilt = g_battleLight && g_tiltSet;
+	g_hgSet = EXP_INT("Battle25DHighGround", 0) != 0;   // (high ground: its hook, below)
 	g_smoothScroll = GetPrivateProfileIntA("Display", "SmoothScroll", 0, g_iniPath) != 0;   // (off until the scroll's frame rate is fixed)
 	g_hdScreens = GetPrivateProfileIntA("Display", "HDScreens", 1, g_iniPath) != 0;
 	g_hdVideos = GetPrivateProfileIntA("Display", "HDVideos", 1, g_iniPath) != 0;
@@ -2128,10 +2147,36 @@ static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
 static struct { BOOL on; int x, y, gx, gy; } g_czMouse;   // the mouse over it: its point there, and the game's x, y for it (client_to_game)
+// The wide map (normal view) as the game last redrew it while zoomed out, before anything was drawn over it:
+// what differs from it in a later frame is what lies over the map (cz_over_find). Two of them: the one being
+// saved and the one whose frame is on the screen surface (cz_publish; read under g_lock).
+typedef struct {
+	BYTE pix[MAX_W * GAME_H];   // sw wide
+	int sx, sw;                 // the frame's columns it is of (sw 0: none)
+	LONG gen;                   // g_czGen when saved
+} cz_ref;
+static cz_ref g_czRefs[2];
+static cz_ref *g_czRefPend = &g_czRefs[0], *g_czRefPub = &g_czRefs[1];
+static BOOL g_czRefNew;             // (game thread) g_czRefPend is saved, its frame not copied yet
+// (The game thread, after its redraw.) drawn: cz_draw drew that map too; FALSE: there is none to compare with.
+static void cz_ref_save(BOOL drawn)
+{
+	if (!g_czOut) return;
+	cz_ref *r = g_czRefPend;
+	int sx = g_off - g_extra, sw = GAME_W + g_extra;
+	r->sw = 0;
+	if (drawn && g_back && sx >= 0 && sw <= MAX_W && sx + sw <= g_back->w) {
+		for (int y = 24; y < GAME_H; y++) memcpy(r->pix + y * sw, g_back->bits + y * g_back->pitch + sx, sw);
+		r->sx = sx; r->sw = sw; r->gen = g_czGen;
+	}
+	g_czRefNew = TRUE;
+}
 // The copy of rows y0..y1 of g_back to the screen surface (g_lock held): its map's zoomed-out picture goes with it.
 static void cz_publish(int y0, int y1)
 {
-	if (!g_czPendNew || y1 <= 24 || y0 >= GAME_H) return;
+	if (y1 <= 24 || y0 >= GAME_H) return;
+	if (g_czRefNew) { cz_ref *r = g_czRefPub; g_czRefPub = g_czRefPend; g_czRefPend = r; g_czRefNew = FALSE; }
+	if (!g_czPendNew) return;
 	cz_buf *t = g_czReady; g_czReady = g_czPend; g_czPend = t;
 	g_czLastPub = g_czReady;
 	if (g_czReady->changed) InterlockedExchange(&g_czReadyChanged, 1);
@@ -2773,6 +2818,8 @@ static void gp_forget(const BYTE *data)
 	}
 }
 
+static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
+static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -2851,6 +2898,8 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	if (kind == BT_TROOP && !map) kind = BT_OTHER; // (nor for the frame's shadow)
 	if (battle_zoom_on() && g_btLayer && !g_ownScroll) { // (the settings scroll is not the battle's: its ground keeps its HD art)
 		rows_dirty(g_btDirty, y, y + h);
+		fs_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25D: the troops' shadows
+		tl_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25DTilt: the troops stood upright
 		if (g_btDefer) { bt_queue(idx, hd, map, x, y, w, h, kind); return; } // during a battlefield redraw: batched (bt_flush)
 		for (int r = 0; r < h; r++) {
 			int fy = y + r;
@@ -4499,7 +4548,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 15
+#define MENU_TABS 17
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -4514,6 +4563,11 @@ static BOOL g_bfSet[BF_COUNT], g_bfOk[BF_COUNT];
 static int g_aiLevelSet;
 static BOOL g_aiOk;
 static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" };
+// Enemy sieges ([Game] EnemySieges, F9 Battles): a computer army besieges a castle only with this
+// many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
+#define LSIEGE_FACTOR 2   // the factor F9 offers first (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static int g_lsiegeSet; static BOOL g_lsiegeOk;   // (0 = Any army, the default: the user's choice, 2026-12-05, every Enemy tactics level; g_lsiegeOk: its hooks went in)
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x the garrison, Any army
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -4589,16 +4643,37 @@ static int step_next(int v, const int *s, int n) { for (int i = 0; i < n; i++) i
 // castle holds as many as an army may (the game's army limit, the cmp at 0x4a97c1: 1500). The AI's garrison
 // planning (FUN_0049f12f: mov eax,[eax*4+004d8a10] at 0x49f28f) reads the original sizes from a copy, capped by the
 // army limit, as Jen's: else computer lords would empty their counties into their castles.
+// Own sizes (F9 > Castles, [Game] OwnGarrisons=1, a player's idea for more figures in sieges; not one of Jen's mods,
+// so it works without them): each kind holds its own number ([Game] PalisadeGarrison .. RoyalCastleGarrison), never
+// more than the army limit, and the AI plans for those same sizes, so computer lords fill bigger castles too (and
+// take the men for them from their counties). Jen's Army size, while on, wins. Single player only.
 static const DWORD kCastleCap[5] = { 150, 200, 200, 400, 600 };
 #define CASTLE_CAP ((DWORD *)0x004d8a10)
 #define AI_CAP_READ 0x0049f28f
+#define GARRISON_MAX 10000
+enum { GAR_ORIGINAL, GAR_ARMY, GAR_OWN, GAR_MODES };
+static const char *const kGarKey[5] = { "PalisadeGarrison", "MotteGarrison", "KeepGarrison", "StoneCastleGarrison", "RoyalCastleGarrison" };
+static const int kGarSteps[] = { 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000 };
+#define GAR_STEPS ((int)(sizeof kGarSteps / sizeof *kGarSteps))
 static DWORD g_aiCap[5];
 static DWORD army_limit(void) { return *(const DWORD *)0x004a97c4; } // (the army size limit, 1500 in the game)
-static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE, g_jenGarrison;   // the switches: on / off are the game's own
+static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE;   // the switches: on / off are the game's own
+static int g_jenGarrison;   // Jen's: GAR_ORIGINAL or GAR_ARMY
+static BOOL g_garOwn;       // F9 > Castles: Own sizes (GAR_OWN)
+static int g_garMen[5] = { 150, 200, 200, 400, 600 }, g_garSel;   // own sizes; the kind the panel's row shows
 static int g_jenDoorIn = DOOR_IN, g_jenDoorOut = DOOR_OUT, g_jenWork = RECLAIM_WORK, g_jenMen = RECLAIM_MEN;
 enum { JC_FIELD, JC_PILLAGE, JC_DOOR, JC_RECLAIM, JC_GARRISON, JC_COUNT };
 static BOOL g_jcOk[JC_COUNT];   // its sites held the game's code at start-up
-static struct { BOOL fieldOff, pillageOff; int garrison, doorIn, doorOut, work, men; } g_jcNow; // what is in the code now (garrison: each castle's, 0 = the game's)
+static struct { BOOL fieldOff, pillageOff; int doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
+// The garrisons each kind holds for a mode, and where the AI's planning reads its sizes (for GAR_ARMY: g_aiCap)
+static DWORD garrison_want(int mode, DWORD lim, DWORD want[5])
+{
+	for (int k = 0; k < 5; k++) {
+		g_aiCap[k] = min(lim, kCastleCap[k]);
+		want[k] = mode == GAR_ARMY ? lim : mode == GAR_OWN ? min(lim, (DWORD)g_garMen[k]) : kCastleCap[k];
+	}
+	return mode == GAR_ARMY ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+}
 static BOOL code_put(DWORD at, const void *b, int n)
 {
 	DWORD old;
@@ -4960,7 +5035,8 @@ static void jen_castle_check(void)
 	g_jcOk[JC_RECLAIM] = reclaim_hold(RECLAIM_WORK, RECLAIM_MEN);
 	g_jcOk[JC_GARRISON] = memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0 && memcmp((const void *)AI_CAP_READ, "\x8B\x04\x85", 3) == 0 &&
 		*(const DWORD *)(AI_CAP_READ + 3) == (DWORD)CASTLE_CAP && *(const BYTE *)0x004a97c1 == 0x81 && army_limit() >= 50;
-	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE; g_jcNow.garrison = 0;
+	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE;
+	memcpy(g_jcNow.gar, kCastleCap, sizeof kCastleCap); g_jcNow.garRead = (DWORD)CASTLE_CAP;
 	g_jcNow.doorIn = DOOR_IN; g_jcNow.doorOut = DOOR_OUT; g_jcNow.work = RECLAIM_WORK; g_jcNow.men = RECLAIM_MEN;
 	static const char *const kWhat[JC_COUNT] = { "00449c79 (weather and fields)", "00466814 (pillaging)", "00483aeb (castle doors)",
 		"0044c15a (field reclaim)", "004d8a10 (castle garrisons)" };
@@ -5003,24 +5079,18 @@ static void jen_sync(void)
 		else logf_("field reclaim: failed: unexpected code");
 	}
 	// (by the army limit as it is now: a garrison follows a changed army size)
-	DWORD lim = army_limit(), cap = on && g_jenGarrison ? lim : 0;
-	if (g_jcOk[JC_GARRISON] && cap != (DWORD)g_jcNow.garrison) {
-		BOOL garrison = cap != 0;
-		DWORD want[5], was[5];
-		for (int k = 0; k < 5; k++) {
-			want[k] = garrison ? cap : kCastleCap[k];
-			was[k] = g_jcNow.garrison ? (DWORD)g_jcNow.garrison : kCastleCap[k];
-		}
-		DWORD readWas = g_jcNow.garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
-		BOOL ok = memcmp(CASTLE_CAP, was, sizeof was) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == readWas;
-		for (int k = 0; k < 5; k++) g_aiCap[k] = min(lim, kCastleCap[k]);
-		DWORD read = garrison ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
+	int mode = on && g_jenGarrison == GAR_ARMY ? GAR_ARMY : g_garOwn && !*(int *)0x00553030 ? GAR_OWN : GAR_ORIGINAL;   // (Jen's Army size wins)
+	DWORD want[5], read = garrison_want(mode, army_limit(), want);
+	if (g_jcOk[JC_GARRISON] && (memcmp(want, g_jcNow.gar, sizeof want) || read != g_jcNow.garRead)) {
+		BOOL ok = memcmp(CASTLE_CAP, g_jcNow.gar, sizeof want) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == g_jcNow.garRead;
 		ok = ok && code_put((DWORD)CASTLE_CAP, want, sizeof want) && code_put(AI_CAP_READ + 3, &read, 4);
 		g_jcOk[JC_GARRISON] = ok;
-		if (ok) g_jcNow.garrison = (int)cap;
+		if (ok) { memcpy(g_jcNow.gar, want, sizeof want); g_jcNow.garRead = read; }
 		if (!ok) logf_("castle garrisons: failed: unexpected code");
-		else if (garrison) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)cap,
+		else if (mode == GAR_ARMY) logf_("castle garrisons: %lu in every castle (the AI plans for %lu %lu %lu %lu %lu)", (unsigned long)want[0],
 			(unsigned long)g_aiCap[0], (unsigned long)g_aiCap[1], (unsigned long)g_aiCap[2], (unsigned long)g_aiCap[3], (unsigned long)g_aiCap[4]);
+		else if (mode == GAR_OWN) logf_("castle garrisons: own sizes %lu %lu %lu %lu %lu (the AI plans for the same)", (unsigned long)want[0],
+			(unsigned long)want[1], (unsigned long)want[2], (unsigned long)want[3], (unsigned long)want[4]);
 		else logf_("castle garrisons: the game's own (150 200 200 400 600)");
 	}
 }
@@ -5147,13 +5217,13 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
 	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
-	// and M_BSKEYS to M_MUARCH: the 1.8.0 battle settings (menu18_*); M_JEN_DESIGN + kind;
+	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
 static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LAST) || (i >= M_JEN_COST && i <= M_JEN_COST_LAST); }
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
@@ -5167,15 +5237,17 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_BATTLES 4
 #define TAB_BSCREEN 5
 #define TAB_MOVEMENT 6
-#define TAB_CONTROLS 7   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
-#define MODS_TAB0 8
-#define TAB_GAME 8
-#define TAB_ECONOMY 9
-#define TAB_BUILDINGS 10
-#define TAB_UNITS 11
-#define TAB_STATS 12
-#define TAB_COSTS 13
-#define TAB_FIXES 14
+#define TAB_CASTLES 7    // the garrison sizes (not Jen's: they work without his mods)
+#define TAB_CONTROLS 8   // Modern's controls, text only (no rows); shown while they are on (controls_tab_on)
+#define MODS_TAB0 9
+#define TAB_GAME 9
+#define TAB_ECONOMY 10
+#define TAB_BUILDINGS 11
+#define TAB_UNITS 12
+#define TAB_STATS 13
+#define TAB_COSTS 14
+#define TAB_FIXES 15
+#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5184,15 +5256,16 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
-	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
-	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
+	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
+	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
+	{ M_GARRISON, M_GKIND, M_GMEN, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -5201,6 +5274,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
+	{ M_DBG_25D, M_DBG_HG, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5283,10 +5357,10 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES;
+	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
-static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MUARCH); }   // (1.8.0's)
+static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
@@ -5339,6 +5413,9 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
+	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
+	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5352,9 +5429,21 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_JEN_GARRISON:
-		if (g_jenGarrison) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		if (g_jenGarrison == GAR_ARMY) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		else snprintf(v, n, "Original (150 to 600)%s", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
+	case M_GARRISON:
+		snprintf(v, n, "%s%s%s", g_garOwn ? "Own sizes" : "Original (150 to 600)",
+			g_garOwn && g_jenMods && g_jenGarrison == GAR_ARMY ? " (Jen's Army size wins)" : "", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		break;
+	case M_GKIND: snprintf(v, n, "%s", kCastleKind[g_garSel]); break;
+	case M_GMEN: {
+		int x = g_garMen[g_garSel];
+		snprintf(v, n, "%d%s%s%s", x, x == (int)kCastleCap[g_garSel] ? " (original)" : "",
+			!g_garOwn ? " (not in use)" : (DWORD)x > army_limit() ? " (held to the army size)" : "",
+			g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		break;
+	}
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", g_jenSpeed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", g_jenPlague == 2 ? "Off" : g_jenPlague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -5396,7 +5485,8 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5485,6 +5575,9 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
+	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
+	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -5497,7 +5590,13 @@ static void resound_sample(void)
 	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, 6); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
-	case M_JEN_GARRISON: g_jenGarrison = !g_jenGarrison; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
+	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
+	case M_GKIND: g_garSel = (g_garSel + 1) % 5; break;
+	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
+		g_garMen[g_garSel] = step_next(g_garMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_garMen[g_garSel]);
+		if (!g_garOwn) { g_garOwn = TRUE; ini_set("Game", "OwnGarrisons", 1); }
+		break;
 	case M_JEN_SPEED: g_jenSpeed = !g_jenSpeed; ini_set("Game", "UncappedSpeed", g_jenSpeed); break;
 	case M_JEN_PLAGUE: g_jenPlague = (g_jenPlague + 1) % 3; ini_set("Game", "BlackDeath", g_jenPlague); break;
 	case M_JEN_POP: g_jenPop = step_next(g_jenPop, kPopSteps, 9); ini_set("Game", "PopulationTarget", g_jenPop); break;
@@ -5516,7 +5615,7 @@ static void resound_sample(void)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if (i >= M_JEN) jen_sync();   // (in at once; the game's own in a multiplayer game)
+	if (i >= M_JEN || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -5531,7 +5630,7 @@ static void menu_reset_jen(void)
 	g_jenDoorOut = DOOR_OUT; ini_set("Game", "OuterDoor", DOOR_OUT);
 	g_jenWork = RECLAIM_WORK; ini_set("Game", "ReclaimWork", RECLAIM_WORK);
 	g_jenMen = RECLAIM_MEN; ini_set("Game", "ReclaimPerSeason", RECLAIM_MEN);
-	g_jenGarrison = FALSE; ini_set("Game", "GarrisonLimits", 0);
+	g_jenGarrison = GAR_ORIGINAL; ini_set("Game", "GarrisonLimits", GAR_ORIGINAL);
 	for (int k = 0; k < 5; k++) { g_jenDesign[k] = 0; WritePrivateProfileStringA("Game", kCdKey[k], "Original", g_iniPath); }
 	g_jenSpeed = 0; ini_set("Game", "UncappedSpeed", 0);
 	g_jenPlague = 0; ini_set("Game", "BlackDeath", 0);
@@ -5809,13 +5908,15 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
 			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
+			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
+			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -5939,6 +6040,11 @@ static BOOL gpu_drawing(void) { return g_gpuWanted && g_gpu.state >= 0 && g_scal
 static double gpu_ms(void) { return g_gpu.gpuMs; }
 #define REL(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
 static void gpu_teardown(int state);
+static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh);   // the battle light on the card (see bl_apply)
+static void bl_gpu_release(void);
+static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw);   // (the zoom on the card)
+static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
+static void tl_gpu_release(void);
 static void gpu_fail(const char *why, HRESULT hr)
 {
 	logf_("GPU drawing off (%s, %08lx): the CPU draws", why, (unsigned long)hr);
@@ -5949,6 +6055,8 @@ static void gpu_teardown(int state)
 {
 	g_gpu.state = state;
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
+	bl_gpu_release();
+	tl_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -6248,15 +6356,18 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 0, 1, &g_gpu.cb);
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
+	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
+	if (!sv) sv = g_gpu.srcV;
+	sv = tl_gpu(sv, src, sw, sh);   // [Experimental] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
 	int mode = g_upscaleCR;
 	tSub1 = perf_now();
 	if (mode == 2) { // FSR: EASU (Catmull-Rom when not enlarging) into a window-sized texture, RCAS onto the screen
 		if ((vw != g_gpu.midW || vh != g_gpu.midH) && !gpu_tex(&g_gpu.mid, &g_gpu.midV, &g_gpu.midR, vw, vh, FALSE)) { REL(bv); REL(back); gpu_fail("texture", 0); return FALSE; }
 		g_gpu.midW = vw; g_gpu.midH = vh;
-		gpu_pass(vh > sh ? GP_EASU : GP_CR, g_gpu.srcV, sw, sh, g_gpu.midR, 0, 0, vw, vh, 0);
+		gpu_pass(vh > sh ? GP_EASU : GP_CR, sv, sw, sh, g_gpu.midR, 0, 0, vw, vh, 0);
 		gpu_pass(GP_RCAS, g_gpu.midV, vw, vh, bv, v->left, v->top, vw, vh, g_rcasSharp >= 0 ? exp2f(-g_rcasSharp) : 0);
 	}
-	else gpu_pass(mode ? GP_CR : GP_BIL, g_gpu.srcV, sw, sh, bv, v->left, v->top, vw, vh, 0);
+	else gpu_pass(mode ? GP_CR : GP_BIL, sv, sw, sh, bv, v->left, v->top, vw, vh, 0);
 	tSub2 = perf_now();
 	BOOL note = bspeed_note_on();
 	if (g_statsOn || note) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
@@ -6667,6 +6778,12 @@ static void bt_double_job(int band, int me)
 // everything it does are unchanged: this is the picture only.
 static volatile int g_scrollTrace = 120;   // Timing=1: lines of "scroll trace" left
 static volatile LONG g_primaryView = -1;   // battle view (col + row * 256) of the frame last copied to the screen surface
+// The same, set in copy_rect while the copy holds g_lock, and read by the presenter in the lock with the frame it
+// takes (g_snapView): g_primaryView is set after the game's copy let go of the locks, so the presenter could take a
+// new frame with the old view, and the tilt's ground built from the view (the field beyond the frame, its heights and
+// light) stood a cell off the frame's own pixels for a picture: a split while scrolling.
+static volatile LONG g_copyView = -1;
+static LONG g_snapView = -1;
 static double g_ssRemSum, g_ssRemMax; static int g_ssSteps;   // smooth scroll: what was left at each step
 static volatile LONG g_ssSliding;   // the last battle picture was a sliding one (the next is due at once)
 // cur: the new picture; old1/old2: the pictures of the one and two views before (each a step away,
@@ -6866,6 +6983,7 @@ static const DWORD *wz_apply(const DWORD *src, int sw, int sh, int s, int mapW)
 		if (i > fh - 1) i = fh - 1;
 		yi[y] = i; yw[y] = (BYTE)min(255, (int)((f - i) * 256));
 	}
+	if (bl_wz_gpu(src, top, fw, fh, xi, xw, yi, yw)) return src;   // the card lights and zooms it (bl_gpu)
 	memcpy(out, src, (size_t)sw * top * 4);   // the bar above
 	g_wz = (wz_job){ src, out, sw, sh, top, fw, fh, xi, yi, xw, yw };
 	pool_run((sh + BT_BAND - 1) / BT_BAND, wz_rows_job);
@@ -6984,6 +7102,1688 @@ static void wz_pan_frame(int dc, int dr)
 	mark_dirty();
 }
 
+// ---------------------------------------------------------------------------------------------
+// Battle light (the 2.5D view, stage 1; [Experimental] Battle25D=1, off by default: a prototype for 1.9.0). Field battlefields are
+// flat in the game's data (every cell's height byte is 0), so the ground's shape comes from its
+// geography: it rolls up from the rivers and lakes, with a firm bank at the water, woods stand as a
+// canopy, bridges follow the banks they join. A sun for the campaign's season lights that shape, with soft cast
+// shadows, and the light multiplies the finished battle picture. Presentation only: nothing in the
+// game changes, so battles and multiplayer play as before. The zoomed-out battle view only (where the
+// picture is 1:1 with the game's pixels below the top bar).
+// The map is rebuilt on the game thread (h_battle_draw) whenever the field's tiles or the season change,
+// into the one of two buffers the presenter isn't using, then published.
+#define BL_R 8                       // light samples a cell (one per 4 x 4 game pixels, 8 x 8 HD pixels)
+#define BL_N (80 * BL_R)
+static DWORD *g_blBuf[2];            // per sample: light per channel, 128 = as drawn (0x00RRGGBB)
+static DWORD *volatile g_blMap;      // the presenter's; NULL: none yet
+static DWORD g_blSig;                // the field and season the map was built for
+static int g_blBuilt;
+
+static void bl_blur(float *a, float *t, int n)   // 3 x 3 box, edges clamped
+{
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		int x0 = max(0, x - 1), x1 = min(n - 1, x + 1);
+		t[y * n + x] = (a[y * n + x0] + a[y * n + x] + a[y * n + x1]) / 3;
+	}
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		int y0 = max(0, y - 1), y1 = min(n - 1, y + 1);
+		a[y * n + x] = (t[y0 * n + x] + t[y * n + x] + t[y1 * n + x]) / 3;
+	}
+}
+static void bl_box(float *a, float *t, int n, int r)   // (2r+1) x (2r+1) box, edges clamped
+{
+	for (int y = 0; y < n; y++) {
+		const float *row = a + y * n;
+		float sum = 0;
+		for (int k = -r; k <= r; k++) sum += row[max(0, min(n - 1, k))];
+		for (int x = 0; x < n; x++) {
+			t[y * n + x] = sum / (2 * r + 1);
+			sum += row[min(n - 1, x + r + 1)] - row[max(0, x - r)];
+		}
+	}
+	for (int x = 0; x < n; x++) {
+		float sum = 0;
+		for (int k = -r; k <= r; k++) sum += t[max(0, min(n - 1, k)) * n + x];
+		for (int y = 0; y < n; y++) {
+			a[y * n + x] = sum / (2 * r + 1);
+			sum += t[min(n - 1, y + r + 1) * n + x] - t[max(0, y - r) * n + x];
+		}
+	}
+}
+// Two-pass chamfer distance (in samples) to the nearest cell where `in` is set.
+static void bl_dist(const BYTE *in, float *d, int n)
+{
+	const float D1 = 1.0f, D2 = 1.4142f, BIG = 1e6f;
+	for (int i = 0; i < n * n; i++) d[i] = in[i] ? 0 : BIG;
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		float v = d[y * n + x];
+		if (x > 0) v = min(v, d[y * n + x - 1] + D1);
+		if (y > 0) {
+			v = min(v, d[(y - 1) * n + x] + D1);
+			if (x > 0) v = min(v, d[(y - 1) * n + x - 1] + D2);
+			if (x < n - 1) v = min(v, d[(y - 1) * n + x + 1] + D2);
+		}
+		d[y * n + x] = v;
+	}
+	for (int y = n - 1; y >= 0; y--) for (int x = n - 1; x >= 0; x--) {
+		float v = d[y * n + x];
+		if (x < n - 1) v = min(v, d[y * n + x + 1] + D1);
+		if (y < n - 1) {
+			v = min(v, d[(y + 1) * n + x] + D1);
+			if (x < n - 1) v = min(v, d[(y + 1) * n + x + 1] + D2);
+			if (x > 0) v = min(v, d[(y + 1) * n + x - 1] + D2);
+		}
+		d[y * n + x] = v;
+	}
+}
+static float bl_hash(int x, int y, DWORD seed)   // -1 .. 1
+{
+	DWORD h = (DWORD)x * 374761393u + (DWORD)y * 668265263u + seed * 2246822519u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return ((h ^ (h >> 16)) & 0xffff) / 32767.5f - 1;
+}
+// Smooth noise over the field, one random value every `cell` samples, eased between them.
+static float bl_noise(float x, float y, float cell, DWORD seed)
+{
+	x /= cell; y /= cell;
+	int ix = (int)floorf(x), iy = (int)floorf(y);
+	float fx = x - ix, fy = y - iy;
+	fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+	float a = bl_hash(ix, iy, seed), b = bl_hash(ix + 1, iy, seed), c = bl_hash(ix, iy + 1, seed), d = bl_hash(ix + 1, iy + 1, seed);
+	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+// bl_build's heights and cast shadows, by bands of rows on several threads (each sample is worked out on
+// its own, so the map is the same as one thread makes): a field's build held the game up for 100-350 ms.
+// A bridge's road (in samples): the bridge's middle, the way it spans, half its span and half its width.
+typedef struct { float cx, cy, ax, ay, half, wid; } BlRoad;
+static struct { const float *dst, *dwk, *ext, *wd, *rk, *fn; const BYTE *msk, *mot; float *hgt, *lit; const BlRoad *road; int nRoad; DWORD seed; float stx, sty, rise, top; int pass; volatile LONG next; } g_blp;
+// How much of a road's valley a sample is in (0..1): the road runs on from both ends of each bridge, winding
+// a little, and fades out inland (the maps draw no roads; a bridge is where one crosses).
+static float bl_road(float x, float y)
+{
+	float r = 0;
+	for (int k = 0; k < g_blp.nRoad; k++) {
+		const BlRoad *b = &g_blp.road[k];
+		float dx = x - b->cx, dy = y - b->cy, t = dx * b->ax + dy * b->ay, q = dy * b->ax - dx * b->ay;
+		q += 2.5f * BL_R * bl_noise(t, 97.0f * k, 9.0f * BL_R, g_blp.seed + 5);
+		float sg = b->wid + 1.5f * BL_R, along = max(0.0f, fabsf(t) - b->half);
+		r = max(r, expf(-q * q / (2 * sg * sg)) * expf(-along / (16.0f * BL_R)));
+	}
+	return r;
+}
+static void bl_band(int y0, int y1)
+{
+	const int n = BL_N;
+	for (int sy = y0; sy < y1; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx;
+		if (g_blp.pass == 0) {   // the height: the field's geography (no hills under or beside a siege's works)
+			float x = (float)sx, y = (float)sy, dc = g_blp.dst[i] / BL_R;   // cells from the water
+			DWORD s = g_blp.seed;
+			// hills of uneven sizes and shapes: noise at three scales, the larger two on a warped field. The large one is
+			// folded at its zero line, so the low ground runs on in winding valleys (as water drains), not in closed pits
+			float wx = x + 6.0f * BL_R * bl_noise(x, y, 17.0f * BL_R, s + 11), wy = y + 6.0f * BL_R * bl_noise(x, y, 17.0f * BL_R, s + 12);
+			float n1 = bl_noise(wx, wy, 18.0f * BL_R, s);
+			float relief = max(0.0f, 230.0f * sqrtf(n1 * n1 + 0.004f) - 10.0f + 45.0f * bl_noise(wx, wy, 7.0f * BL_R, s + 1)
+				+ 14.0f * bl_noise(x, y, 3.5f * BL_R, s + 2));
+			// woods stand on hills, rocks on high ground, fenced fields lie flatter
+			float land = relief * (1 - 0.5f * g_blp.fn[i]) + 100.0f * g_blp.wd[i] + 50.0f * g_blp.rk[i];
+			land *= min(1.0f, g_blp.dwk[i] / (3.0f * BL_R));
+			land = (land + 40.0f) * (1 - 0.65f * bl_road(x, y));   // a road keeps to the valley
+			// the valley: the ground falls to the water over 3 to 13 cells, a bluff in one place, a wide
+			// floodplain in another, below a short firm bank
+			float span = 3.0f + 10.0f * (0.5f + 0.5f * bl_noise(x, y, 15.0f * BL_R, s + 3));
+			float h = 22.0f * (1 - expf(-dc / 0.8f)) + land * (1 - expf(-dc / span));
+			g_blp.hgt[i] = g_blp.msk[i] ? -6.0f : g_blp.mot[i] & 1 ? h - 16.0f : h;
+			continue;
+		}
+		const float *hgt = g_blp.hgt, *ext = g_blp.ext;   // the cast shadow: toward the sun
+		float v = 1, h0 = hgt[i] + ext[i];
+		for (int k = 1; k <= 40 && v > 0; k++) {   // (a ray that is fully shaded, or above all the ground, can't change)
+			float r = h0 + g_blp.rise * k;
+			if (r >= g_blp.top) break;
+			int x = (int)(sx + g_blp.stx * k + 0.5f), y = (int)(sy + g_blp.sty * k + 0.5f);
+			x = max(0, min(n - 1, x)); y = max(0, min(n - 1, y));
+			float o = 1 - (hgt[y * n + x] + ext[y * n + x] - r) / 6;
+			if (o < v) v = max(0.0f, o);
+		}
+		g_blp.lit[i] = v;
+	}
+}
+static DWORD WINAPI bl_band_worker(void *p)
+{
+	(void)p;
+	for (LONG b; (b = InterlockedIncrement(&g_blp.next) - 1) * 16 < BL_N; ) bl_band(b * 16, min(BL_N, (int)b * 16 + 16));
+	return 0;
+}
+static void bl_bands(int pass)
+{
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	int nt = max(0, min(7, (int)si.dwNumberOfProcessors - 1)), got = 0;
+	HANDLE th[7];
+	g_blp.pass = pass; g_blp.next = 0;
+	MemoryBarrier();
+	for (int i = 0; i < nt; i++) if ((th[got] = CreateThread(NULL, 0, bl_band_worker, NULL, 0, NULL))) got++;
+	bl_band_worker(NULL);   // (this thread too; alone if no thread starts)
+	if (got) WaitForMultipleObjects(got, th, TRUE, INFINITE);
+	for (int i = 0; i < got; i++) CloseHandle(th[i]);
+}
+static int g_battleLog;   // (set from the ini further down: BattleLog=2 also saves the field's light, bl_dump)
+// BattleLog=2: the whole field at one pixel a sample as lords2hd-battle-light.bmp, lit | as drawn (the HD
+// tiles' average colours), to judge the light on every part of a field without scrolling.
+static void bl_dump(const DWORD *col, const DWORD *light, const float *hgt, int n)
+{
+	char path[MAX_PATH];
+	snprintf(path, sizeof path, "%s\\lords2hd-battle-light.bmp", g_gameDir);
+	FILE *o = fopen(path, "wb");
+	DWORD *row = malloc(3 * n * 4);
+	if (!o || !row) { if (o) fclose(o); free(row); return; }
+	BITMAPFILEHEADER fh = { 0x4d42, sizeof fh + sizeof(BITMAPINFOHEADER) + 3 * n * n * 4, 0, 0, sizeof fh + sizeof(BITMAPINFOHEADER) };
+	BITMAPINFOHEADER ih = { sizeof ih, 3 * n, -n, 1, 32, BI_RGB };
+	fwrite(&fh, sizeof fh, 1, o); fwrite(&ih, sizeof ih, 1, o);
+	for (int y = 0; y < n; y++) {
+		for (int x = 0; x < n; x++) {
+			DWORD c = col[y * n + x], m = light[y * n + x], v = 0;
+			for (int sh = 16; sh >= 0; sh -= 8) v = (v << 8) | (DWORD)min(255u, (((c >> sh) & 255) * ((m >> sh) & 255)) >> 7);
+			// the heights: dark low, light high, a line every 20 (blue under water)
+			float h = hgt[y * n + x], hx = x + 1 < n ? hgt[y * n + x + 1] : h, hy = y + 1 < n ? hgt[(y + 1) * n + x] : h;
+			int g = max(0, min(255, (int)(30 + h * 0.8f))), line = (int)floorf(h / 20) != (int)floorf(hx / 20) || (int)floorf(h / 20) != (int)floorf(hy / 20);
+			if (line) g = g * 3 / 5;
+			row[x] = v; row[n + x] = c; row[2 * n + x] = h < 0 ? 0x203060u : (DWORD)g * 0x010101u;
+		}
+		fwrite(row, 4, 3 * n, o);
+	}
+	fclose(o); free(row);
+}
+// High ground (h_arrow_step): the ground's height in each cell (its samples' average, under the woods' canopy)
+static float g_hgCell[6400];
+static BOOL g_hgBuilt;   // g_hgCell holds the field bl_build last built
+static BOOL g_hgValid;   // ... and that is this battle's field (bl_check; battle_reset clears it)
+static BOOL g_highGround;      // [Experimental] Battle25DHighGround (F10, Experimental) with Battle25D, this battle
+static int g_hgSteps[2];       // flight steps run weaker, stronger in this battle (the battle log)
+static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot);
+static void bl_build(int season)
+{
+	g_hgBuilt = FALSE;
+	const int n = BL_N, nn = BL_N * BL_N;
+	const BYTE *cells = (const BYTE *)0x005440e0;   // 80 x 80 cells of 8 bytes; +3 the ground's frame (t32_bat1)
+	// the field's HD tiles (the sets bound to the ground's two sheets: a cell's byte +2 & 0x1c picks
+	// 0x004e5d78 at 0, 0x004e6560 at 4, as FUN_004bcbdc draws): which pixels are water, how dark
+	// The frame numbers below (woods, bridges, water, stones) are t32_bat1's, the field maps' sheet; a
+	// siege draws its castle's sheets (t32_wod1/2, t32_stn1/2), where those numbers are walls and gates.
+	const BYTE *datas[2] = { NULL, NULL };
+	BOOL bat = FALSE;
+	for (int k = 0; k < 2; k++) {
+		const BYTE *sheet = *(BYTE **)(k ? 0x004e6560 : 0x004e5d78);
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (sheet && g_spriteSets[i].buf == sheet) {
+			datas[k] = g_spriteSets[i].data;
+			if (!k) bat = _strnicmp(g_spriteSets[i].name, "t32_bat", 7) == 0;
+			break;
+		}
+		if (!k && !sheet) bat = TRUE;   // (not loaded yet: as before)
+	}
+	const BYTE *data = datas[0];
+	DWORD *col = g_battleLog >= 2 ? malloc(nn * sizeof(DWORD)) : NULL;   // (bl_dump)
+	float *wat = malloc(nn * sizeof(float)), *lum = malloc(nn * sizeof(float)), *hgt = malloc(nn * sizeof(float));
+	float *dst = malloc(nn * sizeof(float)), *tmp = malloc(nn * sizeof(float)), *lit = malloc(nn * sizeof(float));
+	float *ext = malloc(nn * sizeof(float));   // what stands on the ground and only casts shadows: stones, walls, part of the woods
+	float *wd = malloc(nn * sizeof(float)), *rk = malloc(nn * sizeof(float)), *fn = malloc(nn * sizeof(float));   // woods, rocks, fields nearby
+	BYTE *msk = malloc(nn), *brg = malloc(nn), *mot = malloc(nn);
+	int slot = g_blBuilt & 1;
+	if (!g_blBuf[slot]) g_blBuf[slot] = malloc(nn * sizeof(DWORD));
+	DWORD *out = g_blBuf[slot];
+	if (!wat || !lum || !hgt || !dst || !tmp || !lit || !ext || !wd || !rk || !fn || !msk || !brg || !mot || !out) goto done;
+	double t0 = perf_now();
+	// each ground frame's 8 x 8 samples, worked out once per sheet (the field repeats a few dozen frames over its 6400 cells)
+	static float fWat[512][BL_R * BL_R], fLum[512][BL_R * BL_R];
+	static BYTE fSt[512][BL_R * BL_R];
+	static DWORD fCol[512][BL_R * BL_R];
+	BYTE fDone[512] = { 0 };
+	int nStone = 0, nWall = 0;
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		const BYTE *cell = cells + ((sy / BL_R) * 80 + sx / BL_R) * 8;
+		int f = cell[3], sel = (cell[2] & 0x1c) == 4, k = sel || !bat, i = sy * n + sx, j = (sy % BL_R) * BL_R + sx % BL_R, fi = sel * 256 + f;
+		brg[i] = !k && f >= 0x8c && f <= 0x9f;
+		mot[i] = (cell[1] & 0x20 ? 1 : 0) | (cell[4] ? 2 : 0);            // a siege's moat (1) and works (2)
+		BOOL stone = !k && ((f >= 0x20 && f <= 0x3f) || f == 0x7c);       // t32_bat1's rocks and boulders (as seen on the field maps)
+		if (!fDone[fi]) {
+			fDone[fi] = 1;
+			const BYTE *d = datas[sel], *fr = NULL;
+			if (d && f < *(const int *)d && ((const int *)d)[1 + f]) {
+				fr = d + ((const int *)d)[1 + f];
+				if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) fr = NULL;
+			}
+			for (int q = 0; q < BL_R * BL_R; q++) {
+				int w = 0, l = 0, cr = 0, cg = 0, cb = 0, st = 0;
+				if (fr) {   // the 8 x 8 HD pixels of this sample
+					const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
+					int ox = (q % BL_R) * 8, oy = (q / BL_R) * 8;
+					for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+						DWORD p = hd[(oy + y) * 64 + ox + x];
+						int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+						int lp = (77 * r + 150 * g + 29 * b) >> 8, mx = max(r, max(g, b)), mn = min(r, min(g, b));
+						w += b > r + 30 && g > r + 20;   // the water tiles' teal
+						l += lp;
+						st += (mx - mn < 40 && lp > 45) || (r > g + 15 && lp > 35);   // a stone's grey or brown, not the grass
+						cr += r; cg += g; cb += b;
+					}
+					fWat[fi][q] = w / 64.0f; fLum[fi][q] = l / 64.0f / 255;
+				}
+				else { fWat[fi][q] = !k && f >= 0xa0 && f <= 0xa7; fLum[fi][q] = 0.2f; cr = cg = cb = 64 * 51; st = stone ? 32 : 0; }   // (no HD tiles: the water frames)
+				fSt[fi][q] = (BYTE)st;
+				fCol[fi][q] = (DWORD)(cr / 64) << 16 | (DWORD)(cg / 64) << 8 | (DWORD)(cb / 64);
+			}
+		}
+		int st = fSt[fi][j];
+		wat[i] = fWat[fi][j]; lum[i] = fLum[fi][j];
+		// stones stand up to 13 game pixels (their shadows reach past the ones painted in); a siege's levels (byte +4: the walk 1, walls 2, towers 3-4) 7 a level
+		// (the castle art has its towers' shadows painted in: more would darken them twice)
+		ext[i] = (stone ? 26.0f * st / 64 : 0) + (cell[4] >= 1 && cell[4] <= 4 ? 14.0f * cell[4] : 0);
+		nStone += stone && st >= 16; nWall += cell[4] != 0;
+		if (col) col[i] = fCol[fi][j];
+	}
+	for (int i = 0; i < nn; i++) msk[i] = wat[i] >= 0.5f && !brg[i] && !(mot[i] & 1);   // (the moat is dug, the ground doesn't roll down to it)
+	bl_dist(msk, dst, n);
+	// the banks from a smoothed distance: one that follows the cells' steps puts a comb of
+	// light and shade on every diagonal shore (the water itself stays where it is drawn)
+	memcpy(lit, dst, nn * sizeof(float));
+	bl_box(lit, tmp, n, BL_R / 2); bl_box(lit, tmp, n, BL_R / 2);
+	for (int i = 0; i < nn; i++) brg[i] = mot[i] != 0;   // a siege's works: no hills under or beside them
+	bl_dist(brg, wat, n);
+	DWORD seed = 7;
+	for (int i = 0; i < 6400; i++) {   // (not from the castle's cells: a wall that falls doesn't move the hills)
+		const BYTE *c = cells + i * 8;
+		if (!c[4] && !(c[1] & 0x20)) seed = seed * 31 + c[3];
+	}
+	// what the ground's shape follows (the field sheet's frames only): woods (bushes and scrub count less), rocks and
+	// fenced fields, each spread over its surroundings; and the bridges, where the roads cross
+	BYTE cw[6400], cr[6400], cf[6400], cbr[6400];
+	for (int c = 0; c < 6400; c++) {
+		const BYTE *e = cells + c * 8;
+		int f = e[3], fld = bat && (e[2] & 0x1c) != 4;
+		cw[c] = !fld ? 0 : f >= 0x40 && f <= 0x7b ? 10 : f >= 0x7d && f <= 0x8b ? 4 : (f >= 0x10 && f <= 0x1f) || f >= 0xf9 ? 3 : 0;
+		cr[c] = fld && ((f >= 0x20 && f <= 0x3f) || f == 0x7c);
+		cf[c] = fld && f >= 0xe6 && f <= 0xf8;
+		cbr[c] = fld && f >= 0x8c && f <= 0x9f;
+	}
+	for (int i = 0; i < nn; i++) { int c = (i / n / BL_R) * 80 + (i % n) / BL_R; wd[i] = cw[c] / 10.0f; rk[i] = cr[c]; fn[i] = cf[c]; }
+	bl_box(wd, tmp, n, 3 * BL_R); bl_box(wd, tmp, n, 3 * BL_R);
+	bl_box(rk, tmp, n, 2 * BL_R); bl_box(rk, tmp, n, 2 * BL_R);
+	bl_box(fn, tmp, n, 4 * BL_R); bl_box(fn, tmp, n, 4 * BL_R);
+	for (int i = 0; i < nn; i++) { wd[i] = min(1.0f, 1.6f * wd[i]); rk[i] = min(1.0f, 2 * rk[i]); fn[i] = min(1.0f, 2 * fn[i]); }
+	BlRoad road[16];
+	int nRoad = 0;
+	for (int c0 = 0; c0 < 6400; c0++) if (cbr[c0] == 1 && nRoad < 16) {   // each bridge: its cells (flood fill), their box
+		int st[6400], sp = 0, x0 = 80, y0 = 80, x1 = -1, y1 = -1;
+		st[sp++] = c0; cbr[c0] = 2;
+		while (sp) {
+			int c = st[--sp], x = c % 80, y = c / 80;
+			x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y);
+			static const int dx4[4] = { 1, -1, 0, 0 }, dy4[4] = { 0, 0, 1, -1 };
+			for (int d = 0; d < 4; d++) {
+				int xx = x + dx4[d], yy = y + dy4[d];
+				if (xx >= 0 && xx < 80 && yy >= 0 && yy < 80 && cbr[yy * 80 + xx] == 1) { cbr[yy * 80 + xx] = 2; st[sp++] = yy * 80 + xx; }
+			}
+		}
+		int w = x1 - x0 + 1, h = y1 - y0 + 1;   // (a bridge is longer across the water than it is wide)
+		BlRoad *b = &road[nRoad++];
+		b->cx = (x0 + x1 + 1) * 0.5f * BL_R; b->cy = (y0 + y1 + 1) * 0.5f * BL_R;
+		b->ax = h >= w ? 0.0f : 1.0f; b->ay = h >= w ? 1.0f : 0.0f;
+		b->half = max(w, h) * 0.5f * BL_R; b->wid = min(w, h) * 0.5f * BL_R;
+	}
+	// the heights (bl_band): from the smoothed distance to the water (lit) and to a siege's works (wat)
+	g_blp.dst = lit; g_blp.dwk = wat; g_blp.ext = ext; g_blp.msk = msk; g_blp.mot = mot; g_blp.hgt = hgt; g_blp.lit = lit; g_blp.seed = seed;
+	g_blp.wd = wd; g_blp.rk = rk; g_blp.fn = fn; g_blp.road = road; g_blp.nRoad = nRoad;
+	bl_bands(0);
+	bl_blur(hgt, lit, n);
+	for (int c = 0; c < 6400; c++) {   // (for the high ground rule)
+		float sum = 0;
+		for (int q = 0; q < BL_R * BL_R; q++) sum += hgt[((c / 80) * BL_R + q / BL_R) * n + (c % 80) * BL_R + q % BL_R];
+		g_hgCell[c] = sum / (BL_R * BL_R);
+	}
+	g_hgBuilt = TRUE;
+	bl_box(hgt, lit, n, 7); bl_box(hgt, lit, n, 7); bl_box(hgt, lit, n, 7);   // the picture's ground smoother still (the rule keeps the heights above): no creases in the light
+	// the woods: dark, in or beside a wood's cells (grass is about 0.20, the woods about 0.07)
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx, cx = sx / BL_R, cy = sy / BL_R, wood = 0;
+		for (int dy = -1; dy <= 1 && !wood; dy++) for (int dx = -1; dx <= 1; dx++) {
+			int x = cx + dx, y = cy + dy;
+			if (x >= 0 && x < 80 && y >= 0 && y < 80) { const BYTE *c = cells + (y * 80 + x) * 8; if (bat && (c[2] & 0x1c) != 4 && c[3] >= 0x40 && c[3] <= 0x7b) { wood = 1; break; } }
+		}
+		tmp[i] = wood && !msk[i] && ext[i] == 0 && lum[i] < 0.13f ? 1.0f : 0.0f;
+		if (msk[i]) hgt[i] = -6.0f;
+	}
+	bl_blur(tmp, lit, n);
+	for (int i = 0; i < nn; i++) {   // the canopy: its full height for the shadows it casts, some of it for its shape
+		float c = tmp[i] * (34.0f + 9.0f * bl_hash(i % n, i / n, seed));
+		hgt[i] += 0.4f * c; ext[i] += 0.6f * c;
+	}
+	// the sun: direction the light comes from (x right, y down, up), its colour and the sky's
+	static const float kSun[4][9] = {
+		{ -0.50f, -0.50f, 0.65f, 1.00f, 0.98f, 0.90f, 0.56f, 0.64f, 0.74f },   // spring
+		{ -0.55f, -0.45f, 0.70f, 1.00f, 0.96f, 0.86f, 0.55f, 0.62f, 0.75f },   // summer
+		{ -0.70f, -0.30f, 0.45f, 1.00f, 0.84f, 0.62f, 0.50f, 0.52f, 0.62f },   // autumn
+		{ -0.60f, -0.55f, 0.35f, 0.90f, 0.92f, 1.00f, 0.60f, 0.66f, 0.78f },   // winter
+	};
+	const float *S = kSun[season >= 1 && season <= 4 ? season - 1 : 1];
+	float ll = sqrtf(S[0] * S[0] + S[1] * S[1] + S[2] * S[2]), Lx = S[0] / ll, Ly = S[1] / ll, Lz = S[2] / ll;
+	float hl = sqrtf(Lx * Lx + Ly * Ly), stx = Lx / hl, sty = Ly / hl, rise = Lz / hl * 8;   // (8 HD pixels a sample)
+	float top = hgt[0] + ext[0];   // (the highest ground plus what stands on it: a ray above it can't be shaded)
+	for (int i = 1; i < nn; i++) top = max(top, hgt[i] + ext[i]);
+	g_blp.stx = stx; g_blp.sty = sty; g_blp.rise = rise; g_blp.top = top;
+	bl_bands(1);   // the cast shadows into lit (bl_band)
+	bl_box(lit, tmp, n, 5); bl_box(lit, tmp, n, 5); bl_box(lit, tmp, n, 5);   // soft edges (about 24 game pixels): a hill's shadow doesn't end in a hard line
+	for (int i = 0; i < nn; i++) brg[i] = !msk[i];
+	bl_dist(brg, dst, n);                                              // in the water: samples to the land
+	// The season's cast over everything (the light above is as drawn on flat ground in the sun, so
+	// the sun's colour alone only tints the shade): autumn warmer, winter colder and dimmer. A multiply
+	// can't take the green out of the grass, so winter stays a cold summer until it has its own art.
+	static const float kTint[4][3] = { { 1.00f, 1.01f, 0.97f }, { 1.00f, 1.00f, 1.00f }, { 1.08f, 0.96f, 0.80f }, { 0.82f, 0.88f, 1.06f } };
+	const float *T = kTint[season >= 1 && season <= 4 ? season - 1 : 1];
+	float ref[3];
+	for (int c = 0; c < 3; c++) ref[c] = (0.70f * S[6 + c] + Lz * S[3 + c] * 0.85f) / T[c];   // flat ground in sun: as drawn (and tinted)
+	for (int sy = 0; sy < n; sy++) for (int sx = 0; sx < n; sx++) {
+		int i = sy * n + sx, xm = max(0, sx - 1), xp = min(n - 1, sx + 1), ym = max(0, sy - 1), yp = min(n - 1, sy + 1);
+		float gx = (hgt[sy * n + xp] - hgt[sy * n + xm]) / (2 * 8) * 1.6f, gy = (hgt[yp * n + sx] - hgt[ym * n + sx]) / (2 * 8) * 1.6f;
+		float nl = sqrtf(gx * gx + gy * gy + 1), nx = -gx / nl, ny = -gy / nl, nz = 1 / nl;
+		float lam = max(0.0f, nx * Lx + ny * Ly + nz * Lz) * lit[i], amb = 0.55f + 0.15f * nz;
+		float water = msk[i] ? 0.94f - 0.12f * min(1.0f, dst[i] / (3.0f * BL_R)) : 1.0f;
+		DWORD m = 0;
+		for (int c = 0; c < 3; c++) {
+			float v = (amb * S[6 + c] + lam * S[3 + c] * 0.85f) / ref[c] * water;
+			int q = (int)(v * 128 + 0.5f);
+			m = (m << 8) | (DWORD)max(0, min(255, q));
+		}
+		out[i] = m;
+	}
+	tl_keep(hgt, out, data, slot);   // [Experimental] Battle25DTilt: the heights and the ground's tiles for the tilted view
+	MemoryBarrier();
+	g_blMap = out;
+	g_blBuilt++;
+	DWORD mh = 2166136261u;   // (the map's fingerprint, for comparing builds)
+	for (int i = 0; i < nn; i++) mh = (mh ^ out[i]) * 16777619u;
+	logf_("battle light: built for season %d in %.0f ms (%s, %s; %d samples of stones, %d of a castle, %d bridges; map %08lx)", season, perf_now() - t0,
+		data ? "HD tiles" : "no HD tiles: water by frame", bat ? "the field sheet" : "a castle's sheets", nStone, nWall, nRoad, (unsigned long)mh);
+	if (col) bl_dump(col, out, hgt, n);
+done:
+	free(col); free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(ext); free(wd); free(rk); free(fn); free(msk); free(brg); free(mot);
+}
+// On the game thread, each battlefield draw: a new field (or season) gets its map.
+static void bl_check(void)
+{
+	if (*(int *)0x0053e8fc) {   // a siege: the 2.5D ground is for field battles only for now (sieges later; the user's call)
+		g_battleLight = g_tilt = g_highGround = g_hgValid = FALSE;
+		return;
+	}
+	if (!g_battleLight || !battle_zoom_on()) return;
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	int season = g_blSeason >= 1 && g_blSeason <= 4 ? g_blSeason : *(const int *)0x0057c934;
+	DWORD sig = 2166136261u ^ (DWORD)season;
+	for (int i = 0; i < 6400; i++) {
+		const BYTE *c = cells + i * 8;
+		sig = (sig ^ c[3]) * 16777619u;
+		sig = (sig ^ (c[4] | (c[1] & 0x20) << 3 | (c[2] & 0x1c) << 8)) * 16777619u;
+	}
+	if (sig == g_blSig && g_blMap) { g_hgValid = g_hgBuilt; return; }
+	g_blSig = sig;
+	bl_build(season);
+	g_hgValid = g_hgBuilt;
+}
+// The light over the finished picture: rows of the field, s = the picture's pixels a game pixel.
+static struct { const DWORD *map; DWORD *px; int w, s, top, rows, cols; float tx0, tdx, ty0, tdy; } g_bla;
+static RECT g_blMenu;   // an open drop-down in the picture being lit (bl_apply): left as drawn
+static void bl_rows_job(int band, int me)
+{
+	(void)me;
+	int y0 = g_bla.top + band * BT_BAND, y1 = min(g_bla.rows, y0 + BT_BAND);
+	int mrow[BL_N * 3];   // one row of light, lerped between two sample rows
+	for (int y = y0; y < y1; y++) {
+		float ty = g_bla.ty0 + g_bla.tdy * y;
+		int iy = (int)floorf(ty), wy = (int)((ty - iy) * 256);
+		int ra = max(0, min(BL_N - 1, iy)), rb = max(0, min(BL_N - 1, iy + 1));
+		const DWORD *a = g_bla.map + ra * BL_N, *b = g_bla.map + rb * BL_N;
+		for (int x = 0; x < BL_N; x++)
+			for (int c = 0; c < 3; c++) {
+				int sh = 16 - 8 * c, va = (a[x] >> sh) & 255, vb = (b[x] >> sh) & 255;
+				mrow[x * 3 + c] = va * 256 + (vb - va) * wy;   // 8.8
+			}
+		DWORD *p = g_bla.px + (size_t)y * g_bla.w;
+		BOOL inM = y >= g_blMenu.top && y < g_blMenu.bottom; int m0 = inM ? g_blMenu.left : 0, m1 = inM ? g_blMenu.right : 0;   // an open drop-down: as drawn
+		// x in samples as 16.16 fixed point (offset by 2 samples so it stays positive at the left edge)
+		int fx = (int)((g_bla.tx0 + 2) * 65536), fd = (int)(g_bla.tdx * 65536);
+		for (int x = 0; x < g_bla.cols; x++, fx += fd) {
+			if (x >= m0 && x < m1) continue;
+			int ix = (fx >> 16) - 2, wx = (fx >> 8) & 255;
+			int ca = (ix < 0 ? 0 : ix > BL_N - 1 ? BL_N - 1 : ix) * 3, cb = (ix + 1 < 0 ? 0 : ix + 1 > BL_N - 1 ? BL_N - 1 : ix + 1) * 3;
+			DWORD v = p[x];
+			int mr = mrow[ca] + (((mrow[cb] - mrow[ca]) * wx) >> 8);           // 8.8, 128.0 = as drawn
+			int mg = mrow[ca + 1] + (((mrow[cb + 1] - mrow[ca + 1]) * wx) >> 8);
+			int mb = mrow[ca + 2] + (((mrow[cb + 2] - mrow[ca + 2]) * wx) >> 8);
+			int r = (int)(((v >> 16) & 255) * mr) >> 15, g = (int)(((v >> 8) & 255) * mg) >> 15, b = (int)((v & 255) * mb) >> 15;
+			p[x] = (DWORD)(r > 255 ? 255 : r) << 16 | (DWORD)(g > 255 ? 255 : g) << 8 | (DWORD)(b > 255 ? 255 : b);
+		}
+	}
+}
+// The light on the graphics card: with the GPU drawing, bl_apply only notes the picture and its
+// mapping, and gpu_present lights it in a pass of its own (the uploaded picture into a source-sized
+// texture, which the upscaling then reads), the same sums as bl_rows_job to the last bit. A sliding
+// picture (smooth scroll) is lit in place: its world sits ox, oy further on. Zoomed in with the wheel,
+// wz_apply still works out which source pixels each shown one blends (its tables) but leaves the
+// blending to the card, after the light, the same sums as wz_rows_job. A picture kept for a shot or a
+// burst (they save the CPU's picture) and anything the card fails at keep the light on the CPU.
+static volatile LONG g_burstWant;   // (burst_frame's)
+static struct {
+	const DWORD *pic;                // the picture bl_apply left for the card (NULL: none this time)
+	const DWORD *map; int built;     // its light map
+	int top, cols, fx0, fd, fy0, fdy; // the lit rows (from top) and columns (below cols); samples in 16.16 from 2 samples left and up
+	BOOL zoom; int zTop, zW, zH;     // wz_apply's zoom for it: field rows from zTop, zW x zH; zTab: source index << 8 | weight,
+	UINT *zTab; int zCap;            // zW columns, then zH rows
+	BOOL failed, said;               // failed: the CPU lights for the rest of the session
+	ID3D11ShaderResourceView *last;  // what the last picture shown was read from (repeats; NULL: as uploaded)
+	ID3D11PixelShader *ps, *psZ; ID3D11Buffer *cb;
+	ID3D11Texture2D *mapT; ID3D11ShaderResourceView *mapV; const DWORD *upMap; int upBuilt;
+	ID3D11Texture2D *lit; ID3D11ShaderResourceView *litV; ID3D11RenderTargetView *litR; int litW, litH;
+	ID3D11Texture2D *zm; ID3D11ShaderResourceView *zmV; ID3D11RenderTargetView *zmR;
+	ID3D11Texture2D *tabT; ID3D11ShaderResourceView *tabV; int tabW;
+} g_blg;
+static const char kBlShader[] =
+"Texture2D<float4> T : register(t0);\n"   // the picture
+"Texture2D<float4> M : register(t1);\n"   // the light map, 640 x 640 (BL_N)
+"Texture2D<uint> Z : register(t2);\n"     // the zoom's tables: row 0 the columns, row 1 the rows (source index << 8 | weight)
+"cbuffer L : register(b1) { int4 P; int4 Q; int4 W; int4 N; };\n"   // P: top row, columns, x0, dx; Q: ox, oy, y0, dy (samples in 16.16,
+"int3 i8(float3 c) { return int3(round(c * 255)); }\n"      // 2 samples on); W: the zoom's top row, field width, height
+"float4 lit(float4 pos : SV_Position) : SV_Target {\n"
+"  int2 q = int2(pos.xy); float3 c = T.Load(int3(q, 0)).rgb;\n"
+"  if (q.y < P.x || q.x >= P.y) return float4(c, 1);\n"
+"  if (q.x >= N.x && q.x < N.z && q.y >= N.y && q.y < N.w) return float4(c, 1);\n"   // an open drop-down: as drawn
+"  int fx = P.z + (q.x - Q.x) * P.w, fy = Q.z + (q.y - Q.y) * Q.w;\n"
+"  int wx = (fx >> 8) & 255, wy = (fy >> 8) & 255, ix = (fx >> 16) - 2, iy = (fy >> 16) - 2;\n"
+"  int ca = clamp(ix, 0, 639), cb = clamp(ix + 1, 0, 639), ra = clamp(iy, 0, 639), rb = clamp(iy + 1, 0, 639);\n"
+"  int3 aa = i8(M.Load(int3(ca, ra, 0)).rgb), ab = i8(M.Load(int3(ca, rb, 0)).rgb), ba = i8(M.Load(int3(cb, ra, 0)).rgb), bb = i8(M.Load(int3(cb, rb, 0)).rgb);\n"
+"  int3 ma = aa * 256 + (ab - aa) * wy, mb = ba * 256 + (bb - ba) * wy;\n"   // 8.8, 128.0 = as drawn
+"  int3 m = ma + (((mb - ma) * wx) >> 8);\n"
+"  return float4(min((i8(c) * m) >> 15, 255) / 255.0, 1); }\n"
+"float4 zoom(float4 pos : SV_Position) : SV_Target {\n"
+"  int2 q = int2(pos.xy);\n"
+"  if (q.y < W.x || q.x >= W.y) return float4(T.Load(int3(q, 0)).rgb, 1);\n"   // the bar and the side panel stay
+"  uint cx = Z.Load(int3(q.x, 0, 0)), cy = Z.Load(int3(q.y - W.x, 1, 0));\n"
+"  int xa = int(cx >> 8), tx = int(cx & 255), xb = min(W.y - 1, xa + 1), ya = W.x + int(cy >> 8), ty = int(cy & 255), yb = W.x + min(W.z - 1, int(cy >> 8) + 1);\n"
+"  int3 a = i8(T.Load(int3(xa, ya, 0)).rgb), b = i8(T.Load(int3(xb, ya, 0)).rgb), c = i8(T.Load(int3(xa, yb, 0)).rgb), d = i8(T.Load(int3(xb, yb, 0)).rgb);\n"
+"  int3 r0 = (a * (256 - tx) + b * tx) >> 8, r1 = (c * (256 - tx) + d * tx) >> 8;\n"
+"  return float4(((r0 * (256 - ty) + r1 * ty) >> 8) / 255.0, 1); }\n";
+static void bl_gpu_release(void)
+{
+	REL(g_blg.ps); REL(g_blg.psZ); REL(g_blg.cb); REL(g_blg.mapV); REL(g_blg.mapT); REL(g_blg.litR); REL(g_blg.litV); REL(g_blg.lit);
+	REL(g_blg.zmR); REL(g_blg.zmV); REL(g_blg.zm); REL(g_blg.tabV); REL(g_blg.tabT);
+	g_blg.upMap = NULL; g_blg.litW = g_blg.litH = 0; g_blg.tabW = 0; g_blg.last = NULL;
+}
+static void bl_gpu_fail(const char *why)
+{
+	logf_("battle light: %s on the GPU: the CPU lights", why);
+	g_blg.failed = TRUE;
+	bl_gpu_release();
+}
+// Is src the picture bl_apply left for the card, or the slide made of it? ox, oy: where its world sits.
+static BOOL bl_gpu_src(const DWORD *src, int *ox, int *oy)
+{
+	*ox = *oy = 0;
+	if (!g_blg.pic) return FALSE;
+	if (src == g_blg.pic) return TRUE;
+	if (src == g_ss.out && g_ssSliding && g_ss.cur == g_blg.pic) { *ox = g_ss.dx; *oy = g_ss.dy; return TRUE; }   // new-picture x shows at x + ox
+	return FALSE;
+}
+// From wz_apply, with its tables made: TRUE when the card zooms this picture (after lighting it), so
+// wz_apply hands back src as it is.
+static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw)
+{
+	int ox, oy;
+	if (g_blg.failed || !bl_gpu_src(src, &ox, &oy)) return FALSE;
+	if (fw + fh > g_blg.zCap) {
+		UINT *t = realloc(g_blg.zTab, (size_t)(fw + fh) * sizeof *t);
+		if (!t) return FALSE;
+		g_blg.zTab = t; g_blg.zCap = fw + fh;
+	}
+	for (int x = 0; x < fw; x++) g_blg.zTab[x] = (UINT)xi[x] << 8 | xw[x];
+	for (int y = 0; y < fh; y++) g_blg.zTab[fw + y] = (UINT)yi[y] << 8 | yw[y];
+	g_blg.zoom = TRUE; g_blg.zTop = top; g_blg.zW = fw; g_blg.zH = fh;
+	return TRUE;
+}
+static void bl_gpu_draw(ID3D11PixelShader *ps, ID3D11ShaderResourceView *in, ID3D11RenderTargetView *out, int w, int h)
+{
+	ID3D11ShaderResourceView *none[3] = { NULL, NULL, NULL }, *srv[3] = { in, g_blg.mapV, g_blg.tabV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &out, NULL);
+	D3D11_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, ps, NULL, 0);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_blg.cb);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, srv);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+}
+// From gpu_present, after the upload: the view to read the picture from (NULL: the uploaded one as it is).
+static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh)
+{
+	if (!src) return g_blg.last && g_blg.litW == sw && g_blg.litH == sh ? g_blg.last : NULL;   // a repeat: as the last picture
+	int ox, oy;
+	BOOL mine = bl_gpu_src(src, &ox, &oy), zoom = g_blg.zoom;
+	g_blg.pic = NULL; g_blg.zoom = FALSE; g_blg.last = NULL;
+	if (!mine || g_blg.failed) return NULL;
+	if (!g_blg.ps) {
+		typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+		compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+		static const char *const entry[2] = { "lit", "zoom" };
+		ID3D11PixelShader **ps[2] = { &g_blg.ps, &g_blg.psZ };
+		for (int i = 0; i < 2; i++) {
+			ID3DBlob *code = NULL, *err = NULL;
+			HRESULT hr = compile ? compile(kBlShader, sizeof kBlShader - 1, "lords2hd-light", NULL, NULL, entry[i], "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+			if (FAILED(hr)) { if (err) logf_("shader %s: %s", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); bl_gpu_fail("no shader"); return NULL; }
+			hr = ID3D11Device_CreatePixelShader(g_gpu.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, ps[i]);
+			REL(code);
+			if (FAILED(hr)) { bl_gpu_fail("no shader"); return NULL; }
+		}
+		D3D11_BUFFER_DESC bd = { 64, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_blg.cb))) { bl_gpu_fail("no shader"); return NULL; }
+	}
+	if (!g_blg.mapT && !gpu_tex(&g_blg.mapT, &g_blg.mapV, NULL, BL_N, BL_N, TRUE)) { bl_gpu_fail("no texture"); return NULL; }
+	if (g_blg.map != g_blg.upMap || g_blg.built != g_blg.upBuilt) {   // a new map: up once
+		if (!gpu_upload(g_blg.mapT, g_blg.map, BL_N, BL_N, BL_N)) { bl_gpu_fail("no upload"); return NULL; }
+		g_blg.upMap = g_blg.map; g_blg.upBuilt = g_blg.built;
+	}
+	if (sw != g_blg.litW || sh != g_blg.litH) {
+		g_blg.litW = g_blg.litH = 0;
+		if (!gpu_tex(&g_blg.lit, &g_blg.litV, &g_blg.litR, sw, sh, FALSE) || !gpu_tex(&g_blg.zm, &g_blg.zmV, &g_blg.zmR, sw, sh, FALSE)) { bl_gpu_fail("no texture"); return NULL; }
+		g_blg.litW = sw; g_blg.litH = sh;
+	}
+	if (zoom) {   // the zoom's tables: one row of columns, one of rows (as wide as the longer)
+		int tw = max(g_blg.zW, g_blg.zH);
+		if (tw > g_blg.tabW) {
+			REL(g_blg.tabV); REL(g_blg.tabT); g_blg.tabW = 0;
+			D3D11_TEXTURE2D_DESC td;
+			memset(&td, 0, sizeof td);
+			td.Width = tw; td.Height = 2; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_UINT; td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DYNAMIC; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_blg.tabT)) ||
+				FAILED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_blg.tabT, NULL, &g_blg.tabV))) { bl_gpu_fail("no texture"); return NULL; }
+			g_blg.tabW = tw;
+		}
+		D3D11_MAPPED_SUBRESOURCE tm;
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_blg.tabT, 0, D3D11_MAP_WRITE_DISCARD, 0, &tm))) { bl_gpu_fail("no upload"); return NULL; }
+		memcpy(tm.pData, g_blg.zTab, (size_t)g_blg.zW * 4);
+		memcpy((BYTE *)tm.pData + tm.RowPitch, g_blg.zTab + g_blg.zW, (size_t)g_blg.zH * 4);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_blg.tabT, 0);
+	}
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_blg.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { bl_gpu_fail("no constants"); return NULL; }
+	int *c = m.pData;
+	c[0] = g_blg.top; c[1] = g_blg.cols; c[2] = g_blg.fx0; c[3] = g_blg.fd;
+	c[4] = ox; c[5] = oy; c[6] = g_blg.fy0; c[7] = g_blg.fdy;
+	c[8] = g_blg.zTop; c[9] = g_blg.zW; c[10] = g_blg.zH; c[11] = 0;
+	c[12] = g_blMenu.left; c[13] = g_blMenu.top; c[14] = g_blMenu.right; c[15] = g_blMenu.bottom;
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_blg.cb, 0);
+	bl_gpu_draw(g_blg.ps, g_gpu.srcV, g_blg.litR, sw, sh);
+	if (zoom) bl_gpu_draw(g_blg.psZ, g_blg.litV, g_blg.zmR, sw, sh);
+	if (!g_blg.said) { g_blg.said = TRUE; logf_("battle light: on the GPU (%dx%d)", sw, sh); }
+	g_blg.last = zoom ? g_blg.zmV : g_blg.litV;
+	return g_blg.last;
+}
+static void bl_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	const DWORD *map = g_blMap;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;   // (the frame's own view: g_snapView)
+	g_blg.pic = NULL; g_blg.zoom = FALSE;
+	if (!g_battleLight || !map || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen) return;
+	int vc = view % 256, vr = view / 256, fw = battle_map_w();
+	int left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // the view's first cell, in the game's x, y
+	// picture x -> game x: x / s + PANEL_X - fw; picture y -> game y: y / s - 24 (the field is 1:1 below the bar)
+	// game -> sample: (vc + (gx - left) / 32) * BL_R - 0.5 (samples are centred)
+	if (g_bt.menu) SetRect(&g_blMenu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s); else SetRectEmpty(&g_blMenu);
+	g_bla.map = map; g_bla.px = px; g_bla.w = w; g_bla.s = s;
+	g_bla.top = 48 * s; g_bla.rows = h; g_bla.cols = min(w, mapW * s);
+	g_bla.tdx = (float)BL_R / (32.0f * s);
+	g_bla.tx0 = (vc + ((0.5f / s + PANEL_X - fw) - left) / 32.0f) * BL_R - 0.5f;
+	g_bla.tdy = g_bla.tdx;
+	g_bla.ty0 = (vr + ((0.5f / s - 24) - top) / 32.0f) * BL_R - 0.5f;
+	if (g_bla.cols <= 0 || h <= g_bla.top) return;
+	if (g_gpuWanted && g_gpu.state == 1 && !g_blg.failed && !g_shotWanted && !g_burstWant) {   // the card lights it (bl_gpu)
+		g_blg.pic = px; g_blg.map = map; g_blg.built = g_blBuilt;
+		g_blg.top = g_bla.top; g_blg.cols = g_bla.cols;
+		g_blg.fx0 = (int)((g_bla.tx0 + 2) * 65536); g_blg.fd = (int)(g_bla.tdx * 65536);   // (x as bl_rows_job does it; y floored, as its floorf per row)
+		g_blg.fy0 = (int)floorf((g_bla.ty0 + 2) * 65536); g_blg.fdy = (int)(g_bla.tdy * 65536);
+		return;
+	}
+	double t0 = perf_now();
+	pool_run((h - g_bla.top + BT_BAND - 1) / BT_BAND, bl_rows_job);
+	if (g_timing) {   // Timing=1: what the light costs a picture
+		static int n; static double sum, worst, tl;
+		double ms = perf_now() - t0, now = perf_now();
+		n++; sum += ms; if (ms > worst) worst = ms;
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: battle light %.2f ms a picture average, %.2f worst (%d pictures, %dx%d)", sum / n, worst, n, g_bla.cols, h - g_bla.top); n = 0; sum = worst = 0; tl = now; }
+	}
+}
+
+// Figure shadows (the 2.5D view, with the battle light: [Experimental] Battle25D=1). Each soldier, horse and siege
+// engine casts a soft shadow on the ground, away from the battle light's sun (kSun in bl_build), so the troops
+// stand on the lit ground instead of looking stamped on it. The shadow is the sprite's own mask laid down from
+// its feet (its lowest row): a pixel h rows above the feet falls h * the shadow's length further along the
+// ground, away from the sun. Presentation only, the zoomed-out battle only, as the light.
+// The game thread keeps the unit sprites it stamped (fs_record, from stamp_sprite) with their masks while
+// the frame still shows them: a sprite whose pixels were drawn over (the ground under a unit that moved
+// redrawn) is dropped when the frame goes to the screen (fs_publish, from copy_rect), and the list goes
+// along with the frame (the game's copies to the screen wait while the presenter composes: g_composeLock),
+// so the presenter shades the frame it shows with the troops in it (and checks each against that frame).
+#define FS_MAX 2048
+#define FS_POOL (1 << 20)
+typedef struct { const void *set; int x, y, w, h, foot, off; } fs_rec;   // game x, y of the sprite; mask at pool + off
+typedef struct { int n, used; fs_rec r[FS_MAX]; BYTE pool[FS_POOL]; } fs_list;
+static fs_list g_fsLive, g_fsPub, g_fsMine;   // the game thread's; as of the frame on screen; the presenter's copy
+static SRWLOCK g_fsLock = SRWLOCK_INIT;
+static BOOL g_fsDirty;   // the live list changed since it was last published
+static BOOL fs_unit_set(const char *name)   // the troops' files: a2b_swor .. a2_horse (not a2_miss: arrows), engines
+{
+	return (!_strnicmp(name, "a2", 2) && _strnicmp(name, "a2_miss", 7)) || !_strnicmp(name, "engine", 6) || !_strnicmp(name, "catarm", 6);
+}
+// Does a frame (game x = 0 at frame0; x from -left0 on) still show the sprite: 60% of its opaque pixels in the frame.
+static BOOL fs_shown(const fs_rec *e, const BYTE *m, const BYTE *frame0, int pitch, int left0)
+{
+	int all = 0, hit = 0;
+	for (int r = max(0, -e->y); r < e->h && e->y + r < g_frameH; r++) {
+		const BYTE *row = frame0 + (e->y + r) * pitch;
+		for (int c = max(0, -left0 - e->x); c < e->w && e->x + c < GAME_W; c++) {
+			BYTE v = m[r * e->w + c];
+			if (!v) continue;
+			all++; hit += row[e->x + c] == v;
+		}
+	}
+	return all && hit * 10 >= all * 6;
+}
+static double g_fsGameMs; static int g_fsCopies, g_fsMinN = 1 << 30, g_fsMaxN;   // Timing=1: the game thread's share
+static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h)
+{
+	if (!g_battleLight || w <= 0 || h <= 0 || !fs_unit_set(name)) return;
+	double t0 = g_timing ? perf_now() : 0;
+	fs_list *L = &g_fsLive;
+	int foot = -1;
+	for (int r = h - 1; r >= 0 && foot < 0; r--) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; break; }
+	if (foot < 0) return;
+	// stamped again where it was: kept once; its next frame of animation, or a step on: the one before
+	// replaced (the units stand a cell, 32 pixels, apart)
+	for (int i = 0; i < L->n; i++) {
+		fs_rec *e = &L->r[i];
+		if (!e->w || e->set != set || abs(e->x - x) >= 16 || abs(e->y - y) >= 16) continue;
+		if (e->x == x && e->y == y && e->w == w && e->h == h && !memcmp(L->pool + e->off, idx, w * h)) return;
+		e->w = 0;
+	}
+	if (L->n >= FS_MAX || L->used + w * h > FS_POOL) return;
+	memcpy(L->pool + L->used, idx, w * h);
+	L->r[L->n++] = (fs_rec){ set, x, y, w, h, foot, L->used };
+	L->used += w * h;
+	g_fsDirty = TRUE;
+	if (g_timing) g_fsGameMs += perf_now() - t0;
+}
+// When a finished frame goes to the screen (cx, cy, cw, ch: the part copied, in the game's coordinates): the
+// sprites it no longer shows there dropped, the rest published. A sprite not wholly in the part copied is
+// left as it is (the screen shows the frame before there).
+static void fs_publish(int cx, int cy, int cw, int ch)
+{
+	if (!g_battleLight) return;
+	fs_list *L = &g_fsLive;
+	if (!battle_zoom_on() || !g_back) {
+		if (L->n || g_fsPub.n) { L->n = L->used = 0; AcquireSRWLockExclusive(&g_fsLock); g_fsPub.n = g_fsPub.used = 0; ReleaseSRWLockExclusive(&g_fsLock); }
+		return;
+	}
+	double t0 = g_timing ? perf_now() : 0;
+	int pitch = g_back->pitch, n = 0, used = 0, left = -g_back->org;
+	for (int i = 0; i < L->n; i++) {
+		fs_rec e = L->r[i];
+		if (!e.w) continue;
+		int x0 = max(e.x, left), x1 = min(e.x + e.w, GAME_W), y0 = max(e.y, 0), y1 = min(e.y + e.h, g_frameH);
+		BOOL gone = x1 <= x0 || y1 <= y0;   // (scrolled off the frame)
+		if (!gone && x0 >= cx && x1 <= cx + cw && y0 >= cy && y1 <= cy + ch)
+			gone = !fs_shown(&e, L->pool + e.off, g_back->bits + g_back->org, pitch, -left);
+		if (gone) { g_fsDirty = TRUE; continue; }
+		if (used != e.off) memmove(L->pool + used, L->pool + e.off, e.w * e.h);
+		e.off = used; used += e.w * e.h;
+		L->r[n++] = e;
+	}
+	L->n = n; L->used = used;
+	if (g_fsDirty) {
+		g_fsDirty = FALSE;
+		AcquireSRWLockExclusive(&g_fsLock);
+		g_fsPub.n = n; g_fsPub.used = used;
+		memcpy(g_fsPub.r, L->r, n * sizeof(fs_rec));
+		memcpy(g_fsPub.pool, L->pool, used);
+		ReleaseSRWLockExclusive(&g_fsLock);
+	}
+	if (g_timing) {   // Timing=1: what the list costs the game (recording and publishing), every 5 s
+		static double tl;
+		double now = perf_now();
+		g_fsGameMs += now - t0; g_fsCopies++;
+		g_fsMinN = min(g_fsMinN, n); g_fsMaxN = max(g_fsMaxN, n);
+		if (!tl) tl = now;
+		if (now - tl >= 5000) {
+			logf_("timing: figure shadows on the game thread %.2f ms a second (%d copies to the screen, %d-%d sprites kept)",
+				g_fsGameMs * 1000 / (now - tl), g_fsCopies, g_fsMinN, g_fsMaxN);
+			g_fsGameMs = 0; g_fsCopies = 0; g_fsMinN = 1 << 30; g_fsMaxN = 0; tl = now;
+		}
+	}
+}
+// The presenter's pass, over the picture before the light (s = the picture's pixels a game pixel). In game
+// pixels over the field: which pixels the troops cover (own) and where their shadows fall (mask), band by band
+// on all threads; then each picture row darkened by the mask under a 3 x 3 tent, except where a figure stands.
+static struct { DWORD *px; int w, s, gx0, gy0, W, H, rows; float ax, ay; BYTE *own, *mask, *any; short *lo, *hi; } g_fsa;   // lo, hi: each mask row's columns
+static void fs_mask_job(int band, int me)
+{
+	(void)me;
+	int r0 = band * BT_BAND, r1 = min(g_fsa.H, r0 + BT_BAND), W = g_fsa.W, pitch = g_bt.pitch;
+	memset(g_fsa.own + r0 * W, 0, (r1 - r0) * W);
+	memset(g_fsa.mask + r0 * W, 0, (r1 - r0) * W);
+	memset(g_fsa.any + r0, 0, r1 - r0);
+	for (int r = r0; r < r1; r++) { g_fsa.lo[r] = 32767; g_fsa.hi[r] = -1; }
+	const fs_list *L = &g_fsMine;
+	float ax = g_fsa.ax, ay = g_fsa.ay;
+	for (int i = 0; i < L->n; i++) {
+		const fs_rec *e = &L->r[i];
+		if (!e->w) continue;
+		const BYTE *m = L->pool + e->off;
+		int ex = e->x - g_fsa.gx0, ey = e->y - g_fsa.gy0;   // in the field's pixels
+		int tip = (int)(e->foot * ay + 1.5f);
+		if (ey + e->h <= r0 && ey + e->foot + tip < r0) continue;
+		if (ey >= r1) continue;
+		// the troops' own pixels, as the frame shows them
+		for (int r = max(0, r0 - ey); r < e->h && ey + r < r1; r++) {
+			const BYTE *row = g_bt.frame + (g_fsa.gy0 + ey + r) * pitch + g_fsa.gx0;
+			BYTE *o = g_fsa.own + (ey + r) * W;
+			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) o[ex + c] = 1; }
+		}
+		// the shadow: each pixel laid down from the feet (twice, half a row apart, so a long shadow has no gaps)
+		for (int r = 0; r <= e->foot; r++)
+			for (int k = 0; k < 2; k++) {
+				float hgt = e->foot - r + 0.5f * k;
+				int ty = ey + e->foot + (int)(hgt * ay + 0.5f);
+				if (ty < r0 || ty >= r1) continue;
+				int dx = (int)(hgt * ax + 0.5f);
+				BYTE *o = g_fsa.mask + ty * W;
+				int lo = 32767, hi = -1;
+				for (int c = 0; c < e->w; c++) {
+					int tx = ex + c + dx;
+					if (tx >= 0 && tx < W && m[r * e->w + c]) { o[tx] = 1; lo = min(lo, tx); hi = tx; }
+				}
+				if (hi >= 0) { g_fsa.any[ty] = 1; g_fsa.lo[ty] = (short)min(g_fsa.lo[ty], lo); g_fsa.hi[ty] = (short)max(g_fsa.hi[ty], hi); }
+			}
+	}
+}
+// One row of the shadow's cover, the mask under a 3 x 3 tent (0 .. 16), and the columns where it isn't 0
+// (*x0 .. *x1; the row is 0 one column further on each side); NULL: no shadow near the row.
+static const BYTE *fs_cov(int gy, BYTE (*cache)[2048 + 4], int *tag, int *span, int *x0, int *x1)
+{
+	int W = g_fsa.W, H = g_fsa.H;
+	*x0 = W; *x1 = -1;
+	if (gy < 0 || gy >= H) return NULL;
+	int slot = gy % 3;
+	if (tag[slot] == gy) { *x0 = span[slot * 2]; *x1 = span[slot * 2 + 1]; return *x1 < 0 ? NULL : cache[slot] + 2; }
+	tag[slot] = gy; span[slot * 2] = W; span[slot * 2 + 1] = -1;
+	int a = max(0, gy - 1), b = min(H - 1, gy + 1), L = W, R = -1;
+	for (int r = a; r <= b; r++) if (g_fsa.any[r]) { L = min(L, g_fsa.lo[r]); R = max(R, g_fsa.hi[r]); }
+	if (R < 0) return NULL;
+	BYTE *cov = cache[slot] + 2;   // (cov[-2] .. cov[W + 1] may be read)
+	WORD vs[2048 + 2];   // vs[x + 1]: column x's 1-2-1 sum
+	int ca = max(0, L - 2), cb = min(W - 1, R + 2);   // the columns written (0 beyond L - 1 .. R + 1)
+	for (int x = ca - 1; x <= cb + 1; x++) if (x >= -1 && x <= W) vs[x + 1] = 0;
+	for (int r = a; r <= b; r++) {
+		if (!g_fsa.any[r]) continue;
+		const BYTE *mr = g_fsa.mask + r * W;
+		int k = r == gy ? 2 : 1;
+		for (int x = max(0, L); x <= R; x++) vs[x + 1] += mr[x] * k;
+	}
+	for (int x = ca; x <= cb; x++) cov[x] = (BYTE)((x > 0 ? vs[x] : 0) + 2 * vs[x + 1] + (x < W - 1 ? vs[x + 2] : 0));
+	*x0 = span[slot * 2] = max(0, L - 1); *x1 = span[slot * 2 + 1] = min(W - 1, R + 1);
+	return cov;
+}
+static void fs_shade_job(int band, int me)
+{
+	(void)me;
+	int s = g_fsa.s, W = g_fsa.W;
+	int y0 = band * BT_BAND, y1 = min(g_fsa.rows, y0 + BT_BAND);
+	BYTE cache[3][2048 + 4];
+	int tag[3] = { -9, -9, -9 }, span[6];
+	if (W > 2047) return;
+	for (int y = y0; y < y1; y++) {
+		int gy = y / s - 48;   // the field's row (game row y / s - 24; the field starts at game row 24)
+		if (gy < 0 || gy >= g_fsa.H) continue;
+		// at 2x each picture pixel takes 3:1 from its own game pixel's row and column and the nearer neighbour's
+		int gy2 = s == 2 ? gy + ((y & 1) ? 1 : -1) : gy;
+		int a0, a1, b0, b1;
+		const BYTE *ca = fs_cov(gy, cache, tag, span, &a0, &a1), *cb = s == 2 ? fs_cov(gy2, cache, tag, span, &b0, &b1) : ca;
+		if (s != 2) { b0 = a0; b1 = a1; }
+		if (!ca && !cb) continue;
+		static const BYTE zero[2048 + 4];
+		if (!ca) { ca = zero + 2; a0 = W; a1 = -1; }
+		if (!cb) { cb = zero + 2; b0 = W; b1 = -1; }
+		const BYTE *own = g_fsa.own + gy * W;
+		DWORD *p = g_fsa.px + (size_t)y * g_fsa.w;
+		int my = g_bt.menu;
+		int xs = max(0, min(a0, b0) - 1) * s, xe = min(W, max(a1, b1) + 2) * s;   // (at 2x a pixel takes from its neighbour column too)
+		for (int x = xs; x < xe; x++) {
+			int gx = x / s, c;   // c: 0 .. 256
+			if (own[gx]) continue;
+			if (s == 2) {
+				int gx2 = max(0, min(W - 1, gx + ((x & 1) ? 1 : -1)));
+				c = 9 * (gx >= a0 && gx <= a1 ? ca[gx] : 0) + 3 * (gx2 >= a0 && gx2 <= a1 ? ca[gx2] : 0)
+					+ 3 * (gx >= b0 && gx <= b1 ? cb[gx] : 0) + (gx2 >= b0 && gx2 <= b1 ? cb[gx2] : 0);
+			}
+			else c = ca[gx] * 16;
+			if (!c) continue;
+			if (my && BT_IN_MENU(x / s, y / s)) continue;
+			// up to 34% darker where the shadow is whole, a little less in blue (the sky lights the shade)
+			DWORD v = p[x];
+			int kr = 256 - (c * 87 >> 8), kg = 256 - (c * 83 >> 8), kb = 256 - (c * 70 >> 8);
+			p[x] = (DWORD)((((v >> 16) & 255) * kr) >> 8) << 16 | (DWORD)((((v >> 8) & 255) * kg) >> 8) << 8 | (DWORD)(((v & 255) * kb) >> 8);
+		}
+	}
+}
+static void fs_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	static BYTE *own, *mask, *any; static short *lo, *hi; static int cap, capH;
+	if (!g_battleLight || !battle_zoom_on() || g_ownScroll || g_menuOpen || !g_bt.frame || mapW > 2047) return;
+	double t0 = perf_now();
+	AcquireSRWLockShared(&g_fsLock);
+	g_fsMine.n = g_fsPub.n; g_fsMine.used = g_fsPub.used;
+	memcpy(g_fsMine.r, g_fsPub.r, g_fsPub.n * sizeof(fs_rec));
+	memcpy(g_fsMine.pool, g_fsPub.pool, g_fsPub.used);
+	ReleaseSRWLockShared(&g_fsLock);
+	if (!g_fsMine.n) return;
+	int shown = 0;
+	for (int i = 0; i < g_fsMine.n; i++) {   // only the troops the frame on screen shows
+		fs_rec *e = &g_fsMine.r[i];
+		if (!fs_shown(e, g_fsMine.pool + e->off, g_bt.frame, g_bt.pitch, g_off)) e->w = 0;
+		else shown++;
+	}
+	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
+	if (H <= 0) return;
+	if (W * H > cap || H > capH) {
+		free(own); free(mask); free(any); free(lo); free(hi);
+		own = malloc(W * H); mask = malloc(W * H); any = malloc(H); lo = malloc(H * sizeof(short)); hi = malloc(H * sizeof(short));
+		cap = own && mask && any && lo && hi ? W * H : 0; capH = cap ? H : 0;
+		if (!cap) return;
+	}
+	// the sun of the battle light (kSun in bl_build: x right, y down, up; custom battles are summer)
+	static const float kDir[4][3] = { { -0.50f, -0.50f, 0.65f }, { -0.55f, -0.45f, 0.70f }, { -0.70f, -0.30f, 0.45f }, { -0.60f, -0.55f, 0.35f } };
+	int season = *(const int *)0x0057c934;
+	const float *S = kDir[season >= 1 && season <= 4 ? season - 1 : 1];
+	float hl = sqrtf(S[0] * S[0] + S[1] * S[1]), len = min(1.3f, 0.6f * hl / S[2]);   // (the figures are drawn from above: shorter)
+	g_fsa.ax = -S[0] / hl * len; g_fsa.ay = -S[1] / hl * len;
+	g_fsa.px = px; g_fsa.w = w; g_fsa.s = s; g_fsa.gx0 = PANEL_X - mapW; g_fsa.gy0 = 24; g_fsa.W = W; g_fsa.H = H;
+	g_fsa.rows = h; g_fsa.own = own; g_fsa.mask = mask; g_fsa.any = any; g_fsa.lo = lo; g_fsa.hi = hi;
+	pool_run((H + BT_BAND - 1) / BT_BAND, fs_mask_job);
+	pool_run((h + BT_BAND - 1) / BT_BAND, fs_shade_job);
+	if (g_timing) {   // Timing=1: what the shadows cost a picture
+		static int n, lo = 1 << 30, hi; static double sum, worst, tl;
+		double ms = perf_now() - t0, now = perf_now();
+		n++; sum += ms; if (ms > worst) worst = ms;
+		lo = min(lo, shown); hi = max(hi, shown);
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: figure shadows %.2f ms a picture average, %.2f worst (%d pictures, %d-%d sprites shaded)", sum / n, worst, n, lo, hi); n = 0; sum = worst = 0; lo = 1 << 30; hi = 0; tl = now; }
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tilted battlefield (the 2.5D view, stage 2; [Experimental] Battle25DTilt=1 with Battle25D=1, both off by
+// default: a prototype for 1.9.0). The zoomed-out battle seen from a camera tilted back over the field: the
+// game's axes are kept (the troops' sprites and the tiles are drawn for its straight-on camera), the rows
+// further away are squashed (Battle25DSquash, percent, 72) and the ground is lifted by the battle light's
+// heights (Battle25DLift, percent of an HD pixel of height a picture's HD pixel up, 90), less the field's
+// mean height. Presentation only, as the light: the game's logic and coordinates stay as they are; only
+// a click on the field is taken back through the heights to the flat point the game expects.
+// The graphics card draws it, in a pass after the light (tl_gpu, from gpu_present), into a source-sized
+// texture the upscaling then reads: the field as a mesh of the light's 640 x 640 height samples, textured
+// with the finished picture where the game's frame shows the ground, with the field's own HD tiles (lit
+// by the light map) under the troops and beyond the frame (the tilted view sees further than the frame
+// reaches); then each troop sprite again, upright, its feet on the ground where they stand, and the troops
+// beyond the frame's top from their own HD art (tl_far: read from the game's unit table). The game
+// thread keeps the troop sprites it stamped (tl_record) and publishes them with each frame copied to the
+// screen (tl_publish), as the figure shadows do; the presenter marks which sprite each field pixel shows
+// (tl_apply). Without the GPU, zoomed in with the wheel, or in the settings, the field stays flat.
+#define TL_MAX 1024
+#define TL_SKIRT 48                  // mesh rows past the field's far and near edges (light samples): its edge carried on into a haze
+#define TL_POOL (1 << 20)
+#define TL_FAR 160                   // troops beyond the frame's top (tl_far)
+#define TL_FPOOL (1 << 19)           // their HD pixels (DWORDs)
+typedef struct { const void *set; int x, y, w, h, foot, fx, off, frame; } tl_rec;   // game x, y of the sprite; its feet at fx, foot; mask at pool + off (far: HD pixels at fpool + off); frame -1: drawn from the far list
+typedef struct { int n, used, fn, fused; tl_rec r[TL_MAX]; BYTE pool[TL_POOL]; tl_rec f[TL_FAR]; DWORD fpool[TL_FPOOL]; } tl_list;
+static tl_list g_tlLive, g_tlPub, g_tlMine;   // the game thread's; as of the frame on screen; the presenter's copy
+static SRWLOCK g_tlLock = SRWLOCK_INIT;
+static BOOL g_tlDirty;
+// The field as bl_build left it: its heights (HD pixels, per light sample), light map, and ground tiles (each
+// frame the field uses once, 16 to a row of 64 x 64 HD pixels; cell: the tile of each cell, 0xffff none).
+typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; float href; WORD cell[6400]; } tl_field;   // href: what the lift is measured from
+static tl_field g_tlFieldBuf[2];
+static tl_field *volatile g_tlField;
+static float *g_tlHgtBuf[2];
+static DWORD *g_tlAtlasBuf[2];
+static float g_tlSquash = 0.72f, g_tlLift = 0.9f;
+static volatile BOOL g_tlShown;   // the last battle picture shown was tilted: clicks go back through the heights
+static SRWLOCK g_tlHitLock = SRWLOCK_INIT;   // the presenter's sprite list and mask, as clicks read them (tl_field_point)
+static void tl_keep(const float *hgt, const DWORD *light, const BYTE *data, int slot)
+{
+	if (!g_tilt) return;
+	static BOOL read;
+	if (!read) {
+		read = TRUE;
+		g_tlSquash = GetPrivateProfileIntA("Debug", "Battle25DSquash", 72, g_iniPath) / 100.0f;
+		g_tlLift = GetPrivateProfileIntA("Debug", "Battle25DLift", 90, g_iniPath) / 100.0f;
+	}
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	tl_field *F = &g_tlFieldBuf[slot];
+	if (!g_tlHgtBuf[slot]) g_tlHgtBuf[slot] = malloc(BL_N * BL_N * sizeof(float));
+	if (!g_tlAtlasBuf[slot]) g_tlAtlasBuf[slot] = calloc(1024 * 1024, 4);
+	if (!g_tlHgtBuf[slot] || !g_tlAtlasBuf[slot]) return;
+	memcpy(g_tlHgtBuf[slot], hgt, BL_N * BL_N * sizeof(float));
+	// smoothed for the mesh (the light keeps its own): the woods' canopy has a sample-to-sample noise and a
+	// 34 px rise in two or three samples, which tilted stood as torn, streaked walls; three 3 x 3 passes round it
+	float *tmp = malloc(BL_N * BL_N * sizeof(float));
+	if (tmp) { for (int k = 0; k < 3; k++) bl_blur(g_tlHgtBuf[slot], tmp, BL_N); free(tmp); }
+	// the lift is measured from the field's mean height: one value for the whole field, so the ground doesn't
+	// move at each step of the view (the view's own mean moved it up to 3 game pixels a step scrolling up or down)
+	double sum = 0;
+	for (int i = 0; i < BL_N * BL_N; i++) sum += g_tlHgtBuf[slot][i];
+	F->href = (float)(sum / (BL_N * BL_N));
+	short at[256];
+	int n = 0;
+	for (int i = 0; i < 256; i++) at[i] = -1;
+	for (int i = 0; i < 6400; i++) {
+		int f = cells[i * 8 + 3];
+		F->cell[i] = 0xffff;
+		if (!data || f >= *(const int *)data || !((const int *)data)[1 + f]) continue;
+		const BYTE *fr = data + ((const int *)data)[1 + f];
+		if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) continue;
+		if (at[f] < 0) {
+			at[f] = (short)n;
+			const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
+			DWORD *o = g_tlAtlasBuf[slot] + (n / 16) * 64 * 1024 + (n % 16) * 64;
+			for (int y = 0; y < 64; y++) memcpy(o + y * 1024, hd + y * 64, 64 * 4);
+			n++;
+		}
+		F->cell[i] = (WORD)at[f];
+	}
+	F->hgt = g_tlHgtBuf[slot]; F->light = light; F->atlas = g_tlAtlasBuf[slot];
+	F->atlasH = max(64, (n + 15) / 16 * 64); F->built = g_blBuilt + 1;
+	MemoryBarrier();
+	g_tlField = F;
+}
+// The heights between the samples (game pixels of the field, as the card's hgt()).
+static float tl_h(const tl_field *F, float wx, float wy)
+{
+	float tx = wx / 4 - 0.5f, ty = wy / 4 - 0.5f;
+	int ix = (int)floorf(tx), iy = (int)floorf(ty);
+	float fx = tx - ix, fy = ty - iy;
+	int x0 = max(0, min(BL_N - 1, ix)), x1 = max(0, min(BL_N - 1, ix + 1)), y0 = max(0, min(BL_N - 1, iy)), y1 = max(0, min(BL_N - 1, iy + 1));
+	const float *h = F->hgt;
+	float a = h[y0 * BL_N + x0] + (h[y0 * BL_N + x1] - h[y0 * BL_N + x0]) * fx, b = h[y1 * BL_N + x0] + (h[y1 * BL_N + x1] - h[y1 * BL_N + x0]) * fx;
+	return a + (b - a) * fy;
+}
+static BOOL tl_unit_set(const char *name)   // the troops' files: a2b_swor .. a2_horse (not a2_miss: arrows), engines
+{
+	return (!_strnicmp(name, "a2", 2) && _strnicmp(name, "a2_miss", 7)) || !_strnicmp(name, "engine", 6) || !_strnicmp(name, "catarm", 6);
+}
+static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h)
+{
+	if (!g_tilt || w <= 0 || h <= 0 || !tl_unit_set(name)) return;
+	tl_list *L = &g_tlLive;
+	int foot = -1, c0 = w, c1 = -1;
+	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; c0 = min(c0, c); c1 = max(c1, c); }
+	if (foot < 0) return;
+	for (int i = 0; i < L->n; i++) {   // stamped again where it was: kept once
+		tl_rec *e = &L->r[i];
+		if (e->set == set && e->x == x && e->y == y && e->w == w && e->h == h && !memcmp(L->pool + e->off, idx, w * h)) return;
+	}
+	if (L->n >= TL_MAX || L->used + w * h > TL_POOL) return;
+	memcpy(L->pool + L->used, idx, w * h);
+	L->r[L->n++] = (tl_rec){ set, x, y, w, h, foot, (c0 + c1 + 1) / 2, L->used };
+	L->used += w * h;
+	g_tlDirty = TRUE;
+}
+// The troops the tilted view shows beyond the frame's top: the game draws only the units in its frame's cells (FUN_004bd938
+// lists them, FUN_004bdc31 draws each), but every unit is in its table (0x00554480, 0x1b0 a unit, 1..80), so those beyond
+// are read from it, not drawn: the set (+0) and frame (+0x10), its cell (+0x20, +0x22) and its place in the cell (the
+// table at 0x004e4030 by +0x18 and +0x32), placed as FUN_004bdc31 places them; an engine's second sprite too (types 6
+// and 7: FUN_004be4df, FUN_004be7be). Only those whose sprite starts above the frame's first row: the game clips them,
+// and a unit the frame cuts is drawn whole from here (its frame record is marked). Their HD pixels are copied (alpha
+// from the art's own pixels), as the set may go before the presenter reads it.
+static void tl_far_add(tl_list *L, const BYTE *buf, int frame, int x0, int y0, int dyType, int top)
+{
+	const BYTE *data = NULL;
+	const char *name = "";
+	for (int i = 0; i < MAX_SPRITE_SETS && buf; i++) if (g_spriteSets[i].buf == buf) { data = g_spriteSets[i].data; name = g_spriteSets[i].name; break; }
+	if (!data || !tl_unit_set(name) || frame < 0 || frame >= *(const int *)data || !((const int *)data)[1 + frame] || L->fn >= TL_FAR) return;
+	const BYTE *p = data + ((const int *)data)[1 + frame];
+	int w = *(const WORD *)p, h = *(const WORD *)(p + 2), x = x0 + 16 - (w >> 1), y = y0 - (w >> 1) + 8 + dyType;   // (the game centres on the width both ways)
+	if (y >= top || w <= 0 || h <= 0) return;
+	for (int i = 0; i < L->fn; i++) if (L->f[i].set == buf && L->f[i].frame == frame) {   // a frame already copied (a formation shares them): its pixels again
+		tl_rec e = L->f[i];
+		e.x = x; e.y = y;
+		L->f[L->fn++] = e;
+		return;
+	}
+	if (L->fused + 4 * w * h > TL_FPOOL) return;
+	const BYTE *idx = p + 4;
+	const DWORD *hd = (const DWORD *)(idx + w * h);
+	int foot = -1, c0 = w, c1 = -1;
+	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; c0 = min(c0, c); c1 = max(c1, c); }
+	if (foot < 0) return;
+	DWORD *o = L->fpool + L->fused;
+	for (int R = 0; R < 2 * h; R++) for (int C = 0; C < 2 * w; C++) o[R * 2 * w + C] = idx[(R / 2) * w + C / 2] ? hd[R * 2 * w + C] | 0xff000000u : 0;
+	L->f[L->fn++] = (tl_rec){ buf, x, y, w, h, foot, (c0 + c1 + 1) / 2, L->fused, frame };
+	L->fused += 4 * w * h;
+}
+static BOOL tl_far(tl_list *L)
+{
+	static tl_rec old[TL_FAR];
+	double t0 = perf_now();
+	int on = L->fn;
+	memcpy(old, L->f, on * sizeof(tl_rec));
+	L->fn = L->fused = 0;
+	int cols = *(int *)0x004e5d5c, rows = *(int *)0x004e5d4c, size = *(int *)0x004e656c;
+	int vc = *(int *)0x004e657c, vr = *(int *)0x004e6580, left = *(int *)0x004e6558, top = *(int *)0x004e6554;   // (the drawn view's cell, as FUN_004bdb95)
+	if (g_tlSquash < 0.999f && size == 32 && cols > 0 && rows > 0) {
+		int N = (int)ceilf(rows * (1 / max(0.3f, g_tlSquash) - 1)) + 4;   // the rows the squash brings into view, and some for the lift
+		for (int id = 1; id <= 80; id++) {
+			const BYTE *u = (const BYTE *)0x00554480 + id * 0x1b0;
+			int cx = *(const short *)(u + 0x20), cy = *(const short *)(u + 0x22), type = u[0x12];
+			if (!u[0x2c] || cx < vc - 1 || cx > vc + cols || cy < vr - N || cy > vr + 1) continue;
+			const int *at = (const int *)(0x004e4030 + (signed char)u[0x18] * 0x88 + (signed char)u[0x32] * 8);
+			int x0 = (cx - vc) * 32 + left + at[0], y0 = (cy - vr) * 32 + top + at[1];
+			if (type == 6) tl_far_add(L, *(const BYTE *const *)(u + 4), u[0x11], x0, y0, 0, top);
+			tl_far_add(L, *(const BYTE *const *)u, u[0x10], x0, y0, type == 9 ? 12 : type == 10 ? 8 : 0, top);
+			if (type == 7) tl_far_add(L, *(const BYTE *const *)((signed char)u[0x18] < 4 ? 0x00553f6c : 0x00522f78), u[0x11], x0, y0, 0, top);
+		}
+	}
+	// a figure the frame cuts: its frame record not drawn upright (the far one is)
+	int cut = 0;
+	for (int i = 0; i < L->n; i++) L->r[i].frame = 0;
+	for (int i = 0; i < L->n; i++) for (int j = 0; j < L->fn; j++) {
+		const tl_rec *e = &L->r[i], *f = &L->f[j];
+		if (e->set == f->set && e->x == f->x && e->y == f->y && e->w == f->w && e->h == f->h) { L->r[i].frame = -1; cut++; break; }
+	}
+	static int said, lastV = -1;   // Timing=1: once a view
+	if (g_timing && said < 60 && vc + vr * 256 != lastV) { said++; lastV = vc + vr * 256; logf_("battle tilt: %d troops beyond the frame's top (view %d,%d), %d of %d frame records cut by it, %.2f ms", L->fn, vc, vr, cut, L->n, perf_now() - t0); }
+	return on != L->fn || memcmp(old, L->f, on * sizeof(tl_rec));
+}
+// When a finished frame goes to the screen: the sprites it no longer shows dropped (mostly drawn over), the rest published.
+static void tl_publish(void)
+{
+	if (!g_tilt) return;
+	tl_list *L = &g_tlLive;
+	if (!battle_zoom_on() || !g_back) {
+		if (L->n || L->fn || g_tlPub.n || g_tlPub.fn) {
+			L->n = L->used = L->fn = L->fused = 0;
+			AcquireSRWLockExclusive(&g_tlLock); g_tlPub.n = g_tlPub.used = g_tlPub.fn = g_tlPub.fused = 0; ReleaseSRWLockExclusive(&g_tlLock);
+		}
+		return;
+	}
+	const BYTE *bits = g_back->bits + g_back->org;
+	int pitch = g_back->pitch, n = 0, used = 0, left = -g_back->org;
+	for (int i = 0; i < L->n; i++) {
+		tl_rec e = L->r[i];
+		const BYTE *m = L->pool + e.off;
+		int all = 0, hit = 0;
+		for (int r = max(0, -e.y); r < e.h && e.y + r < g_frameH; r++) {
+			const BYTE *row = bits + (e.y + r) * pitch;
+			for (int c = max(0, left - e.x); c < e.w && e.x + c < GAME_W; c++) {
+				BYTE v = m[r * e.w + c];
+				if (!v) continue;
+				all++; hit += row[e.x + c] == v;
+			}
+		}
+		if (!all || hit * 10 < all * 6) { g_tlDirty = TRUE; continue; }
+		if (used != e.off) memmove(L->pool + used, L->pool + e.off, e.w * e.h);
+		e.off = used; used += e.w * e.h;
+		L->r[n++] = e;
+	}
+	L->n = n; L->used = used;
+	if (tl_far(L)) g_tlDirty = TRUE;
+	if (!g_tlDirty) return;
+	g_tlDirty = FALSE;
+	AcquireSRWLockExclusive(&g_tlLock);
+	g_tlPub.n = n; g_tlPub.used = used;
+	memcpy(g_tlPub.r, L->r, n * sizeof(tl_rec));
+	memcpy(g_tlPub.pool, L->pool, used);
+	g_tlPub.fn = L->fn; g_tlPub.fused = L->fused;
+	memcpy(g_tlPub.f, L->f, L->fn * sizeof(tl_rec));
+	memcpy(g_tlPub.fpool, L->fpool, L->fused * sizeof(DWORD));
+	ReleaseSRWLockExclusive(&g_tlLock);
+}
+// The presenter's side: what tl_apply left for the card, and the card's things.
+static struct {
+	const DWORD *pic;                         // the picture to tilt (NULL: none this time)
+	const tl_field *F;
+	int s, top, cols, mw, mh, ns;             // the field's rows (from top) and columns; the mask's size; sprites
+	float ax, ay, href;                       // the field's game x, y at the picture's 0, 0; the field's mean height (tl_keep)
+	RECT menu;                                // an open drop-down (picture pixels): left flat
+	WORD *mask; int maskCap;                  // which sprite (1 on) each field pixel of the frame shows
+	float spr[TL_MAX * 12];                   // per sprite: x, y, w, h in the picture; its feet's field x, y; its number, far; far: its HD pixels in the far atlas
+	DWORD *fpx; int farH;                     // the far troops' HD pixels (TL_FW wide, farH rows used)
+	BOOL failed, said, lastOn;
+	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK, *psF, *psB;
+	ID3D11Buffer *cb, *sb; ID3D11ShaderResourceView *sbV;
+	ID3D11RasterizerState *rs; ID3D11DepthStencilState *ds;
+	ID3D11Texture2D *out, *dep; ID3D11ShaderResourceView *outV; ID3D11RenderTargetView *outR; ID3D11DepthStencilView *depV; int outW, outH;
+	ID3D11Texture2D *hT, *lT, *aT, *cT; ID3D11ShaderResourceView *hV, *lV, *aV, *cV; int upBuilt;
+	ID3D11Texture2D *mT; ID3D11ShaderResourceView *mV; int mW, mH;
+	ID3D11Texture2D *fT; ID3D11ShaderResourceView *fV;
+	ID3D11Texture2D *clT; ID3D11ShaderResourceView *clV; int clW, clH;   // the picture without the army bar, gauge and report (ab_draw)
+	ID3D11Texture2D *baseT; int baseW, baseH; BOOL baseOk, fieldOut;     // a drop-down open: the tilted field from before it (out held the bare field: fieldOut)
+} g_tlg;
+// The battle's selection box while the field is tilted (h_box): its corners as the game has them, flat (the drag's
+// start and the mouse now, game points), and its colour. tl_gpu draws it straight through the corners as shown.
+static struct { volatile LONG tick; int sx, sy, cx, cy; DWORD rgb; } g_tlBox;
+static BOOL left_button_down(void);
+// How much of the heights' lift a picture row py gets (P: the near row, the pivot): none on the near row, all from
+// TL_NEAR rows up (as the shader's proj)
+#define TL_NEAR 160.0f
+static inline float tl_near(float py, float P) { float w = (P - py) / TL_NEAR; return w < 0 ? 0 : w > 1 ? 1 : w; }
+#define TL_FW 1024                           // the far atlas: 1024 x 1024
+static BOOL tl_screen(void) { BYTE s = *(BYTE *)0x004eac50; return s == 41 || s == 42 || s == 50; }
+static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
+{
+	g_tlg.pic = NULL;
+	const tl_field *F = g_tlField;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
+	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !tl_screen() || !g_bt.frame) return;   // (the bare field, 41 or 42, or a drop-down open on it, 50 (put back flat below): the end-of-battle scroll, 34, the dialogs, 30, stay flat)
+	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
+	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
+	if (W <= 0 || H <= 0) return;
+	AcquireSRWLockExclusive(&g_tlHitLock);
+	if (W * H > g_tlg.maskCap) {
+		free(g_tlg.mask);
+		g_tlg.mask = malloc((size_t)W * H * sizeof(WORD));
+		g_tlg.maskCap = g_tlg.mask ? W * H : 0;
+		g_tlg.ns = 0;
+		if (!g_tlg.mask) { ReleaseSRWLockExclusive(&g_tlHitLock); return; }
+	}
+	AcquireSRWLockShared(&g_tlLock);
+	g_tlMine.n = g_tlPub.n; g_tlMine.used = g_tlPub.used;
+	memcpy(g_tlMine.r, g_tlPub.r, g_tlPub.n * sizeof(tl_rec));
+	memcpy(g_tlMine.pool, g_tlPub.pool, g_tlPub.used);
+	g_tlMine.fn = g_tlPub.fn; g_tlMine.fused = g_tlPub.fused;
+	memcpy(g_tlMine.f, g_tlPub.f, g_tlPub.fn * sizeof(tl_rec));
+	memcpy(g_tlMine.fpool, g_tlPub.fpool, g_tlPub.fused * sizeof(DWORD));
+	ReleaseSRWLockShared(&g_tlLock);
+	memset(g_tlg.mask, 0, (size_t)W * H * sizeof(WORD));
+	int vc = view % 256, vr = view / 256, left = *(int *)0x004e6558, top = *(int *)0x004e6554, gx0 = PANEL_X - mapW, ns = 0;
+	for (int i = 0; i < g_tlMine.n; i++) {
+		const tl_rec *e = &g_tlMine.r[i];
+		const BYTE *m = g_tlMine.pool + e->off;
+		int ex = e->x - gx0, ey = e->y - 24, own = 0;   // in the field's pixels
+		WORD id = e->frame < 0 ? 0xffff : (WORD)(ns + 1);   // (cut by the frame's top: drawn from the far list, its pixels only hidden)
+		for (int r = max(0, -ey); r < e->h && ey + r < H; r++) {
+			const BYTE *row = g_bt.frame + (24 + ey + r) * g_bt.pitch + gx0;
+			WORD *o = g_tlg.mask + (ey + r) * W;
+			for (int c = max(0, -ex); c < e->w && ex + c < W; c++) { BYTE v = m[r * e->w + c]; if (v && row[ex + c] == v) { o[ex + c] = id; own++; } }
+		}
+		if (!own || e->frame < 0 || ns >= TL_MAX) continue;
+		float *q = g_tlg.spr + ns * 12;
+		q[0] = (float)(ex * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
+		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 0;
+		q[8] = q[9] = q[10] = q[11] = 0;
+		ns++;
+	}
+	// "Battle Paused" (h_paused: its letters at 0x10e, 0x1ae and its arrow at 400, 0x1c4, moved down to the field's bottom)
+	// stays flat on top: its own pixels the frame still shows (the letters from the HD text layer, as the picture finds them;
+	// the arrow, frame 0x4d of the buffer at 0x5bb540, from its art) are marked 0xfffe, drawn flat over the tilt
+	{
+		int dy = g_frameH - GAME_H - 24, org = g_back ? g_back->org : 0, TW = g_txtW;
+		const BYTE *tv = g_txtS ? g_txtValidS : g_txtValid, *ts = g_txtS ? g_txtShadowS : g_txtShadow;
+		if (g_txt && g_hdText && tv && ts && TW > 0)
+			for (int y = max(24, 0x1ae + dy - 4); y < min(24 + H, 0x1ae + dy + 28); y++) for (int x = max(gx0, 0x10e - 8); x < min(gx0 + W, 0x10e + 240); x++) {
+				int f = y * TW + org + x;
+				if (org + x >= 0 && org + x < TW && y < g_txtH && tv[f] && g_bt.frame[y * g_bt.pitch + x] == ts[f]) g_tlg.mask[(y - 24) * W + x - gx0] = 0xfffe;
+			}
+		const BYTE *data = NULL;
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == (const BYTE *)0x005bb540) { data = g_spriteSets[i].data; break; }
+		if (data && 0x4d < *(const int *)data && ((const int *)data)[1 + 0x4d]) {
+			const BYTE *p = data + ((const int *)data)[1 + 0x4d], *idx = p + 4;
+			int aw = *(const WORD *)p, ah = *(const WORD *)(p + 2), ax0 = 400 - gx0, ay0 = 0x1c4 + dy - 24;
+			for (int r = max(0, -ay0); r < ah && ay0 + r < H; r++) for (int c = max(0, -ax0); c < aw && ax0 + c < W; c++) {
+				BYTE v = idx[r * aw + c];
+				if (v && g_bt.frame[(24 + ay0 + r) * g_bt.pitch + gx0 + ax0 + c] == v) g_tlg.mask[(ay0 + r) * W + ax0 + c] = 0xfffe;
+			}
+		}
+		// a pixel more around them: the HD letters' soft edges reach past the game's own pixels (left in the tilted ground, specks)
+		int y0 = max(0, 0x1ae + dy - 24 - 6), y1 = min(H, 0x1c4 + dy - 24 + 40), x0 = max(0, 0x10e - 10 - gx0), x1 = min(W, 0x10e + 242 - gx0);
+		for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+			if (g_tlg.mask[y * W + x] != 0xfffe) continue;
+			for (int j = max(y0, y - 1); j <= min(y1 - 1, y + 1); j++) for (int i = max(x0, x - 1); i <= min(x1 - 1, x + 1); i++) if (!g_tlg.mask[j * W + i]) g_tlg.mask[j * W + i] = 0xfffd;
+		}
+		for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (g_tlg.mask[y * W + x] == 0xfffd) g_tlg.mask[y * W + x] = 0xfffe;
+	}
+	// the troops beyond the frame's top, their HD pixels packed in rows into the far atlas
+	if (g_tlMine.fn && !g_tlg.fpx) g_tlg.fpx = malloc((size_t)TL_FW * TL_FW * 4);
+	int fx = 0, fy = 0, rowH = 0, ns0 = ns;
+	for (int i = 0; i < g_tlMine.fn && g_tlg.fpx && ns < TL_MAX; i++) {
+		const tl_rec *e = &g_tlMine.f[i];
+		int w2 = 2 * e->w, h2 = 2 * e->h, j = 0;
+		while (j < i && g_tlMine.f[j].off != e->off) j++;
+		float ax, ay;
+		if (j < i) { ax = g_tlg.spr[(ns0 + j) * 12 + 8]; ay = g_tlg.spr[(ns0 + j) * 12 + 9]; }   // the same pixels as an earlier one: its spot
+		else {
+			if (w2 > TL_FW) break;
+			if (fx + w2 > TL_FW) { fx = 0; fy += rowH; rowH = 0; }
+			if (fy + h2 > TL_FW) break;
+			for (int r = 0; r < h2; r++) memcpy(g_tlg.fpx + (size_t)(fy + r) * TL_FW + fx, g_tlMine.fpool + e->off + r * w2, w2 * 4);
+			ax = (float)fx; ay = (float)fy;
+			fx += w2; rowH = max(rowH, h2);
+		}
+		float *q = g_tlg.spr + ns * 12;
+		q[0] = (float)((e->x - gx0) * s); q[1] = (float)((e->y + 24) * s); q[2] = (float)(e->w * s); q[3] = (float)(e->h * s);
+		q[4] = e->x + e->fx + 0.5f + vc * 32 - left; q[5] = e->y + e->foot + 1.0f + vr * 32 - top; q[6] = (float)(ns + 1); q[7] = 1;
+		q[8] = ax; q[9] = ay; q[10] = q[11] = 0;
+		ns++;
+	}
+	g_tlg.farH = fy + rowH;
+	g_tlg.F = F; g_tlg.s = s; g_tlg.top = 48 * s; g_tlg.cols = min(w, mapW * s); g_tlg.mw = W; g_tlg.mh = H; g_tlg.ns = ns;
+	g_tlg.ax = vc * 32.0f - left + gx0; g_tlg.ay = vr * 32.0f - top - 24;
+	g_tlg.href = F->href;
+	SetRectEmpty(&g_tlg.menu);
+	if (g_bt.menu) SetRect(&g_tlg.menu, max(0, g_bt.mx0) * s, 48 * s, min(mapW, g_bt.mx1) * s, min(h / s, g_bt.my1) * s);
+	ReleaseSRWLockExclusive(&g_tlHitLock);
+	g_tlg.pic = px;
+}
+static const char kTlShader[] =
+"Texture2D<float4> T : register(t0);\n"          // the picture (lit)
+"Texture2D<float4> M : register(t1);\n"          // the light map (640 x 640, 128 = as drawn)
+"Texture2D<float> H : register(t2);\n"           // the heights (640 x 640, HD pixels)
+"Texture2D<float4> At : register(t3);\n"         // the ground's tiles
+"Texture2D<uint> Ce : register(t4);\n"           // each cell's tile (65535: none)
+"Texture2D<uint> Mk : register(t5);\n"           // which troop sprite each field pixel of the frame shows (0: none)
+"StructuredBuffer<float4> Sp : register(t6);\n"  // per sprite: its rectangle in the picture; its feet's field x, y, its number, far; far: its place in Fa
+"Texture2D<float4> Fa : register(t7);\n"         // the troops beyond the frame: their HD pixels (alpha: the art's own)
+"SamplerState S : register(s0);\n"
+"cbuffer Z : register(b2) { float4 A; float4 B; float4 C; float4 D; float4 E; };\n"
+// A: picture w, h, s (its pixels a game pixel), the field's first row; B: the field's columns, slide x, y, squash;
+// C: the field's game x, y at the picture's 0, 0, first mesh column, mesh columns; D: pivot row, lift, mean height; E: atlas w, h
+"static const float3 kSky = float3(0.20, 0.23, 0.27);\n"
+"float hgt(float2 w) { float2 t = w / 4 - 0.5; int2 i = int2(floor(t)); float2 f = t - i; int2 j = clamp(i + 1, 0, 639); i = clamp(i, 0, 639);\n"
+"  return lerp(lerp(H.Load(int3(i, 0)), H.Load(int3(j.x, i.y, 0)), f.x), lerp(H.Load(int3(i.x, j.y, 0)), H.Load(int3(j, 0)), f.x), f.y); }\n"
+"float2 flat(float2 w) { return (w - C.xy) * A.z + B.yz; }\n"   // a field point in the (sliding) picture
+// (the heights' lift eases to none over the last TL_NEAR rows: a hill on the frame's near row lifted it off the
+// screen's bottom, and the strip under it, ground built from the tiles, showed as a line that moved with the view)
+"#define TL_NEAR 160\n"
+"float2 proj(float2 w, float h) { float2 p = flat(w); return float2(p.x, D.x + (p.y - D.x) * B.w - D.y * (h - D.z) * saturate((D.x - p.y) / (TL_NEAR * A.z))); }\n"
+"float4 ndc(float2 q, float z) { return float4(q.x / A.x * 2 - 1, 1 - q.y / A.y * 2, z, 1); }\n"
+"uint mask(float2 p) { int2 m = int2(floor((p - B.yz) / A.z)) - int2(0, 48); return Mk.Load(int3(m, 0)); }\n"
+"struct VG { float4 pos : SV_Position; float2 w : TEXCOORD0; };\n"
+"VG vsG(uint id : SV_VertexID) {\n"
+"  uint q = id / 6, k = id % 6, gw = (uint)C.w;\n"
+"  int2 c = int2((int)C.z + (int)(q % gw) + (int)((26u >> k) & 1), (int)(q / gw) + (int)((52u >> k) & 1) - (int)E.z);\n"   // (E.z rows before the field's first)
+"  float2 w = (float2(c) + 0.5) * 4; VG o; o.w = w;\n"
+"  o.pos = ndc(proj(w, H.Load(int3(clamp(c, 0, 639), 0))), 0.9 - w.y / 3200); return o; }\n"
+// the picture over the rows a screen pixel covers (the squash puts ~1.4 picture rows in a screen row: one sample
+// a row skipped some, in lines that crawled up and down as the view scrolled, like an interlaced video)
+"float3 tp(float2 p, float d) { float o = d / 3; return (T.SampleLevel(S, float2(p.x, p.y - o) / A.xy, 0).rgb + T.SampleLevel(S, p / A.xy, 0).rgb\n"
+"  + T.SampleLevel(S, float2(p.x, p.y + o) / A.xy, 0).rgb) / 3; }\n"
+"float4 psG(VG i) : SV_Target {\n"
+"  float2 p = flat(i.w); float d = clamp(abs(ddy(p.y)), 1, 6);\n"
+"  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
+"  bool own = pic && mask(p) == 0;\n"
+"  float k = saturate((p.y - A.w) / (120 * A.z));\n"   // the frame's far edge: faded into the ground beyond it over 24 game pixels (no seam)
+"  if (own && k >= 1) return float4(tp(p, d), 1);\n"
+"  int2 c = int2(floor(i.w / 32)), cc = clamp(c, 0, 79);\n"
+"  float o = max(max(-i.w.x, i.w.x - 2560), max(-i.w.y, i.w.y - 2560));\n"   // past the field's edge: its edge cells carried on, into a haze
+"  uint t = Ce.Load(int3(cc, 0));\n"
+"  if (t == 65535) return pic ? float4(tp(p, d), 1) : float4(kSky, 1);\n"
+"  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
+"  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb * M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
+"  g = lerp(g, kSky, saturate(o / 192));\n"
+"  return float4(own ? lerp(g, tp(p, d), k) : g, 1); }\n"
+"struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; float2 hd : TEXCOORD2; nointerpolation float3 far : TEXCOORD3; };\n"
+"VS2 vsS(uint id : SV_VertexID) {\n"
+"  uint n = id / 6, k = id % 6; float4 r = Sp[3 * n], f = Sp[3 * n + 1], a = Sp[3 * n + 2];\n"
+"  float2 e = float2((26u >> k) & 1, (52u >> k) & 1), s = r.xy + B.yz + e * r.zw;\n"
+"  float dy = proj(f.xy, hgt(f.xy)).y - flat(f.xy).y;\n"   // the feet's lift: the sprite stands where they are
+"  VS2 o; o.src = s; o.id = (uint)f.z; o.hd = a.xy + e * r.zw / A.z * 2; o.far = float3(f.w, f.xy);\n"
+"  o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - 0.001); return o; }\n"
+"float4 psS(VS2 i) : SV_Target {\n"
+"  if (i.far.x > 0.5) {\n"   // beyond the frame: its own HD art, lit where it stands
+"    float4 c = Fa.Load(int3(int2(floor(i.hd)), 0)); if (c.a < 0.5) discard;\n"
+"    return float4(c.rgb * M.SampleLevel(S, clamp(i.far.yz, 0, 2560) / 2560, 0).rgb * (255.0 / 128), 1); }\n"
+"  if (mask(i.src) != i.id) discard;\n"
+"  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
+"float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n"
+"float4 psF(float4 pos : SV_Position) : SV_Target {\n"   // game text over the field (0xfffe in the mask): flat on top, as drawn
+"  if (mask(pos.xy) != 65534) discard; return float4(T.Load(int3(int2(pos.xy), 0)).rgb, 1); }\n"
+"float4 psB(float4 pos : SV_Position) : SV_Target {\n"   // the selection box (E.w: its colour, 0xRRGGBB), straight on the screen
+"  uint v = (uint)E.w; return float4((v >> 16 & 255) / 255.0, (v >> 8 & 255) / 255.0, (v & 255) / 255.0, 1); }\n";
+static void tl_gpu_release(void)
+{
+	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.psB); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
+	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
+	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT); REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
+	REL(g_tlg.baseT); g_tlg.baseW = g_tlg.baseH = 0; g_tlg.baseOk = g_tlg.fieldOut = FALSE;
+	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
+}
+static void tl_gpu_fail(const char *why)
+{
+	logf_("battle tilt: %s on the GPU: the field stays flat", why);
+	g_tlg.failed = TRUE;
+	tl_gpu_release();
+}
+// A texture the card only reads (dynamic: written each picture).
+static BOOL tl_tex(DXGI_FORMAT fmt, int w, int h, const void *px, int pitch, BOOL dynamic, ID3D11Texture2D **t, ID3D11ShaderResourceView **v)
+{
+	REL(*v); REL(*t);
+	D3D11_TEXTURE2D_DESC td;
+	memset(&td, 0, sizeof td);
+	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = fmt; td.SampleDesc.Count = 1;
+	td.Usage = dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	td.CPUAccessFlags = dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
+	D3D11_SUBRESOURCE_DATA sd = { px, (UINT)pitch, 0 };
+	if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, dynamic ? NULL : &sd, t))) return FALSE;
+	return SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)*t, NULL, v));
+}
+static BOOL tl_shaders(void)
+{
+	typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+	compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+	static const char *const entry[7] = { "vsG", "vsS", "psG", "psS", "psK", "psF", "psB" };
+	for (int i = 0; i < 7; i++) {
+		ID3DBlob *code = NULL, *err = NULL;
+		HRESULT hr = compile ? compile(kTlShader, sizeof kTlShader - 1, "lords2hd-tilt", NULL, NULL, entry[i], i < 2 ? "vs_5_0" : "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+		if (FAILED(hr)) { if (err) logf_("shader %s: %s", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); return FALSE; }
+		REL(err);
+		void *b = ID3D10Blob_GetBufferPointer(code); SIZE_T n = ID3D10Blob_GetBufferSize(code);
+		hr = i == 0 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsG)
+			: i == 1 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsS)
+			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : i == 4 ? &g_tlg.psK : i == 5 ? &g_tlg.psF : &g_tlg.psB);
+		REL(code);
+		if (FAILED(hr)) return FALSE;
+	}
+	D3D11_BUFFER_DESC bd = { 80, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_tlg.cb))) return FALSE;
+	D3D11_BUFFER_DESC sb = { TL_MAX * 48, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16 };
+	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &sb, NULL, &g_tlg.sb))) return FALSE;
+	D3D11_SHADER_RESOURCE_VIEW_DESC sv;
+	memset(&sv, 0, sizeof sv);
+	sv.Format = DXGI_FORMAT_UNKNOWN; sv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sv.Buffer.FirstElement = 0; sv.Buffer.NumElements = TL_MAX * 3;
+	if (FAILED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_tlg.sb, &sv, &g_tlg.sbV))) return FALSE;
+	D3D11_RASTERIZER_DESC rd;
+	memset(&rd, 0, sizeof rd);
+	rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
+	if (FAILED(ID3D11Device_CreateRasterizerState(g_gpu.dev, &rd, &g_tlg.rs))) return FALSE;
+	D3D11_DEPTH_STENCIL_DESC dd;
+	memset(&dd, 0, sizeof dd);
+	dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_LESS;
+	return SUCCEEDED(ID3D11Device_CreateDepthStencilState(g_gpu.dev, &dd, &g_tlg.ds));
+}
+// From gpu_present, after the light: the view to read the picture from (sv as it was when not tilted).
+static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh)
+{
+	if (!src) return g_tlg.lastOn && g_tlg.outW == sw && g_tlg.outH == sh ? g_tlg.outV : sv;   // a repeat: as the last picture
+	const DWORD *pic = g_tlg.pic;
+	g_tlg.pic = NULL; g_tlg.lastOn = FALSE;
+	BOOL wasField = g_tlg.fieldOut;   // out holds the bare tilted field (the picture before a drop-down opened)
+	g_tlg.fieldOut = FALSE;
+	if (!pic || g_tlg.failed || !sv) { g_tlShown = FALSE; return sv; }
+	int ox = 0, oy = 0;
+	if (src == g_ss.out && g_ssSliding && g_ss.cur == pic) { ox = g_ss.dx; oy = g_ss.dy; }   // sliding: new-picture x shows at x + ox
+	else if (src != pic) { g_tlShown = FALSE; return sv; }
+	double t0 = perf_now();
+	if (!g_tlg.vsG && !tl_shaders()) { tl_gpu_fail("no shaders"); return sv; }
+	const tl_field *F = g_tlg.F;
+	if (F->built != g_tlg.upBuilt) {   // a new field: its heights, light and tiles up once
+		g_tlg.upBuilt = 0; wasField = FALSE;
+		if (!tl_tex(DXGI_FORMAT_R32_FLOAT, BL_N, BL_N, F->hgt, BL_N * 4, FALSE, &g_tlg.hT, &g_tlg.hV) ||
+			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, BL_N, BL_N, F->light, BL_N * 4, FALSE, &g_tlg.lT, &g_tlg.lV) ||
+			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, 1024, F->atlasH, F->atlas, 1024 * 4, FALSE, &g_tlg.aT, &g_tlg.aV) ||
+			!tl_tex(DXGI_FORMAT_R16_UINT, 80, 80, F->cell, 80 * 2, FALSE, &g_tlg.cT, &g_tlg.cV)) { tl_gpu_fail("no field textures"); return sv; }
+		g_tlg.upBuilt = F->built;
+	}
+	if (sw != g_tlg.outW || sh != g_tlg.outH) {
+		g_tlg.outW = g_tlg.outH = 0; wasField = FALSE;
+		REL(g_tlg.depV); REL(g_tlg.dep);
+		D3D11_TEXTURE2D_DESC td;
+		memset(&td, 0, sizeof td);
+		td.Width = sw; td.Height = sh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_D32_FLOAT; td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+		if (!gpu_tex(&g_tlg.out, &g_tlg.outV, &g_tlg.outR, sw, sh, FALSE) || FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.dep)) ||
+			FAILED(ID3D11Device_CreateDepthStencilView(g_gpu.dev, (ID3D11Resource *)g_tlg.dep, NULL, &g_tlg.depV))) { tl_gpu_fail("no texture"); return sv; }
+		g_tlg.outW = sw; g_tlg.outH = sh;
+	}
+	if (g_tlg.mw != g_tlg.mW || g_tlg.mh != g_tlg.mH) {
+		g_tlg.mW = g_tlg.mH = 0;
+		if (!tl_tex(DXGI_FORMAT_R16_UINT, g_tlg.mw, g_tlg.mh, NULL, 0, TRUE, &g_tlg.mT, &g_tlg.mV)) { tl_gpu_fail("no mask"); return sv; }
+		g_tlg.mW = g_tlg.mw; g_tlg.mH = g_tlg.mh;
+	}
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.mT, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no mask upload"); return sv; }
+	for (int y = 0; y < g_tlg.mh; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, g_tlg.mask + (size_t)y * g_tlg.mw, g_tlg.mw * sizeof(WORD));
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.mT, 0);
+	if (g_tlg.ns) {
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no sprite upload"); return sv; }
+		memcpy(m.pData, g_tlg.spr, g_tlg.ns * 48);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.sb, 0);
+	}
+	if (g_tlg.farH > 0) {   // the far troops' pixels (the rows used)
+		if (!g_tlg.fT && !tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, TL_FW, TL_FW, NULL, 0, TRUE, &g_tlg.fT, &g_tlg.fV)) { tl_gpu_fail("no far atlas"); return sv; }
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.fT, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no far upload"); return sv; }
+		for (int y = 0; y < g_tlg.farH; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, g_tlg.fpx + (size_t)y * TL_FW, TL_FW * 4);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.fT, 0);
+	}
+	int s = g_tlg.s, cols = g_tlg.cols, top = g_tlg.top;
+	int i0 = max(0, (int)floorf(g_tlg.ax / 4) - 16), i1 = min(BL_N - 1, (int)ceilf((g_tlg.ax + (float)cols / s) / 4) + 16), gw = i1 - i0;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { tl_gpu_fail("no constants"); return sv; }
+	float *c = m.pData;
+	c[0] = (float)sw; c[1] = (float)sh; c[2] = (float)s; c[3] = (float)top;
+	c[4] = (float)cols; c[5] = (float)ox; c[6] = (float)oy; c[7] = g_tlSquash;
+	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
+	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
+	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = (float)(g_tlBox.rgb & 0xffffff);
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
+	// a drop-down open (the battle paused under it): the tilted field as it was just before, kept; the drop-down, the
+	// paused text and the army bar put on it flat. (Tilting this picture would lay the drop-down on the ground as well.)
+	BOOL menu = !IsRectEmpty(&g_tlg.menu);
+	if (!menu) g_tlg.baseOk = FALSE;
+	else if (!g_tlg.baseOk && wasField) {
+		if (g_tlg.baseW != sw || g_tlg.baseH != sh) {
+			REL(g_tlg.baseT); g_tlg.baseW = g_tlg.baseH = 0;
+			D3D11_TEXTURE2D_DESC td;
+			ID3D11Texture2D_GetDesc(g_tlg.out, &td);
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.MiscFlags = 0;
+			if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.baseT))) { g_tlg.baseW = sw; g_tlg.baseH = sh; }
+		}
+		if (g_tlg.baseT) { ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.baseT, (ID3D11Resource *)g_tlg.out); g_tlg.baseOk = TRUE; }
+	}
+	BOOL held = menu && g_tlg.baseOk;
+	// the bar and the side panel as they are; the field drawn over them
+	ID3D11Resource *srcR = NULL;
+	ID3D11ShaderResourceView_GetResource(sv, &srcR);
+	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, held ? (ID3D11Resource *)g_tlg.baseT : srcR);
+	// the ground and the troops are read from the picture as it was before ab_draw: the army bar, gauge and report
+	// would be tilted with the ground (they are put back flat at the end)
+	ID3D11ShaderResourceView *picV = sv;
+	if (g_abFlatN) {
+		if (g_tlg.clW != sw || g_tlg.clH != sh) {
+			REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
+			D3D11_TEXTURE2D_DESC td;
+			ID3D11Texture2D_GetDesc((ID3D11Texture2D *)srcR, &td);
+			td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = 0; td.MiscFlags = 0;
+			if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.clT)) &&
+				SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_tlg.clT, NULL, &g_tlg.clV))) { g_tlg.clW = sw; g_tlg.clH = sh; }
+			else { REL(g_tlg.clV); REL(g_tlg.clT); }
+		}
+		if (g_tlg.clV) {
+			ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.clT, srcR);
+			int y0, rows; const DWORD *was;
+			for (int i = 0; ab_undo_band(i, &y0, &rows, &was); i++) {
+				if (y0 < 0 || y0 + rows > sh) continue;
+				D3D11_BOX box = { 0, (UINT)y0, 0, (UINT)sw, (UINT)(y0 + rows), 1 };
+				ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_tlg.clT, 0, &box, was, sw * 4, 0);
+			}
+			picV = g_tlg.clV;
+		}
+	}
+	ID3D11ShaderResourceView *none[8] = { NULL }, *ps[8] = { picV, g_tlg.lV, g_tlg.hV, g_tlg.aV, g_tlg.cV, g_tlg.mV, NULL, g_tlg.fV }, *vsr[7] = { NULL, NULL, g_tlg.hV, NULL, NULL, NULL, g_tlg.sbV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, none);
+	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
+	D3D11_RECT field = { 0, top, cols, sh };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_RSSetState(g_gpu.ctx, g_tlg.rs);
+	ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &field);
+	ID3D11DeviceContext_VSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
+	if (!held) {
+	// the sky past the field's far edge
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psK, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	// the ground, then the troops upright on it
+	ID3D11DeviceContext_ClearDepthStencilView(g_gpu.ctx, g_tlg.depV, D3D11_CLEAR_DEPTH, 1.0f, 0);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, g_tlg.depV);
+	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, g_tlg.ds, 0);
+	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, vsr);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, ps);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsG, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psG, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)gw * (BL_N - 1 + 2 * TL_SKIRT) * 6, 0);
+	if (g_tlg.ns) {
+		ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_tlg.vsS, NULL, 0);
+		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psS, NULL, 0);
+		ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)g_tlg.ns * 6, 0);
+	}
+	}
+	// game text over the field, flat on top
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psF, NULL, 0);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	// the selection box (h_box left it out of the frame: drawn there, the tilt bent it with the ground): straight,
+	// its top and bottom where its corners show on the tilted ground, a field pixel thick as the game's
+	if (!held && g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down() && g_tlField) {
+		const tl_field *Fb = g_tlField;
+		int mapW = battle_map_w(), fh = 2 * GAME_H - 48, gx0 = PANEL_X - mapW;
+		LONG bv = g_snapView >= 0 ? g_snapView : BATTLE_VIEW_NOW();   // (the view of the frame shown, as the ground)
+		int vc = bv % 256, vr = bv / 256, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
+		float ax = vc * 32.0f - left + PANEL_X - mapW, ay = vr * 32.0f - topG - 24, P = (float)(fh + 48), Lf = g_tlLift / 2;
+		int gx[2] = { g_tlBox.sx, g_tlBox.cx }, gy[2] = { g_tlBox.sy, g_tlBox.cy };
+		float X[2], Y[2];
+		for (int k = 0; k < 2; k++) {
+			float fx = (float)(gx[k] - gx0), py = (float)(gy[k] - 24 + 48) + 0.5f;
+			X[k] = fx;
+			Y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(Fb, fx + 0.5f + ax, py + ay) - Fb->href) * tl_near(py, P);
+		}
+		int x0 = (int)floorf(min(X[0], X[1])) * s, x1 = ((int)floorf(max(X[0], X[1])) + 1) * s;
+		int y0 = (int)floorf(min(Y[0], Y[1]) * s), y1 = (int)floorf(max(Y[0], Y[1]) * s) + s;
+		D3D11_RECT e[4] = { { x0, y0, x1, y0 + s }, { x0, y1 - s, x1, y1 }, { x0, y0, x0 + s, y1 }, { x1 - s, y0, x1, y1 } };
+		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psB, NULL, 0);
+		for (int k = 0; k < 4; k++) {
+			D3D11_RECT r = { max(e[k].left, 0), max(e[k].top, top), min(e[k].right, cols), min(e[k].bottom, sh) };
+			if (r.right <= r.left || r.bottom <= r.top) continue;
+			ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &r);
+			ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+		}
+		ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &field);
+	}
+	// an open drop-down stays flat
+	if (!IsRectEmpty(&g_tlg.menu)) {
+		D3D11_BOX box = { g_tlg.menu.left, g_tlg.menu.top, 0, g_tlg.menu.right, g_tlg.menu.bottom, 1 };
+		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, 0, g_tlg.menu.left, g_tlg.menu.top, 0, srcR, 0, &box);
+	}
+	// so do the strength gauge, the army bar and the battle report (ab_draw drew them into the flat picture)
+	for (int i = 0; i < g_abFlatN; i++) {
+		RECT r = g_abFlat[i], f = { 0, top, cols, sh };
+		if (!IntersectRect(&r, &r, &f)) continue;
+		D3D11_BOX box = { (UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1 };
+		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, 0, r.left, r.top, 0, srcR, 0, &box);
+	}
+	REL(srcR);
+	// as gpu_pass expects it
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+	ID3D11DeviceContext_OMSetDepthStencilState(g_gpu.ctx, NULL, 0);
+	ID3D11DeviceContext_RSSetState(g_gpu.ctx, NULL);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 8, none);
+	ID3D11DeviceContext_VSSetShaderResources(g_gpu.ctx, 0, 7, none);
+	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
+	if (!g_tlg.said) { g_tlg.said = TRUE; logf_("battle tilt: on the GPU (%dx%d, squash %.2f, lift %.2f, %d mesh columns)", sw, sh, g_tlSquash, g_tlLift, gw); }
+	if (g_timing) {   // Timing=1: what the tilt costs the CPU a picture (the card's time is in the bench's GPU figure)
+		static int n; static double sum, tl;
+		double now = perf_now();
+		n++; sum += now - t0;
+		if (!tl) tl = now;
+		if (now - tl >= 5000) { logf_("timing: battle tilt %.2f ms a picture to send (%d pictures, %d sprites)", sum / n, n, g_tlg.ns); n = 0; sum = 0; tl = now; }
+	}
+	g_tlg.lastOn = TRUE; g_tlShown = TRUE; g_tlg.fieldOut = !menu;
+	return g_tlg.outV;
+}
+// A click on the tilted field (fx, fy: the field's point shown, as client_to_game has it): the flat point
+// the game expects, through the heights. From the near edge up, the first row of the field whose ground
+// reaches the point; a point beyond the frame's rows (the far ground the tilt shows) clamps to its edge.
+static void tl_field_point(int *fx, int *fy, int fw, int fh)
+{
+	const tl_field *F = g_tlField;
+	if (!g_tilt || !g_tlShown || !F || !battle_zoom_on() || wz_shown()) return;
+	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	float ax = vc * 32.0f - left + PANEL_X - fw, ay = vr * 32.0f - top - 24;
+	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = F->href;
+	float wx = *fx + 0.5f + ax, Y = *fy + 48 + 0.5f, prev = 0, hit = P + 400;
+	// on a troop drawn upright: that troop's own pixel (the nearest one there, as drawn), not the ground behind it.
+	// A click on one of its own pixels first (the front one there); else anywhere in a troop's box, a little
+	// more around it (thin figures, archers' bows and legs, are mostly gaps: the ground behind them is far up
+	// the field, where the game finds no one), the front troop's pixel nearest the click.
+	int got = -1, gotX = -1;
+	AcquireSRWLockShared(&g_tlHitLock);
+	if (g_tlg.mask && g_tlg.s > 0 && g_tlg.mw == fw) {
+		float s = (float)g_tlg.s, best = -1e9f, P1 = (float)(fh + 48), d2 = 1e18f, bestNear = -1e9f;
+		const int R = 5;   // (field px: the reach around a troop's own pixels)
+		int nearY = -1, nearX = -1;
+		for (int i = 0; i < g_tlg.ns; i++) {
+			const float *q = g_tlg.spr + i * 12;
+			if (q[7]) continue;   // (beyond the frame: the game has no troop there to click)
+			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) * tl_near(footY, P1) - footY;
+			float px = *fx + 0.5f, py = Y - dy;   // the flat point under the shown one, if it is this troop's
+			if (px < q[0] / s - R || px >= (q[0] + q[2]) / s + R || py < q[1] / s - R || py >= (q[1] + q[3]) / s + R) continue;
+			int mx = (int)px, my = (int)floorf(py) - 48;
+			for (int j = max(0, my - R); j <= min(g_tlg.mh - 1, my + R); j++) for (int k = max(0, mx - R); k <= min(g_tlg.mw - 1, mx + R); k++) {
+				if (g_tlg.mask[j * g_tlg.mw + k] != i + 1) continue;
+				float ddx = k + 0.5f - px, ddy = j + 48 + 0.5f - py, d = ddx * ddx + ddy * ddy;
+				if (d > R * R) continue;
+				if (d < d2 - 0.01f || (d < d2 + 0.01f && q[5] > bestNear)) { d2 = d; bestNear = q[5]; nearY = j; nearX = k; }
+			}
+			if (my < 0 || my >= g_tlg.mh || mx < 0 || mx >= g_tlg.mw || q[5] <= best || g_tlg.mask[my * g_tlg.mw + mx] != i + 1) continue;
+			best = q[5]; got = my; gotX = mx;
+		}
+		if (got < 0 && nearY >= 0) { got = nearY; gotX = nearX; }
+	}
+	ReleaseSRWLockShared(&g_tlHitLock);
+	if (got >= 0) {
+		if (g_clickLog) logf_("battle tilt: the point %d,%d shown is on a troop at %d,%d on the field", *fx, *fy, gotX, got);
+		*fx = max(0, min(fw - 1, gotX));
+		*fy = min(fh - 1, got);
+		return;
+	}
+	for (int py = (int)P + 400; py >= -2700; py--) {
+		float y = P + (py + 0.5f - P) * K - Lf * (tl_h(F, wx, py + 0.5f + ay) - href) * tl_near(py + 0.5f, P);
+		if (y <= Y) { hit = py == (int)P + 400 ? py + 0.5f : py + 0.5f + (Y - y) / max(1e-3f, prev - y); break; }
+		prev = y; hit = py + 0.5f;
+	}
+	int ny = (int)floorf(hit) - 48;
+	if (g_clickLog) logf_("battle tilt: the point %d,%d shown is %d,%d on the field", *fx, *fy, *fx, max(0, min(fh - 1, ny)));
+	*fy = max(0, min(fh - 1, ny));
+}
+// The driver's clicks (remote mode) are game points of the picture: on the tilted field, as a player's.
+static void tl_game_point(int *x, int *y)
+{
+	if (!g_tilt || !g_tlShown || !battle_zoom_on() || menu_doubled()) return;
+	int mapW = battle_map_w(), fh = 2 * GAME_H - 48, sx = *x - (PANEL_X - mapW), sy = *y - 24;
+	if (sx < 0 || sx >= mapW || sy < 0 || sy >= fh) return;
+	tl_field_point(&sx, &sy, mapW, fh);
+	*x = PANEL_X - mapW + sx; *y = 24 + sy;
+}
+
 static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 {
 	static DWORD *pic, *pic2, *picB, *pic2B, *picC, *pic2C, *ssOut;
@@ -7018,6 +8818,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	EnterCriticalSection(&g_lock);
 	memcpy(copy, g_primary->bits, pitch * fh);
 	g_paceReadSeq = g_pacePrimarySeq;
+	g_snapView = g_copyView;   // (the view of the frame just taken)
 	LeaveCriticalSection(&g_lock);
 	RECT v, c;
 	view_rect(&v);
@@ -7042,6 +8843,12 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 				diffRows, firstRow, lastRowD, fh, forced);
 		}
 		lastCol = col; lastRow = row;
+	}
+	// the tilted field's selection box is not in the frame (h_box): a box that starts, moves or ends is a new picture all the same
+	{
+		static LONG boxTick; static BOOL boxOn;
+		BOOL on = *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down();
+		if (g_tlBox.tick != boxTick || on != boxOn) { forced = TRUE; boxTick = g_tlBox.tick; boxOn = on; }
 	}
 	if (!forced && palSame && memcmp(copy, shown, pitch * fh) == 0) return FALSE;
 	// A half-drawn battle frame (entering a battle the game shows its frame before the battlefield is
@@ -7143,6 +8950,9 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25D: the troops' shadows, under the light
+	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
+	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25DTilt: what the card needs to tilt it
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
 		static int lastCol = -9999, lastRow = -9999;
@@ -7533,6 +9343,103 @@ static BOOL cz_win_spans(int sx, int sw)
 	}
 	return TRUE;
 }
+// What the zoomed-out county map does on each screen. One list for the draw (cz_draw) and the picture (present):
+// - CZ_MAP: the map itself, the whole field.
+// - CZ_WINDOW: a window moved to the middle (window_screen).
+// - CZ_OVER: a panel the game draws over the map and leaves there, the map frozen under it: a top menu (50) and
+//   what it opens (Load 53, Save 54, Advanced 57, Sounds 66, Display 67, the two speeds 33, Game Help 49, About 37),
+//   the yes/no box (30),
+//   the battle question and its result (18, 19), siege preparations (29), the treasury (9) and the other panels
+//   drawn the same way (17, 20, 21, 22, 24, 25).
+// - CZ_FADE: the end of a turn (FUN_004b0cb4, called only there): 35 fades the palette, 36 loads the season and
+//   redraws the map once. The map itself, as just before.
+// - CZ_NO: everything else (the paintings, the battles): never zoomed out.
+enum { CZ_NO, CZ_MAP, CZ_WINDOW, CZ_OVER, CZ_FADE };
+static int cz_screen(int screen)
+{
+	if (map_screen(screen)) return CZ_MAP;
+	if (window_screen(screen)) return CZ_WINDOW;
+	switch (screen) {
+	case 35: case 36: return CZ_FADE;
+	case 57: // (over the map only here: with 0x4f0350 set it is over a window, window_screen)
+	case 9: case 17: case 18: case 19: case 20: case 21: case 22: case 24: case 25:
+	case 29: case 30: case 33: case 37: case 49: case 50: case 53: case 54: case 66: case 67: return CZ_OVER;
+	}
+	return CZ_NO;
+}
+// The zoomed-out map shows: kind (cz_screen), a message is up and its scroll is found (msg_spans_end), the
+// reference (g_czRefPub) is of this frame, the map kept under the window (g_snap8) is of this width.
+static BOOL cz_shows(int kind, BOOL msgUp, BOOL msgSpans, BOOL ref, BOOL snap)
+{
+	if (kind == CZ_OVER) return ref;   // (with a message up too: its scroll is found like the panel)
+	if (msgUp) return msgSpans;
+	if (kind == CZ_FADE) return ref;
+	if (kind == CZ_WINDOW) return snap || ref;
+	return kind == CZ_MAP;
+}
+// What lies over the map in the frame (g_frame8): what differs from the reference ref. A menu stays up beside the
+// window it opens, so there can be several shapes: what differs in 8 x 8 blocks that touch is one shape, and each
+// row of it is filled from its first to its last such pixel (parchment the colour of the map behind it, or black
+// over unexplored black, leaves no hole). 1 in g_czOver: left as the game drew it. Nothing differing is fine (the
+// menu isn't drawn yet). FALSE: most of the field differs, so the map moved or isn't what is behind.
+#define CZ_BL 8
+static BYTE g_czOver[MAX_W * GAME_H];
+static BOOL cz_over_find(const BYTE *ref, int sx, int sw)
+{
+	enum { BW = MAX_W / CZ_BL + 1, BH = (GAME_H - 24 + CZ_BL - 1) / CZ_BL, IDS = 64 };
+	static BYTE mark[BH][BW];   // 0 nothing, 1 differs, 2 + id of its shape
+	static short stack[BH * BW][2];
+	int x1 = min(g_off - sx + PANEL_X, sw), diff = 0, ids = 0;   // (the map's field: frame columns 0 .. x1)
+	if (x1 <= 0) return FALSE;
+	memset(mark, 0, sizeof mark);
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw;
+		BYTE *m = mark[(y - 24) / CZ_BL];
+		if (!memcmp(a, b, x1)) continue;
+		for (int x = 0; x < x1; x++) if (a[x] != b[x]) { diff++; m[x / CZ_BL] = 1; }
+	}
+	if (diff > x1 * (GAME_H - 24) / 4 * 3) return FALSE;
+	for (int by = 0; by < BH; by++) for (int bx = 0; bx < BW; bx++) {
+		if (mark[by][bx] != 1) continue;
+		int id = min(ids, IDS - 1), n = 0;
+		ids++;
+		mark[by][bx] = (BYTE)(2 + id);
+		stack[n][0] = (short)bx; stack[n++][1] = (short)by;
+		while (n) {
+			int cx = stack[--n][0], cy = stack[n][1];
+			for (int ny = max(0, cy - 1); ny <= min(BH - 1, cy + 1); ny++)
+				for (int nx = max(0, cx - 1); nx <= min(BW - 1, cx + 1); nx++)
+					if (mark[ny][nx] == 1) { mark[ny][nx] = (BYTE)(2 + id); stack[n][0] = (short)nx; stack[n++][1] = (short)ny; }
+		}
+	}
+	for (int y = 24; y < GAME_H; y++) {
+		const BYTE *a = g_frame8 + y * sw, *b = ref + y * sw, *m = mark[(y - 24) / CZ_BL];
+		BYTE *o = g_czOver + y * sw;
+		int lo[IDS], hi[IDS];
+		memset(o, 0, sw);
+		if (!memcmp(a, b, x1)) continue;
+		for (int i = 0; i < IDS; i++) lo[i] = -1;
+		for (int x = 0; x < x1; x++) {
+			if (a[x] == b[x]) continue;
+			int id = m[x / CZ_BL] - 2;
+			if (id == IDS - 1) { o[x] = 1; continue; }   // (more shapes than counted: these not filled)
+			if (lo[id] < 0) lo[id] = x;
+			hi[id] = x + 1;
+		}
+		for (int i = 0; i < IDS; i++) if (lo[i] >= 0) memset(o + lo[i], 1, hi[i] - lo[i]);
+	}
+	return TRUE;
+}
+// The screen's palette is the map's (g_tilePal): a turn's end fades all but the first and last ten entries. The
+// zoomed-out map's HD art is already in the map's colours, so in a fade its own pixels are shown, which fade.
+static BOOL cz_map_pal(const PALETTEENTRY *pal)
+{
+	int other = 0;
+	for (int i = 10; i < 246; i++)
+		other += pal[i].peRed >> 2 != g_tilePal[i * 3] || pal[i].peGreen >> 2 != g_tilePal[i * 3 + 1] || pal[i].peBlue >> 2 != g_tilePal[i * 3 + 2];
+	return other <= 32;
+}
+static BOOL g_czHdPal = TRUE;   // (presenter) cz_map_pal of this picture's palette
 // A message from the game's queue over the zoomed-out county map (an envoy's letter, an event, a report): every
 // frame the game redraws the map under it, then the scroll (h_redraw_map, then draw_msg). What the scroll's draw
 // changes is the scroll, so each row's span of that change (frame columns g_msgA[y] .. g_msgB[y] of the wide map,
@@ -7640,7 +9547,7 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	x0 = max(0, x0); x1 = min(x1, cz->w);
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
-	const DWORD *h = g_showTiles && cz->hd ? cz->hd + y * cz->w : NULL;
+	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -7651,6 +9558,19 @@ static void cz_field(const cz_buf *cz, int sw, BOOL win)
 		int a = win ? 2 * g_czWinA[Y / 2] : 0, b = win ? 2 * g_czWinB[Y / 2] : 0;
 		if (a < b) { cz_span(cz, sw, Y, 0, a); cz_span(cz, sw, Y, b, cz->w); }
 		else cz_span(cz, sw, Y, 0, cz->w);
+	}
+}
+// The same round what cz_over_find found: its pixels are left as the game drew them.
+static void cz_field_over(const cz_buf *cz, int sw)
+{
+	for (int Y = 48; Y < 48 + cz->h && Y < 2 * GAME_H; Y++) {
+		const BYTE *o = g_czOver + Y / 2 * sw;
+		for (int x = 0; x < sw && 2 * x < cz->w; ) {
+			int a = x;
+			while (x < sw && !o[x]) x++;
+			if (x > a) cz_span(cz, sw, Y, 2 * a, 2 * x);
+			while (x < sw && o[x]) x++;
+		}
 	}
 }
 
@@ -7724,8 +9644,14 @@ static BOOL present(void)
 	BOOL czNew = czTake && InterlockedExchange(&g_czReadyChanged, 0) != 0;   // (a picture like the last forces nothing)
 	if (czTake) { cz_buf *t = g_czShown; g_czShown = g_czReady; g_czReady = t; }
 	// A message over the map: where its scroll is (msg_spans_end), for cz_field to leave it.
-	BOOL msgUp = map_message_up(), msgSpans = msgUp && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
+	// (Under a menu or another panel, CZ_OVER, the scroll is one of the shapes cz_over_find finds.)
+	int czKind = cz_screen(screen);
+	BOOL msgUp = map_message_up(), msgSpans = msgUp && czKind != CZ_OVER && g_msgOk && g_msgId == *(int *)0x0053e910 && g_msgSx == sx && g_msgSw == sw;
 	if (msgSpans) { memcpy(g_czWinA, g_msgA, sizeof g_czWinA); memcpy(g_czWinB, g_msgB, sizeof g_czWinB); }
+	// The map as redrawn for this frame (g_czRefPub), kept for cz_over_find.
+	static BYTE czRefPix[MAX_W * GAME_H];
+	BOOL czRef = g_czOut && czKind >= CZ_WINDOW && !IN_BATTLE_NOW() && g_czRefPub->sw == sw && g_czRefPub->sx == sx && g_czRefPub->gen == g_czGen;
+	if (czRef && czKind != CZ_FADE) memcpy(czRefPix, g_czRefPub->pix, sw * GAME_H);
 	LeaveCriticalSection(&g_lock);
 	// The county map zoomed out: its own picture takes the map's field (cz_field).
 	const cz_buf *cz = g_czShown;
@@ -7733,7 +9659,8 @@ static BOOL present(void)
 	// stays as the game drew it, moved to the middle as ever, the zoomed-out map round it. czWin below.)
 	// (A message from the game's queue over the map: its scroll as the game drew it, the zoomed-out map round it;
 	// the normal view while it is up when the scroll wasn't found, so it always shows.)
-	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && (!msgUp || msgSpans) && (map_screen(screen) || msgSpans || (window_screen(screen) && g_snapW == sw)) &&
+	// (A menu, a question or another panel over the map, and the end of a turn: cz_screen.)
+	BOOL czOn = g_czOut && cz->pix && cz->gen == g_czGen && cz_shows(czKind, msgUp, msgSpans, czRef, g_snapW == sw) &&
 		g_wideScreen && MAP_ZOOM_NOW() == 0 && cz->sw == sw && cz->w <= 2 * sw && g_scale == SCALE_SMOOTH;
 	InterlockedExchange(&g_czShowing, czOn);
 	static BOOL czWas;
@@ -7812,17 +9739,21 @@ static BOOL present(void)
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
-		BOOL czWin = czOn && (msgSpans || !map_screen(screen));
-		if (czWin && !msgSpans && !cz_win_spans(sx, sw)) { czOn = czWin = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		// (A panel, or a window not found against the kept map: found against the reference, and left in its place.)
+		BOOL czWin = czOn && (msgSpans || (czKind == CZ_WINDOW && g_snapW == sw && cz_win_spans(sx, sw)));
+		BOOL czOver = czOn && !czWin && (czKind == CZ_OVER || czKind == CZ_WINDOW);
+		if (czOver && !(czRef && cz_over_find(czRefPix, sx, sw))) { czOn = czOver = FALSE; InterlockedExchange(&g_czShowing, 0); }
+		g_czHdPal = cz_map_pal(pal);
 		scroll_overlays_catch(sx, sw);
-		if (czOn) cz_field(cz, sw, czWin);
+		if (czOver) cz_field_over(cz, sw);
+		else if (czOn) cz_field(cz, sw, czWin);
 		scroll_overlays_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
-		if (g_wideScreen && !(czOn && (map_screen(screen) || msgSpans))) window_shift(screen, sx, sw, czOn ? cz : NULL);
+		if (g_wideScreen && !(czOn && (czKind != CZ_WINDOW || msgSpans || czOver))) window_shift(screen, sx, sw, czOn ? cz : NULL);
 		else InterlockedExchange(&g_winShift, 0);
 		room = room && g_room.on && g_hdPic.on && !g_hdPic.gone && g_showScreens;
 		if (room) room_compose(pal, roomW);
@@ -8279,8 +10210,11 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		memmove(dst->bits + (dy + y) * dst->pitch + dx, src->bits + (sy + y) * src->pitch + sx, w);
 	if (dst->primary && src == g_back && dy == sy) {
 		g_pacePrimarySeq = g_paceCopying;
+		g_copyView = *(int *)0x004e657c + *(int *)0x004e6580 * 256;   // (the view the frame was drawn with: FUN_004bc142 sets it, then draws the map; BATTLE_COL is where it is going)
 		text_publish(dy, dy + h);
 		bt_publish(dy, dy + h);
+		fs_publish(dx - dst->org, dy, w, h);
+		tl_publish();
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
 		cz_publish(dy, dy + h);
@@ -8663,6 +10597,8 @@ HRESULT WINAPI hd_DirectDrawCreate(GUID *guid, void **out, IUnknown *outer)
 // Input: the game sees a 640x480 window at the top-left of the screen.
 
 static BOOL g_fieldDrag, g_lastOnField;   // zoomed-out battle: a left-button drag that began on the battlefield
+static void tl_field_point(int *fx, int *fy, int fw, int fh);
+static void tl_game_point(int *x, int *y);
 static void client_to_game_(int *x, int *y, const int *x0, const int *y0);
 static void client_to_game(int *x, int *y)
 {
@@ -8687,6 +10623,7 @@ static void client_to_game_(int *x, int *y, const int *x0, const int *y0)
 		if (g_fieldDrag) {
 			sx = min(sx, mapW - 1); sy = max(sy, 48) - 48;
 			wz_field_point(&sx, &sy, mapW, lh - 48);   // zoomed in with the wheel: the point it shows
+			tl_field_point(&sx, &sy, mapW, lh - 48);   // tilted: the flat point under the one shown
 			*x = PANEL_X - mapW + sx; *y = 24 + sy;
 			return;
 		}
@@ -8698,6 +10635,7 @@ static void client_to_game_(int *x, int *y, const int *x0, const int *y0)
 		else {
 			sy -= 48;
 			wz_field_point(&sx, &sy, mapW, lh - 48);
+			tl_field_point(&sx, &sy, mapW, lh - 48);
 			*x = PANEL_X - mapW + sx; *y = 24 + sy;
 		}
 		return;
@@ -8735,6 +10673,7 @@ static BOOL bc_input(void);
 static BOOL bc_key(WPARAM vk, BOOL repeat);
 static void bc_press(BOOL right);
 static BOOL bc_button(UINT msg, int x, int y);
+static void bc_sent(UINT msg, int x, int y);
 static BOOL bc_waits(void);
 static void bc_list(char *s, int n);
 static BOOL bc_char(WPARAM ch);
@@ -8936,10 +10875,11 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n < 1 || n > 6 || !mouse[n]) return 0;
 	int fx = (short)LOWORD(lp), fy = (short)HIWORD(lp);
 	win_click(&fx, &fy); // the driver aims at the picture, like a player
+	tl_game_point(&fx, &fy);   // (tilted: at the picture as shown)
 	g_fake.x = fx;
 	g_fake.y = fy;
 	lp = MAKELPARAM((WORD)(short)fx, (WORD)(short)fy);
-	if (n == 2) g_lbDown = TRUE; else if (n == 3) g_lbDown = FALSE;
+	if (n == 2) g_lbDown = TRUE; else if (n == 3) { g_lbDown = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // (a tilted field's box ends)
 	if (n == 6 && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; }
 	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(-1, -1, fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
 	if (n == 2 || n == 3) {   // the army bar's cards (the driver aims at the picture as a player does)
@@ -8954,9 +10894,11 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
+		if (n == 2) army_click_off_field(fx, fy);   // (as window_proc)
 		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
 	}
-	if (n == 2 || n == 5) bc_press(n == 5);
+	if (n == 2) bc_press(FALSE);
+	bc_sent(mouse[n], fx, fy);   // Modern: the right click
 	if (n == 2) buttons |= MK_LBUTTON; else if (n == 3) buttons &= ~MK_LBUTTON;
 	if (n == 5) buttons |= MK_RBUTTON; else if (n == 6) buttons &= ~MK_RBUTTON;
 	WPARAM held = buttons | ((g_remoteMods & RMOD_SHIFT) ? MK_SHIFT : 0) | ((g_remoteMods & RMOD_CTRL) ? MK_CONTROL : 0);
@@ -9277,11 +11219,42 @@ static void qty_done(const QtyHit *h, BOOL changed)
 }
 static int qty_read_cb(void *c) { return qty_read(c); }
 static void qty_click_cb(void *c, int dir) { qty_click(c, dir); }
+// Supplies: clicks one way (dir) until the number is goal. FALSE when a click goes past it or moves nothing, which
+// the game's rule (qty_supply_to) never does.
+static BOOL qty_supply_pass(const QtyHit *h, int goal, int dir, int limit)
+{
+	for (int n = 0; n <= limit; n++) {
+		int v = qty_read(h);
+		if (v == goal) return TRUE;
+		if ((goal - v) * dir < 0 || n == limit) return FALSE;
+		qty_click(h, dir);
+		if (qty_read(h) == v) return FALSE;
+	}
+	return FALSE;
+}
+// Supplies (FUN_0043b1ca, FUN_0043b27a): an arrow moves 10 while the side it takes from holds 11 or more, else 1, so
+// clicking straight towards a typed number can step over it (9 typed from 0 of 15 gave 3). Every number can be
+// reached: down to 0 (the last clicks are ones); for a number not ending in 0, one click up (10, with 11 or more in
+// all) and down by ones to its last digit; then up, 10 or 1 a click, which passes through the number.
+static int qty_supply_to(const QtyHit *h, int target)
+{
+	const int *pair = (const int *)(0x005678c0 + *(int *)0x0057c8cc * 0x18 + h->arg * 8);   // left, right
+	int total = pair[0] + pair[1], limit = total / 10 + 12;   // the most clicks a pass takes
+	target = max(0, min(target, total));
+	BOOL ok = qty_supply_pass(h, 0, -1, limit);
+	if (ok && target % 10 && total >= 11) {
+		qty_click(h, 1);
+		ok = qty_supply_pass(h, target % 10, -1, limit);
+	}
+	if (ok && qty_supply_pass(h, target, 1, limit)) return target;
+	return qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);   // (not the rule above: the nearest)
+}
 // A typed number: the arrows clicked until the selector shows it (or the nearest the game allows).
 static int qty_set(const QtyHit *h, int target)
 {
 	int was = qty_read(h);
-	int v = qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);
+	int v = h->sel->kind == QK_SUPPLY_L || h->sel->kind == QK_SUPPLY_R ? qty_supply_to(h, target)
+		: qty_step_to(target, qty_read_cb, qty_click_cb, (void *)h, 100000);
 	qty_done(h, v != was);
 	logf_("quantity: screen %d, selector %d, row %d: %d typed, %d -> %d", *(BYTE *)0x004eac50, h->sel->kind, h->arg, target, was, v);
 	return v;
@@ -9394,26 +11367,29 @@ static int qty_caret_at(const RECT *r, int gx)
 	return best;
 }
 // A left click at game x, y (shift: Shift held; ms: its time): TRUE when it was on a field (the game doesn't get it):
-// the caret goes there, Shift selects from the caret, a double click selects it all. Any click gives the number of
+// the first selects its number; in the open field the caret goes there, Shift selects from the caret, a double click
+// selects it all. Any click gives the number of
 // the field being typed into first, unless it is in that field.
+// The fields take clicks and keys where they are drawn: Scale=smooth (qty_fields_draw, as the patch's other pictures
+// over the game's). Shift/Ctrl clicks on the arrows work in every mode.
+static BOOL qty_typing_on(void) { return g_qtyOn && !g_menuOpen && g_scale == SCALE_SMOOTH; }
 static BOOL qty_mouse_down(int x, int y, BOOL shift, DWORD ms)
 {
 	QtyField f;
-	BOOL hit = g_qtyOn && !g_menuOpen && qty_field_at(x, y, &f);
+	BOOL hit = qty_typing_on() && qty_field_at(x, y, &f);
 	BOOL same = hit && g_qty.on && g_qty.f.hit.sel == f.hit.sel && g_qty.f.hit.arg == f.hit.arg;
-	if (!same) {
+	if (!same) {   // the first click selects the number shown: typing replaces it (7% clicked, 15 typed: 15, not 715)
 		qty_commit();
 		if (!hit) return FALSE;
-		qty_open(&f, TRUE, FALSE);
-		qty_field_at(x, y, &f);   // (its width may follow the number shown now)
+		qty_open(&f, TRUE, TRUE);
 	}
-	if (same && ms - g_qty.lastDown <= GetDoubleClickTime()) qty_buf_key(&g_qty.b, QE_ALL, FALSE);
+	else if (ms - g_qty.lastDown <= GetDoubleClickTime()) qty_buf_key(&g_qty.b, QE_ALL, FALSE);
 	else {
 		g_qty.b.caret = qty_caret_at(&f.r, x);
-		if (!(same && shift)) g_qty.b.anchor = g_qty.b.caret;
+		if (!shift) g_qty.b.anchor = g_qty.b.caret;
 	}
 	g_qty.lastDown = ms;
-	g_qty.drag = TRUE;
+	g_qty.drag = same;   // (a drag from the first click would undo its selection)
 	qty_show();
 	return TRUE;
 }
@@ -9423,7 +11399,8 @@ static BOOL qty_mouse(UINT msg, int x, int y)
 {
 	static BOOL down;
 	QtyField f;
-	if (msg == WM_LBUTTONDOWN) return down = qty_mouse_down(x, y, GetKeyState(VK_SHIFT) < 0, GetTickCount());
+	// (the window has CS_DBLCLKS: a double click's second press comes as WM_LBUTTONDBLCLK, and selects it all)
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) return down = qty_mouse_down(x, y, GetKeyState(VK_SHIFT) < 0, GetTickCount());
 	if (msg == WM_MOUSEMOVE && g_qty.on && g_qty.drag && qty_open_field(&f)) {
 		int c = qty_caret_at(&f.r, x);
 		if (c != g_qty.b.caret) { g_qty.b.caret = c; qty_show(); }
@@ -9505,7 +11482,7 @@ static void (*g_qtyClipSet)(const char *) = qty_clip_set;
 // Ctrl+A, C, X, V, Z; Enter gives the number, Esc drops it, Tab goes on to the next field, Up and Down spin it.
 static BOOL qty_key(int vk, BOOL shift, BOOL ctrl)
 {
-	if (!g_qtyOn || g_menuOpen) return FALSE;
+	if (!qty_typing_on()) return FALSE;
 	int ch = 0, a, z;
 	if (vk >= '0' && vk <= '9' && !shift && !ctrl) ch = vk;
 	else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ch = '0' + vk - VK_NUMPAD0;
@@ -9724,17 +11701,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	}
 	if (msg == WM_KEYDOWN && bc_key(wp, (lp & 0x40000000) != 0)) return 0;   // Modern battle controls: Esc, 1-9, F2
 	if (msg == WM_CHAR && bc_char(wp)) return 0;                             // and its letters (WASD is off there)
-	if (msg == WM_LBUTTONDBLCLK && bc_waits()) msg = WM_LBUTTONDOWN;         // A's click soon after another: a press (the game has none for it)
-	if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) bc_press(msg == WM_RBUTTONDOWN);
+	// A double click's second press comes as WM_LBUTTONDBLCLK (the window has CS_DBLCLKS). The game's battle box only
+	// ends on it (FUN_0043bf07) and never starts one, so in a Modern battle the second click of a double click on a man
+	// was lost, and so was A's click soon after another: there it is a press. Classic's battle keeps the game's own.
+	if (msg == WM_LBUTTONDBLCLK && bc_input()) msg = WM_LBUTTONDOWN;
+	if (msg == WM_LBUTTONDOWN) bc_press(FALSE);
 	if (msg == WM_MOUSEWHEEL && (cz_wheel(wp, lp) || wz_wheel(wp, lp))) return 0;   // the county map or a battle's field: the wheel zoom
-	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {   // the army bar's cards: theirs, not the game's (press and release)
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) {   // the army bar's cards: theirs, not the game's (press and release)
 		int px, py, pw;
 		if (!ab_client_p((short)LOWORD(lp), (short)HIWORD(lp), &px, &py, &pw)) px = py = -1, pw = 0;
-		if (ab_mouse(msg, px, py, pw)) return 0;
+		if (ab_mouse(msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, px, py, pw)) return 0;   // (on a card, a double click's second press is one)
 	}
 	if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL) {
 		int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-		if (msg == WM_LBUTTONUP) { client_to_game(&x, &y); g_fieldDrag = FALSE; }   // the release still counts on the field
+		if (msg == WM_LBUTTONUP) { client_to_game(&x, &y); g_fieldDrag = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // the release still counts on the field
 		else {
 			client_to_game(&x, &y);
 			if (msg == WM_LBUTTONDOWN) g_fieldDrag = battle_zoom_on() && g_lastOnField;
@@ -9746,7 +11726,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
+		if (msg == WM_LBUTTONDOWN) army_click_off_field(x, y);   // the menu bar or side panel: the army is let go first
 		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
+		bc_sent(msg, x, y);   // Modern: the right click
 		lp = MAKELPARAM(x, y);
 	}
 	else if (msg == WM_PAINT || msg == WM_SIZE || msg == WM_ACTIVATEAPP) {
@@ -9916,6 +11898,19 @@ static int cycle_button_at(int x, int y)
 }
 // a click on the army panel elsewhere than its buttons does nothing (it must not send the army there)
 static BOOL army_panel_at(int x, int y) { return panel_army() && x >= AP_X && x < AP_X + AP_W && y >= AP_Y && y < AP_Y + AP_H; }
+// With one of the player's armies selected (county screen 16) the game sends every left click to the march
+// (FUN_004a9252, along the route it shows): on that screen it never looks at the menu bar or the side panel,
+// and the route stays where the mouse last was on the map. So a click on File, on HD (the settings panel) or
+// on a side panel button sent the army off. A left click on the top bar or the side panel first lets the
+// army go as the game's own right-click does (screen 0, the side panel redrawn), so the game then takes the
+// click as it does with nothing selected: the menu opens, the button works, the army stays.
+static BOOL army_click_off_field(int x, int y)
+{
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(BYTE *)0x004eac50 != 0x10 || (y >= 24 && x < PANEL_X)) return FALSE;
+	*(BYTE *)0x004eac50 = 0;   // (as FUN_0042ff10 does on screen 16 for a right-click)
+	*(int *)0x0057d340 = 2;
+	return TRUE;
+}
 // The game reads the mouse for the map too (the path and cursor of a move): over the scroll it is
 // told the last place outside it, so hovering or tapping the scroll never aims the army.
 static int g_apOutX = 1, g_apOutY = 1;
@@ -11383,6 +13378,10 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
+	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
+		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
+		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
+	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
@@ -11393,9 +13392,13 @@ static void menu_scroll_draw(void)
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_BSCREEN) { // under its 5 rows (the last ends at y0 + 147)
-		ctext("Battle controls from the next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
-		ctext("Battle speed keys in single player only", x0, y0 + 214, MS_W, small, ink);
+	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
+		ctext("Controls and soldiers: next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
+		ctext("Speed keys and soldiers in single player only", x0, y0 + 214, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_CASTLES) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("At once, for you and the computer lords", x0, y0 + 200, MS_W, small, ink);
+		ctext("Single player only; Jen's Army size (F11) wins", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_MOVEMENT) {
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -11682,6 +13685,7 @@ typedef void (__cdecl *battle_draw_t)(int, int);
 static battle_draw_t o_battle_draw;
 static void __cdecl h_battle_draw(int col, int row)
 {
+	cz_ref_save(FALSE);   // (the frame's map is the battlefield's now)
 	if (g_off && g_back && GAME_MODE == 3) {
 		if (!g_mapSticky || *(int *)0x0053e9ac) {
 			BYTE *frame = g_back->bits + g_back->org;
@@ -11692,6 +13696,7 @@ static void __cdecl h_battle_draw(int col, int row)
 	}
 	if (col > 0x41 - g_battleK) BATTLE_COL = col = 0x41 - g_battleK;
 	if (row > 0x42 - g_battleR) BATTLE_ROW = row = 0x42 - g_battleR;
+	bl_check();   // [Experimental] Battle25D: a new field's light map
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
 	double a = perf_now();
 	g_btDefer = battle_zoom_on() && g_btLayer && g_btShadow && g_btValid; // the stamps batched (bt_queue)
@@ -11976,6 +13981,15 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 	// stayed on the battle overview as a second, black rectangle.
 	if (zoomed && x + w - 1 >= PANEL_X) w = PANEL_X - x;
 	if (zoomed && (x >= PANEL_X || w <= 0)) return;
+	// the field tilted: left out of the frame (the tilt would bend it with the hills), drawn straight by tl_gpu
+	if (zoomed && g_tilt && g_tlShown) {
+		if (!left_button_down()) return;   // (let go: the box is over, whatever the screen still says)
+		g_tlBox.sx = *(int *)0x0057a0f4; g_tlBox.sy = *(int *)0x0057a0e8; g_tlBox.cx = *(int *)0x004e65fc; g_tlBox.cy = *(int *)0x004e65f4;
+		g_tlBox.rgb = g_lut[colour & 255];
+		InterlockedExchange(&g_tlBox.tick, (LONG)GetTickCount());
+		InterlockedExchange(&g_forcePresent, 1);   // (the frame may not change: the box is a new picture all the same)
+		return;
+	}
 	if (g_timing && battle_zoom_on()) {
 		static void *seen[32];
 		void *from = __builtin_return_address(0);
@@ -12206,33 +14220,35 @@ static void cz_hd(cz_buf *b, int pitch)
 	g_czHdBuf = b; g_czHdPitch = pitch;
 	pool_run((b->h + CZ_BAND - 1) / CZ_BAND, cz_hd_job);
 }
-// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw).
-static void cz_draw(void)
+// Draws the zoomed-out county map into g_czDraw (the game thread, after the normal redraw). FALSE: not drawn,
+// and the last one drawn isn't of this view and screen either.
+static BOOL cz_draw(void)
 {
-	// (Under a window, or a message from the game's queue: the map as the game redraws it there, every frame -
-	// the scroll is laid over it by the presenter, msg_spans_end.)
+	// (Under a window, a panel (cz_screen) or a message from the game's queue: the map as the game redraws it
+	// there - the scroll is laid over it by the presenter, msg_spans_end.)
 	if (!g_countyZoom || !g_czOut || !g_battleZoom || !g_back || !g_off || !o_redraw_map || IN_BATTLE || MAP_ZOOM != 0 ||
-		(!map_screen(SCREEN_ID) && !window_screen(SCREEN_ID) && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return;
+		(cz_screen(SCREEN_ID) == CZ_NO && !map_message_up()) || GAME_MODE != 3 || MAP_STEP != 60 || *(int *)0x0053f65c != 15) return FALSE;
 	int pitch = g_back->pitch, mapW = g_extra + PANEL_X, W = 2 * mapW, H = 2 * (GAME_H - 24);
 	int rowsAll = CZ_M + 24 + H + CZ_BELOW;
-	if (pitch - W < 2 * CZ_M + 64) return;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
+	if (pitch - W < 2 * CZ_M + 64) return FALSE;   // (the frame is as wide as the zoomed-out battlefield: not without BattleZoom)
 	static int bufPitch;
 	static BYTE *snap;
 	if (!g_czB[0].pix) {
-		if (!(snap = malloc(CZ_HI - CZ_LO))) return;
+		if (!(snap = malloc(CZ_HI - CZ_LO))) return FALSE;
 		for (int i = 0; i < 4; i++) {   // (kept: the presenter may read one)
-			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return;
+			if (!(g_czB[i].pix = calloc((size_t)pitch, rowsAll))) return FALSE;
 			g_czB[i].hd = calloc((size_t)W * H, 4);
 		}
 		bufPitch = pitch;
 	}
-	if (pitch != bufPitch || !snap) return;
+	if (pitch != bufPitch || !snap) return FALSE;
 	int cam = MAP_FIRST_COL, camRow = *(int *)0x005651b8, firstX = MAP_FIRST_X, firstY = *(int *)0x00553244;
-	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved.
-	static int lastCam = -1, lastRow = -1; static LONG lastGen; static double lastT;
+	// At most one draw a 15 ms (the game's animations step every 16), except when the view moved or the screen
+	// changed: most panels, and the new season at a turn's end (36), get a single redraw.
+	static int lastCam = -1, lastRow = -1, lastScreen = -1; static LONG lastGen; static double lastT;
 	double now = perf_now();
-	if (cam == lastCam && camRow == lastRow && g_czGen == lastGen && now - lastT < 15) return;
-	lastCam = cam; lastRow = camRow; lastGen = g_czGen; lastT = now;
+	BOOL same = cam == lastCam && camRow == lastRow && g_czGen == lastGen && SCREEN_ID == lastScreen;
+	if (same && now - lastT < 15) return TRUE;
 	cz_buf *b = g_czDraw;
 	// The normal view's middle on the field's middle: game x, y is at x + D, y + E here.
 	int D = W / 2 - (PANEL_X - g_extra) / 2, E = 24 + H / 2 - (24 + (GAME_H - 24) / 2);
@@ -12249,7 +14265,12 @@ static void cz_draw(void)
 	// The game's sound streams are refilled by a timer callback on another thread (FUN_00426dd5), which writes
 	// its records (0x522bb0 on) under a lock of its own, 0x4d4764: it skips a tick while the lock is taken. Held
 	// here from the copy to the put-back, so no write of it is undone. (It is running: drawn at the next redraw.)
-	if (InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0) { lastCam = -1; return; }
+	// (A panel's redraw, or the new season's, is the only one: the lock is waited for a little there.)
+	for (int i = 0; InterlockedCompareExchange((volatile LONG *)0x004d4764, 1, 0) != 0; i++) {
+		if (same || cz_screen(SCREEN_ID) < CZ_OVER || i == 10) return same;
+		Sleep(1);
+	}
+	lastCam = cam; lastRow = camRow; lastScreen = SCREEN_ID; lastGen = g_czGen; lastT = now;
 	// the game's data as it is; then what the last zoomed-out draw left (still the game's own underneath)
 	BYTE *data = (BYTE *)CZ_LO;
 	memcpy(snap, data, CZ_HI - CZ_LO);
@@ -12313,6 +14334,7 @@ static void cz_draw(void)
 			sum = sumR = sumH = 0; n = nk = ns = 0; last = GetTickCount();
 		}
 	}
+	return TRUE;
 }
 
 static void __cdecl h_redraw_map(void)
@@ -12333,6 +14355,7 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		cz_ref_save(FALSE);
 		return;
 	}
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
@@ -12393,7 +14416,7 @@ static void __cdecl h_redraw_map(void)
 		g_snapPendW = g_showW;
 		if (window_screen(SCREEN_ID)) InterlockedExchange(&g_snapPending, 1);
 	}
-	cz_draw();
+	cz_ref_save(cz_draw());
 }
 
 // "y * 640" compiled as LEA r,[r+r*4] ; SHL r,7 (tools\find_mul640.ps1), in the rectangle
@@ -12551,6 +14574,11 @@ static const BYTE *g_msData[2], *g_msSheet[2];   // the HD set and the game's sh
 static DWORD g_msBindGen;                        // and the last load then (g_bindGen)
 static BYTE g_msOn[MS_MAX];                      // the minimap pixels stamped
 static int g_msFx, g_msFy, g_msW, g_msH, g_msN;  // where they are (the frame's pixels), how many
+// Per cell, the frame its four minimap pixels last all showed: (sheet << 8 | frame) + 1, 0 none. The game redraws only
+// some of the cells whose frame changes (a winter moat's water starting to move changed hundreds, #32), so a cell may
+// still show its old frame: then it keeps that frame's seasonal colours instead of the game's summer ones.
+static WORD g_msCell[96 * 96];
+static int g_msStale;                            // cells still showing an earlier frame, in the last stamp
 
 // The HD data of the set the game's sprite buffer `buf` holds, if that set is a season's (<file>_<season>.bin).
 static const BYTE *season_set_of(const BYTE *buf)
@@ -12604,6 +14632,7 @@ static void ms_clear(void)
 		rows_dirty(g_btDirty, fy, fy + 1);
 	}
 	g_msN = 0;
+	memset(g_msCell, 0, sizeof g_msCell); g_msStale = 0;
 }
 
 // The stamps: the minimap (cw x ch cells of `stride` bytes at `cells`) is at ox, oy in the game's frame `fb`,
@@ -12617,6 +14646,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 	for (int k = 0; k < 2; k++)
 		if (g_msBindGen != g_bindGen || set[k] != g_msData[k] || sheet[k] != g_msSheet[k]) { memset(g_msHave[k], 0, sizeof g_msHave[k]); g_msData[k] = set[k]; g_msSheet[k] = sheet[k]; }
 	g_msBindGen = g_bindGen;
+	g_msStale = 0;
 	for (int r = 0; r < ch; r++) for (int c = 0; c < cw; c++) {
 		const BYTE *rec = cells + (size_t)(r * cw + c) * stride;
 		int kind = rec[2] & 0x1c, s = kind == 0 ? 0 : kind == 4 ? 1 : -1, f = rec[3];
@@ -12629,21 +14659,31 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			g_msHave[s][f] = ok ? 1 : 2;
 		}
 		use = use && g_msHave[s][f] == 1;
+		// the frame the game last drew here: this one when all four pixels show it, else the one remembered
+		int cell = r * cw + c, old = g_msCell[cell] - 1, fo = -1;
+		BOOL stale = FALSE;
+		if (use) {
+			const BYTE *px = fb + (oy + 2 * r) * pitch + ox + 2 * c, *want = g_msIdx[s][f];
+			if (px[0] == want[0] && px[1] == want[1] && px[pitch] == want[2] && px[pitch + 1] == want[3]) g_msCell[cell] = (WORD)((s << 8 | f) + 1);
+			else if (old >= 0 && old >> 8 == s && (old & 255) != f && g_msHave[s][old & 255] == 1) fo = old & 255;
+		}
 		for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
 			int x = 2 * c + dx, y = 2 * r + dy, fx = fx0 + x, fy = fy0 + y, i = y * w + x;
 			if (fx < 0 || fy < 0 || fx >= g_frameW || fy >= g_frameH) continue;
 			BYTE v = fb[(oy + y) * pitch + ox + x];
+			int fu = f;   // the frame this pixel shows
+			if (use && v != g_msIdx[s][f][dy * 2 + dx] && fo >= 0 && v == g_msIdx[s][fo][dy * 2 + dx]) { fu = fo; stale = TRUE; }
 			BOOL hidden = FALSE; // under the patch's scrolls (settings, army): those stay as drawn
 			for (int o = 0; o < 2 && !hidden; o++) {
 				const SCROLL_OVL *sc = &g_ovl[o];
 				hidden = sc->on && ox + x >= sc->x && ox + x < sc->x + sc->w && oy + y >= sc->y && oy + y < sc->y + sc->h;
 			}
 			int f2 = fy * g_frameW + fx;
-			if (!use || hidden || v != g_msIdx[s][f][dy * 2 + dx]) { // not the ground (any more): the game's pixel
+			if (!use || hidden || v != g_msIdx[s][fu][dy * 2 + dx]) { // not the ground (any more): the game's pixel
 				if (g_msOn[i]) { g_msOn[i] = 0; g_msN--; g_btValid[f2] = 0; if (g_btGnd) g_btGnd[f2] = 0; rows_dirty(g_btDirty, fy, fy + 1); }
 				continue;
 			}
-			const DWORD *pt = g_msTab[s][f];
+			const DWORD *pt = g_msTab[s][fu];
 			DWORD q[4] = { pt[(2 * dy) * 4 + 2 * dx], pt[(2 * dy) * 4 + 2 * dx + 1], pt[(2 * dy + 1) * 4 + 2 * dx], pt[(2 * dy + 1) * 4 + 2 * dx + 1] };
 			DWORD *o = g_btLayer + (size_t)f2 * 4;
 			if (g_msOn[i] && g_btValid[f2] && g_btShadow[f2] == v && !memcmp(o, q, sizeof q)) continue; // as stamped
@@ -12653,6 +14693,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			rows_dirty(g_btDirty, fy, fy + 1);
 			if (!g_msOn[i]) { g_msOn[i] = 1; g_msN++; }
 		}
+		if (stale) g_msStale++;
 	}
 }
 
@@ -13096,17 +15137,23 @@ static void clicklog_frame(void)
 
 // Timing=1: how many logic steps the game runs a second (FUN_004bb978 works them out from the
 // clock each frame), to check the frame limit leaves the game's own speed alone.
+// [Debug] BattleSpeed=2..16: battles run that many times the logic steps a frame (single player only), for test
+// battles: the same steps in the same order, so a seeded battle plays out the same, only sooner.
 typedef int (__cdecl *logic_steps_t)(void);
 static logic_steps_t o_logic_steps;
 static void mp_order_frame(void);
+static void bc_frame(void);
+static int g_battleSpeed = 1;
 static int __cdecl h_logic_steps(void)
 {
+	bc_frame();   // Modern's clicks (each frame, with steps or not)
 	// Old-game habit: "Exit the game?" (screen 30) does not pause a battle (its entry in the
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
 	if (*(BYTE *)0x004eac50 == 0x1e && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) return bspeed_steps(0);
 	mp_order_frame();   // Modern's multiplayer orders: at most one a frame
 	int n = bspeed_steps(o_logic_steps());   // the battle speed keys: half, 2 or 3 times the game's steps
+	if (g_battleSpeed > 1 && n > 0 && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) n *= g_battleSpeed;   // [Debug] BattleSpeed (tests)
 	g_frameSteps += n > 0 ? n : 0;
 	if (g_clickLog && n > 0) InterlockedExchangeAdd(&g_clSteps, n);
 	if (!g_timing) return n;
@@ -13495,9 +15542,17 @@ static void battle_start(void)
 		row[80] = 0;
 		blogf("  %2d %s", y, row);
 	}
-	for (int k = 0; k < 3; k++) {
-		static const int off[3] = { 0, 1, 7 };
-		static const char *name[3] = { "byte+0", "flags+1", "kind+7" };
+	// The ground's tile sheets (FUN_004bcbdc): byte+2 & 0x1c 0 draws frame byte+3 of the sheet at
+	// 0x004e5d78, 4 of the one at 0x004e6560.
+	for (int k = 0; k < 2; k++) {
+		const BYTE *sb = *(BYTE **)(k ? 0x004e6560 : 0x004e5d78);
+		const char *sn = "?";
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (sb && g_spriteSets[i].buf == sb) { sn = g_spriteSets[i].name; break; }
+		blogf("ground sheet %d (byte+2 & 0x1c = %d): %s", k, k * 4, sn);
+	}
+	for (int k = 0; k < 5; k++) {
+		static const int off[5] = { 0, 1, 7, 2, 3 };
+		static const char *name[5] = { "byte+0", "flags+1", "kind+7", "byte+2", "frame+3" };
 		blogf("map %s (hex):", name[k]);
 		for (int y = 0; y < 80; y++) {
 			char hex[161];
@@ -13670,6 +15725,7 @@ static void battle_second(const fig_snap *n)
 			AI_COVER_NEAR, c.inMelee, c.menMelee, c.menRanged, c.enemyMenMelee, c.enemyMenRanged, g_bshotsBy[side], shots - g_bshotsBy[side]);
 	}
 	memset(g_bshotsBy, 0, sizeof g_bshotsBy);
+	if (g_highGround) blog("high ground: flight steps weaker %d, stronger %d so far (ground %s)", g_hgSteps[0], g_hgSteps[1], g_hgValid ? "built" : "not built");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -13811,6 +15867,51 @@ static int g_aiParts = AI_ALL;
 static BOOL ai_on(void) { return g_aiLevel >= 1 && fix_on(TRUE) && *(int *)0x0053e8fc == 0; }
 static BOOL ai_part(int p) { return (g_aiParts & p) && ai_on(); }
 static BOOL ai_legend(int p) { return g_aiLevel >= 2 && ai_part(p); }   // one of Legendary's own rules
+
+// High ground ([Experimental] Battle25DHighGround=1 with Battle25D; off by default; single player, field battles). An arrow
+// or bolt shot up at higher ground does less damage, as the castle's levels do (490000.c:1332-1347 cut it to a
+// third two levels up, a fifth four up); on Legendary one shot down does more, for both sides. Milder than walls:
+// HG_STEP higher 10% less, twice that 25% less; on Legendary as much lower 10% more, then 25% more. The heights are the
+// 2.5D ground's (bl_build), so the hills that count are the ones drawn; without the ground built, nothing changes.
+// The game's own levels (cell byte +4) stay 0: hills don't block arrows or stop men walking.
+// An arrow (slots 1-100 of 0x4c bytes at 0x0057a100: +6 the shooter's figure, +8 its side, 0 = free, +9 its kind,
+// 3 and up the siege engines', +0x0e/+0x10 where it lands x 32, +0x40 its damage) is flown by FUN_00492c8b, which reads
+// the damage when it hits a man: the step runs with it scaled for the shooter's ground and where it lands, then it's
+// put back.
+#define HG_STEP 120.0f
+static int g_hgSeq;            // spreads the rounding of small damages evenly (battle_reset)
+typedef void (__cdecl *arrow_fn_t)(void);
+static arrow_fn_t o_arrow_step;
+// The damage in percent for a shot from ground `from` at ground `to` (2.5D heights).
+static int hg_percent(float from, float to, BOOL legend)
+{
+	float d = from - to;
+	if (d <= -2 * HG_STEP) return 75;
+	if (d <= -HG_STEP) return 90;
+	if (legend && d >= 2 * HG_STEP) return 125;
+	if (legend && d >= HG_STEP) return 110;
+	return 100;
+}
+// A damage of `was` scaled to `pct`, rounded up or down so that on average it comes out right: `seq` counts on.
+static short hg_scale(short was, int pct, int seq) { return (short)((was * pct + seq * 37 % 100) / 100); }
+static void __cdecl h_arrow_step(void)
+{
+	int m = *(int *)0x0056d5b4, pct = 100;
+	if (g_highGround && g_hgValid && fix_on(TRUE) && *(int *)0x0053e8fc == 0 && m >= 1 && m <= 100 && *(BYTE *)(0x0057a109 + m * 0x4c) < 3) {
+		int fig = *(short *)(0x0057a106 + m * 0x4c);
+		int tx = *(short *)(0x0057a10e + m * 0x4c) >> 5, ty = *(short *)(0x0057a110 + m * 0x4c) >> 5;
+		if (fig > 0 && fig < 0x51 && FIG_B(fig, 0x005544ac) && tx >= 0 && tx < 80 && ty >= 0 && ty < 80) {
+			int fx = *(short *)(0x005544a0 + fig * 0x1b0), fy = *(short *)(0x005544a2 + fig * 0x1b0);   // (where the shooter stands)
+			if (fx >= 0 && fx < 80 && fy >= 0 && fy < 80) pct = hg_percent(g_hgCell[fy * 80 + fx], g_hgCell[ty * 80 + tx], g_aiLevel >= 2);
+		}
+	}
+	if (pct == 100) { o_arrow_step(); return; }
+	short *dmg = (short *)(0x0057a140 + m * 0x4c), was = *dmg, now = hg_scale(was, pct, g_hgSeq++);
+	g_hgSteps[pct > 100]++;
+	*dmg = now;
+	o_arrow_step();
+	if (*dmg == now) *dmg = was;
+}
 
 // One weighing: raw = without the random term, rolled = with it; returns the percentage to keep.
 // A Legendary attack that began below the threshold (the sally) goes back to defence only AI_MODE_SLACK
@@ -14062,6 +16163,33 @@ static int ai_fire_release(int g)
 	return n;
 }
 
+// High ground for the computer's archers (Legendary only, with the high ground rule on and the ground built):
+// from the point x,y it picked, the open cell within AI_HIGH_R that stands highest (the nearer the better), keeping
+// within r of px,py (an enemy to reach, or its own melee to stay behind); it moves there only for AI_HIGH_GAIN or
+// more, and never closer to the enemy at ex,ey than x,y (the archers stay behind their melee, out of the enemy's
+// reach). The same point gives the same cell, so a group doesn't wander from one think to the next. Returns the
+// height gained (0: x,y as it was).
+#define AI_HIGH_R 5
+#define AI_HIGH_GAIN (HG_STEP / 2)
+static int ai_high_spot(int *x, int *y, int px, int py, int r, int ex, int ey)
+{
+	if (!g_highGround || !g_hgValid || g_aiLevel < 2) return 0;   // (Legendary's own: the user's rule)
+	int cx = max(1, min(78, *x)), cy = max(1, min(78, *y)), bx = cx, by = cy;
+	float base = g_hgCell[cy * 80 + cx], best = -1e9f;
+	int far0 = cheb(cx, cy, ex, ey);
+	for (int yy = max(1, cy - AI_HIGH_R); yy <= min(78, cy + AI_HIGH_R); yy++)
+		for (int xx = max(1, cx - AI_HIGH_R); xx <= min(78, cx + AI_HIGH_R); xx++) {
+			if (BCELL(xx, yy)[1] & 0xf8 || cheb(xx, yy, px, py) > r || cheb(xx, yy, ex, ey) < far0) continue;   // (stakes, water, moat, gates, castle)
+			float sc = g_hgCell[yy * 80 + xx] - 6.0f * cheb(xx, yy, cx, cy);
+			if (sc > best) { best = sc; bx = xx; by = yy; }
+		}
+	int gain = (int)(g_hgCell[by * 80 + bx] - base);
+	if (gain < AI_HIGH_GAIN) return 0;
+	*x = bx; *y = by;
+	return gain;
+}
+
+static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey);
 static void ai_archers_think(int g)
 {
 	ai_view v;
@@ -14082,15 +16210,24 @@ static void ai_archers_think(int g)
 	}
 	else if (v.nearFight < 999 && v.nearFight > v.range - 2) {
 		ai_toward(v.cx, v.cy, v.fx, v.fy, v.nearFight - (v.range - 2), &x, &y);
-		if (ai_order(g, x, y)) snprintf(what, sizeof what, "up to the fight at %d,%d (%d cells, %d of %d in range)", v.fx, v.fy, v.nearFight, v.inRange, v.members);
+		int hi = ai_high_spot(&x, &y, v.fx, v.fy, v.range - 2, v.fx, v.fy);
+		if (ai_order(g, x, y)) snprintf(what, sizeof what, "up to the fight at %d,%d (%d cells, %d of %d in range)%s", v.fx, v.fy, v.nearFight, v.inRange, v.members, hi ? ", on high ground" : "");
 	}
 	else if (v.ownMelee && !v.charging && v.enemies) {
-		ai_toward(v.omx, v.omy, v.ex, v.ey, -AI_ARCH_BEHIND, &x, &y);
-		if (cheb(x, y, v.cx, v.cy) > 2 && ai_order(g, x, y)) snprintf(what, sizeof what, "behind the melee at %d,%d", v.omx, v.omy);
+		int px, py, ex, ey, hi = 0;   // (defending a hill: its top, the melee's line in front of it; ai_hold_hill)
+		if (*(int *)0x004eea98 <= *(int *)0x0057c8b4 && ai_part(AI_MELEE) && ai_side_position(v.side, &px, &py, &ex, &ey)) {
+			if (cheb(px, py, v.cx, v.cy) > 1 && ai_order(g, px, py)) snprintf(what, sizeof what, "on the hill at %d,%d, behind its melee", px, py);
+		}
+		else {
+			ai_toward(v.omx, v.omy, v.ex, v.ey, -AI_ARCH_BEHIND, &x, &y);
+			hi = ai_high_spot(&x, &y, v.omx, v.omy, AI_ARCH_BEHIND + 3, v.ex, v.ey);
+			if (cheb(x, y, v.cx, v.cy) > 2 && ai_order(g, x, y)) snprintf(what, sizeof what, "behind the melee at %d,%d%s", v.omx, v.omy, hi ? ", on high ground" : "");
+		}
 	}
 	else if (v.enemies && v.nearAny > v.range) {
 		ai_toward(v.cx, v.cy, v.nax, v.nay, v.nearAny - (v.range - 2), &x, &y);
-		if (ai_order(g, x, y)) snprintf(what, sizeof what, "into range (%d), the nearest enemy %d cells away", v.range, v.nearAny);
+		int hi = ai_high_spot(&x, &y, v.nax, v.nay, v.range - 2, v.nax, v.nay);
+		if (ai_order(g, x, y)) snprintf(what, sizeof what, "into range (%d), the nearest enemy %d cells away%s", v.range, v.nearAny, hi ? ", on high ground" : "");
 	}
 	if (!what[0] && freed) snprintf(what, sizeof what, "%d stand down from a target out of reach and shoot what is in range", freed);
 	if (g_blog && what[0]) blog("ai %s g%d archers: %s", kAiLevel[g_aiLevel], g, what);
@@ -14381,6 +16518,138 @@ static void ai_rescue_wake(int a)
 	if (n && (h = ai_rescuer(a, n, ex, ey)) != 0 && GRP_S(h, 0x1c) < 199) GRP_S(h, 0x1c) = 199;
 }
 
+// The side's position in defence (Legendary only, with the high ground rule on and the ground built): the open
+// high ground near its army, taken as a proper army would, its archers on top and its melee in a line in front, between
+// them and the enemy. Picked from the army's centre: within AI_POS_R cells, no more than AI_POS_FORWARD closer to the
+// enemy's centre, the highest (over a 3 x 3 top, the nearer the better), and only if it stands AI_HIGH_GAIN above where
+// the army is. Kept while the enemy's centre stays within AI_POS_KEEP of where it was when picked.
+#define AI_POS_R 14
+#define AI_POS_FORWARD 4
+#define AI_POS_KEEP 15
+#define AI_COVER_AHEAD 4     // the melee's line: this far from the top towards the enemy
+#define AI_COVER_SPACING 5   // ... its groups this far apart across it
+static BYTE g_aiPosSet[AI_SIDES];    // 0 not picked, 1 a hill, 2 none worth it (per battle)
+static short g_aiPos[AI_SIDES][4];   // the top x,y; the enemy's centre x,y when picked
+static BOOL ai_centre(int side, BOOL enemy, int *x, int *y)
+{
+	int sx = 0, sy = 0, n = 0;
+	for (int i = 1; i < 0x51; i++) {
+		BYTE *f = FIG(i);
+		if (!f[0x2c] || (enemy ? f[0x2c] == side : f[0x2c] != side || f[0x13]) || f[0x31] == 2 || f[0x12] >= 7) continue;   // (+0x13: a human's unit)
+		sx += FIG_S(i, 0x20); sy += FIG_S(i, 0x22); n++;
+	}
+	if (!n) return FALSE;
+	*x = sx / n; *y = sy / n;
+	return TRUE;
+}
+// Where the side's units can walk: open cells (no stakes, water, moat, gate or castle) joined to a cell one of
+// them stands on (a hill top or a place in the line inside a wood or across a river is no use).
+static BYTE g_aiReach[6400];
+static BOOL ai_open(int x, int y) { return x >= 1 && x <= 78 && y >= 1 && y <= 78 && !(BCELL(x, y)[1] & 0xf8); }
+static void ai_reach_build(int side)
+{
+	static short q[6400];
+	int head = 0, tail = 0;
+	memset(g_aiReach, 0, sizeof g_aiReach);
+	for (int i = 1; i < 0x51; i++) {
+		BYTE *f = FIG(i);
+		if (f[0x2c] != side || f[0x13] || f[0x31] == 2 || f[0x12] >= 7) continue;
+		int x = FIG_S(i, 0x20), y = FIG_S(i, 0x22);
+		if (x < 0 || x > 79 || y < 0 || y > 79 || g_aiReach[y * 80 + x]) continue;
+		g_aiReach[y * 80 + x] = 1; q[tail++] = (short)(y * 80 + x);   // (its own cell, even one that carries flags)
+	}
+	while (head < tail) {
+		int u = q[head++], ux = u % 80, uy = u / 80;
+		for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+			int vx = ux + dx, vy = uy + dy;
+			if (!ai_open(vx, vy) || g_aiReach[vy * 80 + vx]) continue;
+			g_aiReach[vy * 80 + vx] = 1; q[tail++] = (short)(vy * 80 + vx);
+		}
+	}
+}
+// A 3 x 3 top's average height over the cells of it the side can stand on (a single high cell is no place for an
+// army, and the trees of a wood beside it don't count); *open gets how many of the 9 those are.
+static float ai_top_height(int x, int y, int *open)
+{
+	float h = 0, all = 0;
+	int n = 0;
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+		int c = max(0, min(79, y + dy)) * 80 + max(0, min(79, x + dx));
+		all += g_hgCell[c];
+		if (g_aiReach[c]) { h += g_hgCell[c]; n++; }
+	}
+	if (open) *open = n;
+	return n ? h / n : all / 9;
+}
+// The cell the side can reach nearest x,y (within r), else FALSE.
+static BOOL ai_reach_near(int *x, int *y, int r)
+{
+	for (int d = 0; d <= r; d++) {
+		int bx = -1, by = -1, bd = 0x7fffffff;   // (in the ring, the straightest)
+		for (int yy = *y - d; yy <= *y + d; yy++) for (int xx = *x - d; xx <= *x + d; xx++) {
+			int e = (xx - *x) * (xx - *x) + (yy - *y) * (yy - *y);
+			if (cheb(xx, yy, *x, *y) != d || xx < 1 || xx > 78 || yy < 1 || yy > 78 || !g_aiReach[yy * 80 + xx] || e >= bd) continue;
+			bd = e; bx = xx; by = yy;
+		}
+		if (bx >= 0) { *x = bx; *y = by; return TRUE; }
+	}
+	return FALSE;
+}
+#define AI_TOP_OPEN 6   // a top needs this many of its 3 x 3 cells to stand on (the archers' room)
+static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey)
+{
+	int ax, ay;
+	if (!g_highGround || !g_hgValid || g_aiLevel < 2 || side < 1 || side >= AI_SIDES || !ai_centre(side, FALSE, &ax, &ay) || !ai_centre(side, TRUE, ex, ey)) return FALSE;
+	if (g_aiPosSet[side] && (cheb(*ex, *ey, g_aiPos[side][2], g_aiPos[side][3]) <= AI_POS_KEEP || cheb(ax, ay, *ex, *ey) <= AI_POS_R + 6)) {   // (no new hill with the enemy close)
+		*px = g_aiPos[side][0]; *py = g_aiPos[side][1];
+		return g_aiPosSet[side] == 1;
+	}
+	int far0 = cheb(ax, ay, *ex, *ey), bx = ax, by = ay, open;
+	ai_reach_build(side);
+	float base = ai_top_height(ax, ay, NULL), best = -1e9f;
+	for (int y = max(2, ay - AI_POS_R); y <= min(77, ay + AI_POS_R); y++)
+		for (int x = max(2, ax - AI_POS_R); x <= min(77, ax + AI_POS_R); x++) {
+			if (!g_aiReach[y * 80 + x] || cheb(x, y, *ex, *ey) < far0 - AI_POS_FORWARD) continue;
+			float sc = ai_top_height(x, y, &open) - 4.0f * cheb(x, y, ax, ay);
+			if (open < AI_TOP_OPEN || sc <= best) continue;
+			int lx, ly;   // (and room in front of it for the melee's line)
+			ai_toward(x, y, *ex, *ey, AI_COVER_AHEAD, &lx, &ly);
+			if (!ai_reach_near(&lx, &ly, 1)) continue;
+			best = sc; bx = x; by = y;
+		}
+	BYTE set = best > -1e9f && ai_top_height(bx, by, NULL) - base >= AI_HIGH_GAIN ? 1 : 2;
+	if (g_aiPosSet[side] == 1) {
+		// Picked again as the enemy came on: the side keeps its hill unless the new one stands AI_HIGH_GAIN above its
+		// top (from the army already on it, a pick finds nothing worth climbing, and the line would break up).
+		int hx = g_aiPos[side][0], hy = g_aiPos[side][1];
+		g_aiPos[side][2] = (short)*ex; g_aiPos[side][3] = (short)*ey;
+		if (set != 1 || ai_top_height(bx, by, NULL) < ai_top_height(hx, hy, NULL) + AI_HIGH_GAIN) { *px = hx; *py = hy; return TRUE; }
+	}
+	g_aiPosSet[side] = set;
+	g_aiPos[side][0] = (short)bx; g_aiPos[side][1] = (short)by; g_aiPos[side][2] = (short)*ex; g_aiPos[side][3] = (short)*ey;
+	if (g_blog) blog("ai %s side %d: %s (army at %d,%d, enemy at %d,%d)", kAiLevel[g_aiLevel], side,
+		g_aiPosSet[side] == 1 ? "takes the high ground" : "no high ground worth taking", ax, ay, *ex, *ey);
+	if (g_aiPosSet[side] == 1 && g_blog) blog("ai %s side %d: the hill at %d,%d, %d higher", kAiLevel[g_aiLevel], side, bx, by, (int)(ai_top_height(bx, by, NULL) - base));
+	*px = bx; *py = by;
+	return g_aiPosSet[side] == 1;
+}
+// Defence: melee group g takes its place in the line in front of its side's hill; FALSE when the side has none.
+static BOOL ai_hold_hill(int g, int side)
+{
+	int px, py, ex, ey, k = 0, n = 0;
+	if (!ai_side_position(side, &px, &py, &ex, &ey)) return FALSE;
+	for (int h = 1; h < 0x51; h++) if (ai_melee_group(h, side)) { if (h < g) k++; n++; }
+	float dx = (float)(ex - px), dy = (float)(ey - py), l = sqrtf(dx * dx + dy * dy);
+	if (l < 1) return FALSE;
+	float ux = dx / l, uy = dy / l, off = (k - (n - 1) * 0.5f) * AI_COVER_SPACING;
+	int x = (int)lrintf(px + ux * AI_COVER_AHEAD - uy * off), y = (int)lrintf(py + uy * AI_COVER_AHEAD + ux * off);
+	ai_reach_build(side);
+	if (!ai_reach_near(&x, &y, AI_COVER_SPACING - 1)) return TRUE;   // (its place in a wood or across water: it stays)
+	if (ai_order(g, x, y) && g_blog) blog("ai %s g%d %s: hold at %d,%d, in front of the hill at %d,%d (covering its archers)", kAiLevel[g_aiLevel], g,
+		ai_kind_name(GRP_B(g, 0x08)), x, y, px, py);
+	return TRUE;
+}
+
 static void ai_melee_think(int g)
 {
 	int side = GRP_B(g, 0x00);
@@ -14443,8 +16712,17 @@ static void ai_melee_think(int g)
 		// group, its peasants first (the user's Legendary battle).
 		int left = cheb(GRP_S(g, 0x1e), GRP_S(g, 0x20), GRP_S(g, 0x22), GRP_S(g, 0x24));
 		BOOL walking = left > AI_LEG_LEFT && ai_group_walking(g);
+		BOOL stuck = FALSE;
+		if (!walking && left > AI_LEG_LEFT && g_highGround && g_hgValid && g_aiLevel >= 2) {
+			// (with the high ground rule, after holding a hill) Stuck short of its point, in a wood or across water:
+			// its units couldn't get there, and the next point, as close to it, was never sent (ai_order: already
+			// going there), so the side's whole line waited for it. It goes to the nearest cell the side can reach.
+			ai_reach_build(side);
+			stuck = ai_reach_near(&x, &y, AI_ADVANCE_STEP);
+		}
 		if (walking && cheb(x, y, GRP_S(g, 0x22), GRP_S(g, 0x24)) <= AI_LEG_SAME) return;
 		if (!walking && d - want < AI_LEG_MIN && want > AI_CHARGE_DIST) return;
+		if (stuck) GRP_S(g, 0x22) = GRP_S(g, 0x24) = -99;   // (sent even next to the old point)
 		if (ai_order(g, x, y) && g_blog) blog("ai %s g%d %s: advance to %d,%d (%d cells from the enemy, the rearmost %d)", kAiLevel[g_aiLevel], g,
 			ai_kind_name(GRP_B(g, 0x08)), x, y, want, farthest);
 		return;
@@ -14465,6 +16743,7 @@ static void ai_melee_think(int g)
 	else if (fighting >= AI_DEF_UNITS) snprintf(why, sizeof why, "%d units fighting", fighting);
 	else if (lost >= AI_DEF_LOSS) snprintf(why, sizeof why, "lost %d%% of its men", lost);
 	if (why[0]) { ai_side_charges(side, why); ai_charge(g); }
+	else ai_hold_hill(g, side);
 }
 
 static void ai_melee_tick(int g)
@@ -14491,16 +16770,20 @@ static void __cdecl h_ai_melee34(void)   // FUN_0048b02b: maces and swords, knig
 	ai_melee_tick(g);
 }
 
-static void __cdecl h_ai_ranged(void)   // FUN_0048a9d2, the computer archers' handler (current group 0x568458)
+static void ai_ranged_tick(int g)
 {
-	int g = *(int *)0x00568458;
-	if (!ai_part(AI_ARCHERS) || g < 1 || g > 80) { o_ai_ranged(); return; }
 	if (ai_part(AI_MELEE) && (g_btick + g) % 25 == 0) ai_rescue_wake(g);
 	if (++GRP_S(g, 0x1c) > 199 && !GRP_B(g, 0x0d)) {   // a think: every 200 steps, never with a member in melee
 		GRP_S(g, 0x1c) = 0;
 		ai_archers_think(g);
 		GRP_S(g, 0x1a)++;
 	}
+}
+static void __cdecl h_ai_ranged(void)   // FUN_0048a9d2, the computer archers' handler (current group 0x568458)
+{
+	int g = *(int *)0x00568458;
+	if (!ai_part(AI_ARCHERS) || g < 1 || g > 80) { o_ai_ranged(); return; }
+	ai_ranged_tick(g);
 }
 
 // Unit counters (Legendary, both sides, field battles). In a melee the current unit (FIG_CUR) takes its
@@ -15781,7 +18064,10 @@ static DWORD g_bcClickT; static int g_bcClickType;       // the last click on a 
 #define BC_LINE_MIN 3                // a right drag at least this many cells long: the groups stand along it
 static BOOL g_bcArmed;        // A was pressed: the next click on the field is an attack-move
 static BOOL g_bcTook; static int g_bcTookX, g_bcTookY;   // its left press is ours (bc_button), at this point
-static int g_bcRight;         // the right button let go: 1 no frame has seen it yet, 2 nor has one, and A's click came after it
+static int g_bcRight;         // the right button let go, for the next frame: 1 its click still to do, 2 done (or A's click replaced it)
+static int g_bcRightAge, g_bcRightX, g_bcRightY; static BOOL g_bcRightShift;   // frames since; its place and Shift
+static BOOL g_bcRightDown;    // the game got the right button's press, and no let-go since
+static BOOL g_bcLeft;         // the game got a message of the left button, and no frame has handled it yet
 #define BC_CLICK_PX (0x19 + 16)      // let go less than this from its press (in the game's px): a click, else a drag
 // Modern's letter keys (SC2's): A attack-move (then a click on the field), S stop, H hold, F hold fire on / off,
 // K skirmish on / off, L line and C column (the game's own H and V, which V still is), for every selected group.
@@ -15835,7 +18121,7 @@ static void bc_sync(void)
 	if (now && !g_bcInBattle) {
 		g_bcModern = bc_scheme();
 		g_bcLastKey = 0;
-		g_bcArmed = g_bcTook = FALSE; g_bcRight = 0;
+		g_bcArmed = g_bcTook = g_bcRightDown = g_bcLeft = FALSE; g_bcRight = 0;
 		mp_order_clear();   // no order of the last battle goes out in this one (here, not at the first step: orders
 		                    // given while the new battle is still paused at its start wait for it)
 		if (g_bcSet || g_bcModern) logf_("battle controls this battle: %s%s", g_bcModern ? "Modern" : !g_bcOk ? "Classic (Modern's hooks failed)" : "Classic",
@@ -16039,8 +18325,74 @@ static void __cdecl h_bc_draw(void)
 	g_bcViewW = *(int *)0x004e5d5c; g_bcViewH = *(int *)0x004e5d4c;
 	if (o_bc_draw) o_bc_draw();
 }
+// [Experimental] Battle25DTilt: what FUN_004be070 draws over a selected man (his health bar) isn't one of his sprites, so the tilted
+// view took it for ground and stood the man up over it. Its pixels (the frame before and after, in a box round him) are
+// kept as a record of their own with his feet, so they stand up with him (tl_apply, tl_gpu).
+#define TL_BAR_W 96
+#define TL_BAR_H 96
+static void tl_bar(const BYTE *was, int bx0, int by0, int X, int Y)
+{
+	if (!g_back || !g_back->bits) return;
+	tl_list *L = &g_tlLive;
+	int x0 = 9999, y0 = 9999, x1 = -9999, y1 = -9999;
+	for (int r = 0; r < TL_BAR_H; r++) {
+		int fy = by0 + r;
+		if (fy < 0 || fy >= g_frameH) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < TL_BAR_W; c++) {
+			int fx = bx0 + c + g_back->org;
+			if (fx < 0 || fx >= g_frameW || row[fx] == was[r * TL_BAR_W + c] || !row[fx]) continue;
+			x0 = min(x0, bx0 + c); x1 = max(x1, bx0 + c); y0 = min(y0, fy); y1 = max(y1, fy);
+		}
+	}
+	if (x1 < x0) return;
+	const tl_rec *own = NULL;   // the man it's over: the troop record nearest his place
+	int best = 1 << 30;
+	for (int i = 0; i < L->n; i++) {
+		const tl_rec *e = &L->r[i];
+		int d = abs(e->x + e->fx - (X + 16)) + abs(e->y + e->foot - (Y + 16));
+		if (e->x + e->w > bx0 && e->x < bx0 + TL_BAR_W && e->y + e->h > by0 && e->y < by0 + TL_BAR_H && d < best) { best = d; own = e; }
+	}
+	if (!own) return;
+	int feetX = own->x + own->fx, feetY = own->y + own->foot;
+	x0 = min(x0, feetX); x1 = max(x1, feetX); y1 = max(y1, feetY);
+	int w = x1 - x0 + 1, h = y1 - y0 + 1;
+	if (L->n >= TL_MAX || L->used + w * h > TL_POOL) return;
+	BYTE *m = L->pool + L->used;
+	memset(m, 0, (size_t)w * h);
+	for (int r = 0; r < h; r++) {
+		int fy = y0 + r, br = fy - by0;
+		if (fy < 0 || fy >= g_frameH || br < 0 || br >= TL_BAR_H) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < w; c++) {
+			int bc = x0 + c - bx0, fx = x0 + c + g_back->org;
+			if (bc < 0 || bc >= TL_BAR_W || fx < 0 || fx >= g_frameW) continue;
+			if (row[fx] != was[br * TL_BAR_W + bc]) m[r * w + c] = row[fx];
+		}
+	}
+	for (int i = 0; i < L->n; i++) {   // drawn again where it was: kept once
+		const tl_rec *e = &L->r[i];
+		if (e->set == own->set && e->x == x0 && e->y == y0 && e->w == w && e->h == h && !memcmp(L->pool + e->off, m, (size_t)w * h)) return;
+	}
+	L->r[L->n++] = (tl_rec){ own->set, x0, y0, w, h, feetY - y0, feetX - x0, L->used };
+	L->used += w * h;
+	g_tlDirty = TRUE;
+}
 static void __cdecl h_bc_bar(int fig)
 {
+	static BYTE was[TL_BAR_W * TL_BAR_H];
+	int X = 0, Y = 0, bx0 = 0, by0 = 0;
+	BOOL tilt = g_tilt && g_back && g_back->bits && fig > 0 && fig < 0x51 && o_bc_bar;
+	if (tilt) {   // the frame round him before the game draws over him
+		const BYTE *f = FIG(fig);
+		const int *step = (const int *)(0x004e4030 + (signed char)f[0x18] * 0x88 + (signed char)f[0x32] * 8);
+		X = *(int *)0x00591524 + step[0]; Y = *(int *)0x00591528 + step[1];
+		bx0 = X + 16 - TL_BAR_W / 2; by0 = Y - 56;
+		for (int r = 0; r < TL_BAR_H; r++) for (int c = 0; c < TL_BAR_W; c++) {
+			int fy = by0 + r, fx = bx0 + c + g_back->org;
+			was[r * TL_BAR_W + c] = fy >= 0 && fy < g_frameH && fx >= 0 && fx < g_frameW ? g_back->bits[fy * g_back->pitch + fx] : 0;
+		}
+	}
 	g_bcBarN++;
 	if (bc_modern() && fig > 0 && fig < 0x51 && g_bcFigN < BC_FIG_MAX && bc_own(fig) && FIG(fig)[0x09] == (BYTE)BC_PLAYER) {
 		const BYTE *f = FIG(fig);
@@ -16050,6 +18402,7 @@ static void __cdecl h_bc_bar(int fig)
 		g_bcFigN++;
 	}
 	if (o_bc_bar) o_bc_bar(fig);
+	if (tilt) tl_bar(was, bx0, by0, X, Y);
 }
 static void bc_mark_order(int x, int y, BOOL attack)
 {
@@ -16208,10 +18561,10 @@ static void bc_send(int g, int x, int y, int target, int fire, int formation, BY
 // The right click on the field: an order for each selected group, sent as the game sends yours (FUN_0043c634:
 // the sound and the mark once, then the order), with the group the only one selected while it gets it (an
 // attack splits a group of archers and soldiers, and the game would make every selected figure the new group).
-static void bc_command(void)
+static void bc_command_shift(BOOL queue)
 {
 	BYTE sel[0x51], after[0x51] = { 0 };
-	BOOL attack = g_bcArmed, queue = bc_shift();   // A before it: an attack-move; Shift: a waypoint after the others
+	BOOL attack = g_bcArmed;   // A before it: an attack-move; queue (Shift): a waypoint after the others
 	g_bcArmed = FALSE;
 	int n = bc_groups(sel);
 	if (!n || *(int *)0x00553c6c) return;
@@ -16252,6 +18605,7 @@ static void bc_command(void)
 	bc_apply(after, FALSE);
 	bc_select_done((unsigned)me);
 }
+static void bc_command(void) { bc_command_shift(bc_shift()); }
 // A waits for its click: the next left press on the field is ours.
 static BOOL bc_waits(void) { return g_bcArmed && bc_input(); }
 // What is under x, y (as the game gets them in a mouse message, scaled as FUN_004b191e does), then back (bc_back).
@@ -16270,7 +18624,6 @@ static void bc_back(int cx, int cy) { *(int *)0x004e65fc = cx; *(int *)0x004e65f
 // TRUE: ours (the game doesn't get it).
 static BOOL bc_button(UINT msg, int x, int y)
 {
-	if (msg == WM_RBUTTONUP) { g_bcRight = 1; return FALSE; }
 	if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONUP) return FALSE;
 	BOOL took = g_bcTook, waits = bc_waits();
 	g_bcTook = FALSE;
@@ -16439,6 +18792,48 @@ static void __cdecl h_bc_box(unsigned player, int final, int vc, int vr, int x0,
 	bc_apply(out, FALSE);
 	if (final) { bc_select_done(player); bc_log(dbl ? "double click, that kind on the screen" : "selection"); }
 }
+// A button message on its way to the game, which gets them all. A right click on the field is done here, as it is let
+// go: its place (a drag's start: where the button went down), Shift and the selection are that moment's. In the
+// game's frame (h_right_click, as for A's click above) a late frame missed it, had the cursor's latest place, or took
+// Shift as it was by then: without it, the move replaced the orders it was to come after.
+// Left to the frame: a right click while the left button is down or the game has yet to see what it did (it may
+// change the selection), one in a box (it ends it) and one off the field. The frame has its place and Shift too.
+// A press the game doesn't get (a double click's second, WM_RBUTTONDBLCLK) starts no click, as before.
+// (No check for a message window: in a battle each frame closes one left open before it reads the clicks, FUN_00472e46.)
+static void bc_sent(UINT msg, int x, int y)
+{
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) g_bcLeft = TRUE;
+	if (msg == WM_RBUTTONDBLCLK) g_bcRightDown = FALSE;
+	if (msg != WM_RBUTTONDOWN && msg != WM_RBUTTONUP) return;
+	int cx = *(int *)0x004e65fc, cy = *(int *)0x004e65f4;
+	BOOL down = g_bcRightDown;
+	g_bcRightDown = msg == WM_RBUTTONDOWN;
+	if (msg == WM_RBUTTONDOWN) {
+		if (!bc_input()) return;
+		bc_look(x, y);
+		bc_press(TRUE);
+		bc_back(cx, cy);
+		return;
+	}
+	if (!down) return;
+	g_bcRight = 1; g_bcRightAge = 0;
+	g_bcRightX = x; g_bcRightY = y; g_bcRightShift = bc_shift();
+	if (!bc_input() || SCREEN_ID != 41 || g_bcLeft || (*(BYTE *)0x004eabc2 & 1)) return;
+	bc_look(x, y);
+	if (BC_ON_FIELD) {
+		g_bcRight = 2;
+		bc_command_shift(g_bcRightShift);
+		g_bcDrag = FALSE;
+	}
+	bc_back(cx, cy);
+}
+// A frame starts (h_logic_steps): it handles the left button's messages so far (the game gets none during a frame).
+// It sees a let-go or no frame does, so g_bcRight ends with it: a later let-go is another one.
+static void bc_frame(void)
+{
+	g_bcLeft = FALSE;
+	if (g_bcRight && ++g_bcRightAge > 1) g_bcRight = 0;
+}
 // FUN_0043c57d: a left click on the ground with something selected is the Classic move order; in Modern it deselects.
 typedef int (__cdecl *bc_int_t)(void);
 static bc_int_t o_click_order, o_right_click;
@@ -16460,13 +18855,17 @@ static int __cdecl h_right_click(void)
 {
 	if (!bc_modern()) return o_right_click();
 	if (*(BYTE *)0x004e6900) {
-		BOOL old = g_bcRight == 2;   // let go before A's click, which replaced it (bc_button)
+		int was = g_bcRight, cx = *(int *)0x004e65fc, cy = *(int *)0x004e65f4, r = 1;
 		g_bcRight = 0;
-		if (old) { g_bcDrag = FALSE; return 1; }
+		if (was == 2) return 1;   // done as it was let go (bc_sent), or A's click replaced it (bc_button)
+		if (was) bc_look(g_bcRightX, g_bcRightY);   // where it was let go
+		if (BC_ON_FIELD) bc_command_shift(was ? g_bcRightShift : bc_shift());
+		else r = o_right_click();
+		g_bcDrag = FALSE;
+		if (was) bc_back(cx, cy);
+		return r;
 	}
-	if (*(BYTE *)0x004e6900 && BC_ON_FIELD) { bc_command(); g_bcDrag = FALSE; return 1; }
-	if (*(BYTE *)0x004e6900) g_bcDrag = FALSE;
-	BOOL left = *(BYTE *)0x004e6900 == 0 && *(BYTE *)0x004eafb4;
+	BOOL left = *(BYTE *)0x004eafb4;
 	if (left && BC_MP) {   // multiplayer: the game sends one man off as its message 0x42, and every PC would then make
 		// the rest of the selection a new group (FUN_00444e3f, action 0x21): the man found as it finds him, his group
 		// off on this PC only
@@ -16905,6 +19304,7 @@ static int g_grPlannedThisStep;
 static BOOL g_grSolo;                 // gr_plan for one unit alone: no lane costs, nothing marked
 static int g_grAvoid = -1;            // a cell gr_plan must not use (a friend standing in the way)
 static int *g_grOut, g_grOutMax;      // set: gr_plan only hands back the cells (goal first), at most this many
+static const BYTE *g_grExtra;         // set: a cost added for each cell (group lanes: other groups' lanes)
 
 static BOOL gr_line_clear(int x0, int y0, int x1, int y1)
 {
@@ -16959,7 +19359,7 @@ static int gr_plan(int me, int gx, int gy)
 			int v = vy * 80 + vx;
 			if (!dm_step_ok(u, v)) continue;
 			if (v == g_grAvoid) continue;
-			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0));
+			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0)) + (g_grExtra ? g_grExtra[v] : 0);
 			if (stamp[v] != cur) { stamp[v] = cur; closed[v] = 0; g[v] = 0x7fffffff; }
 			if (closed[v] || cost >= g[v]) continue;
 			g[v] = cost; from[v] = u;
@@ -17115,6 +19515,223 @@ static void gr_route(int me)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// Group lanes ([Game] GroupLanes=1, off by default; needs GroupMoveFix; single player only, both sides, decided at a
+// battle's start). The user's report: a group sent somewhere walked in one long file and waited in line, through a gap
+// between two lakes with room to spread, and worst of all onto and along castle walls. Two causes: with a clear straight
+// line every unit walks straight at its own place, so a block of units closes into a column; and with GroupMoveFix the
+// followers' shifted way was pushed onto the leader's own cells wherever the cell beside it was blocked (A* ways hug the
+// obstacle they go round). Now every unit of an ordered group that has LN_MIN cells or more to go is planned with its
+// group at once:
+// - one way (A*, the game's movement rules) from the unit nearest the group's middle to the group's destination;
+// - lanes along it side by side: as many as the group is wide across the way at the start (its units' places across
+//   it), and at least one for every 3 of its units (a group strung out along the way fans out too), at most LN_MAX. At each cell of the way the lanes lie across it (8 directions: a
+//   diagonal way gets diagonal lanes), shifted together away from a forest, lake or wall the way hugs, and squeezed onto
+//   fewer cells where the open ground across the way is narrower, down to one at a bridge, a gate or a wall walk one cell
+//   wide (on a wall, height 2 and up, the lanes stay on the wall's own level);
+// - each unit takes the lane on its side of the group (by its place across the way, an equal share to a lane, the front
+//   first), joins it at the lane's cell nearest to it, leaves it at the cell nearest its own place and walks there.
+// Whole numbers only, from game state alone: the same on every PC. A unit the plan can't serve (no way, it can't reach
+// its lane) gets GroupMoveFix's own route instead.
+#define LN_MIN 6        // cells to its place: nearer units walk there the game's way
+#define LN_MAX 4        // lanes at most
+#define LN_W 3          // cells looked at across the way on each side
+#define LN_SPINE 400    // way cells planned at most
+static BOOL g_fixGroupLanes, g_lnOn;
+static int g_lnSpine[LN_SPINE], g_lnSpineN;
+static int g_lnLane[LN_MAX][LN_SPINE * 3], g_lnLaneN[LN_MAX];
+static int g_lnNarrow, g_lnNarrowAt;   // (the last plan: the fewest lanes along it, and where)
+// Other groups of the same side planned in the last LN_SHARE steps (several groups sent to one place at once): their
+// lanes cost LN_COST a cell and the cells beside them half that, so the next group's way goes beside them instead of
+// laying its lanes over theirs; where the ground is narrow they still share it.
+#define LN_SHARE 164
+#define LN_COST 6
+static BYTE g_lnUsed[3][6400];
+static unsigned g_lnUsedT[3];
+static BOOL g_lnUsedAny[3];
+
+static void ln_quant(int dx, int dy, int *ux, int *uy)   // a direction as one of 8
+{
+	if (!dx && !dy) { *ux = 0; *uy = 1; return; }
+	int ax = abs(dx), ay = abs(dy);
+	*ux = ax * 2 < ay ? 0 : (dx > 0) - (dx < 0);
+	*uy = ay * 2 < ax ? 0 : (dy > 0) - (dy < 0);
+}
+static void ln_dir(int i, int *ux, int *uy)   // the way's direction at its cell i (over 3 cells each side)
+{
+	int a = g_lnSpine[i - 3 < 0 ? 0 : i - 3], b = g_lnSpine[i + 3 >= g_lnSpineN ? g_lnSpineN - 1 : i + 3];
+	ln_quant(b % 80 - a % 80, b / 80 - a / 80, ux, uy);
+}
+
+// How far the open ground goes across the way from (x, y), in steps of (nx, ny), at most LN_W: each step a legal move
+// from the last, and on a wall (height 2 and up) on its level.
+static int ln_extent(int x, int y, int nx, int ny)
+{
+	int h = BCELL(x, y)[4], k = 0, px = x, py = y;
+	while (k < LN_W) {
+		int cx = px + nx, cy = py + ny;
+		if (cx < 0 || cx > 79 || cy < 0 || cy > 79 || !dm_step_ok(py * 80 + px, cy * 80 + cx)) break;
+		if (h >= 2 && BCELL(cx, cy)[4] != h) break;
+		k++; px = cx; py = cy;
+	}
+	return k;
+}
+
+// Legal single steps from cell a toward cell b (straight at it, else the two steps beside that direction), appended
+// to out (at most max cells in all); FALSE when it gets stuck, runs out of tries or of room.
+static BOOL ln_walk(int a, int b, int *out, int *n, int max, int tries)
+{
+	int px = a % 80, py = a / 80, tx = b % 80, ty = b / 80;
+	for (int t = 0; (px != tx || py != ty) && t < tries; t++) {
+		int sx = (tx > px) - (tx < px), sy = (ty > py) - (ty < py);
+		int cand[3][2] = { { sx, sy }, { sx, 0 }, { 0, sy } }, k;
+		if (!sx) { cand[1][0] = 1; cand[1][1] = sy; cand[2][0] = -1; cand[2][1] = sy; }
+		if (!sy) { cand[1][0] = sx; cand[1][1] = 1; cand[2][0] = sx; cand[2][1] = -1; }
+		for (k = 0; k < 3; k++) {
+			int nx = px + cand[k][0], ny = py + cand[k][1];
+			if ((cand[k][0] || cand[k][1]) && nx >= 0 && nx < 80 && ny >= 0 && ny < 80 && dm_step_ok(py * 80 + px, ny * 80 + nx)) {
+				if (*n >= max) return FALSE;
+				px = nx; py = ny; out[(*n)++] = py * 80 + px;
+				break;
+			}
+		}
+		if (k == 3) return FALSE;
+	}
+	return px == tx && py == ty;
+}
+
+// The lanes along the planned way (g_lnSpine), `lanes` of them, each a chain of legal steps.
+static void ln_build(int lanes)
+{
+	g_lnNarrow = lanes; g_lnNarrowAt = g_lnSpine[0];
+	for (int l = 0; l < lanes; l++) g_lnLaneN[l] = 0;
+	for (int i = 0; i < g_lnSpineN; i++) {
+		int s = g_lnSpine[i], sx = s % 80, sy = s / 80, ux, uy;
+		ln_dir(i, &ux, &uy);
+		int nx = -uy, ny = ux;   // across the way
+		int el = ln_extent(sx, sy, -nx, -ny), er = ln_extent(sx, sy, nx, ny);
+		int lo = -(lanes - 1) / 2, hi = lo + lanes - 1;
+		if (hi > er) { lo -= hi - er; hi = er; }     // away from what the way hugs on that side
+		if (lo < -el) lo = -el;
+		int distinct = 0, last = 0x7fffffff;
+		for (int l = 0; l < lanes; l++) {
+			int o = lo + l;
+			if (o > er) o = er;
+			if (o < -el) o = -el;
+			if (o != last) distinct++;
+			last = o;
+			int c = (sy + o * ny) * 80 + sx + o * nx;
+			int *L = g_lnLane[l], *n = &g_lnLaneN[l];
+			if (!*n) { L[(*n)++] = c; continue; }
+			if (c == L[*n - 1]) continue;
+			int keep = *n;
+			if (!ln_walk(L[*n - 1], c, L, n, LN_SPINE * 3, 8)) {   // can't get across to it: to the way's own cell
+				*n = keep;
+				if (!ln_walk(L[*n - 1], s, L, n, LN_SPINE * 3, 8)) *n = keep;
+			}
+		}
+		if (distinct < g_lnNarrow) { g_lnNarrow = distinct; g_lnNarrowAt = s; }
+	}
+}
+
+static int ln_nearest(const int *L, int n, int from, int x, int y)   // the lane's cell nearest (x, y), from index from on
+{
+	int best = from, bd = 0x7fffffff;
+	for (int k = from; k < n; k++) {
+		int d = cheb(L[k] % 80, L[k] / 80, x, y);
+		if (d < bd) { bd = d; best = k; }
+	}
+	return best;
+}
+
+// Plans the queued units figs[0..*pn-1] of group g together. The units it routes are taken out of figs; the ones
+// left are for the caller to route the GroupMoveFix way. Returns how many it routed.
+static int ln_plan_group(int g, int *figs, int *pn)
+{
+	int m[81], k = 0;
+	for (int i = 0; i < *pn; i++) {
+		BYTE *f = FIG(figs[i]);
+		if (f[0x2c] && GR_MARCHING(f) && f[0x12] < 7) m[k++] = figs[i];
+	}
+	if (k < 2) return 0;
+	int dx = GRP_S(g, 0x22), dy = GRP_S(g, 0x24);
+	if (dx < 0 || dx > 79 || dy < 0 || dy > 79) return 0;
+	// the way: from the unit nearest the group's middle
+	int sx = 0, sy = 0, c = m[0], cd = 0x7fffffff;
+	for (int i = 0; i < k; i++) { sx += FIG_S(m[i], 0x20); sy += FIG_S(m[i], 0x22); }
+	for (int i = 0; i < k; i++) {
+		int ex = FIG_S(m[i], 0x20) * k - sx, ey = FIG_S(m[i], 0x22) * k - sy, d = ex * ex + ey * ey;
+		if (d < cd || (d == cd && m[i] < c)) { cd = d; c = m[i]; }
+	}
+	static int out[LN_SPINE];
+	int side = FIG(c)[0x2c] < 3 ? FIG(c)[0x2c] : 0;
+	if (g_lnUsedAny[side] && g_btick - g_lnUsedT[side] > LN_SHARE) { memset(g_lnUsed[side], 0, 6400); g_lnUsedAny[side] = FALSE; }
+	g_grSolo = TRUE; g_grAvoid = -1; g_grOut = out; g_grOutMax = LN_SPINE - 1; g_grExtra = g_lnUsedAny[side] ? g_lnUsed[side] : NULL;
+	int w = gr_plan(c, dx, dy);
+	g_grSolo = FALSE; g_grOut = NULL; g_grExtra = NULL;
+	int c0 = FIG_S(c, 0x22) * 80 + FIG_S(c, 0x20);
+	if (!w) return 0;
+	g_lnSpineN = 0;
+	g_lnSpine[g_lnSpineN++] = c0;
+	for (int i = w - 1; i >= 0; i--) g_lnSpine[g_lnSpineN++] = out[i];
+	// how wide the group is across the way at the start (over its first 6 cells): its lanes
+	int b = g_lnSpine[g_lnSpineN - 1 < 6 ? g_lnSpineN - 1 : 6], ux, uy;
+	ln_quant(b % 80 - c0 % 80, b / 80 - c0 / 80, &ux, &uy);
+	int nx = -uy, ny = ux, across[81], along[81], seen[LN_MAX + 1], ns = 0;
+	for (int i = 0; i < k; i++) {
+		int rx = FIG_S(m[i], 0x20) - c0 % 80, ry = FIG_S(m[i], 0x22) - c0 / 80, j;
+		across[i] = rx * nx + ry * ny; along[i] = rx * ux + ry * uy;
+		for (j = 0; j < ns && seen[j] != across[i]; j++) {}
+		if (j == ns && ns <= LN_MAX) seen[ns++] = across[i];
+	}
+	// (a group already strung out along the way fans out too: at least one lane for every 3 of its units)
+	int lanes = ns > (k + 2) / 3 ? ns : (k + 2) / 3;
+	if (lanes > LN_MAX) lanes = LN_MAX;
+	if (lanes > k) lanes = k;
+	for (int i = 1; i < k; i++) {   // across the way, then the front first, then by number
+		int a = across[i], o = along[i], f = m[i], j = i;
+		while (j > 0 && (across[j - 1] > a || (across[j - 1] == a && (along[j - 1] < o || (along[j - 1] == o && m[j - 1] > f))))) {
+			across[j] = across[j - 1]; along[j] = along[j - 1]; m[j] = m[j - 1]; j--;
+		}
+		across[j] = a; along[j] = o; m[j] = f;
+	}
+	ln_build(lanes);
+	for (int l = 0; l < lanes; l++) for (int q = 0; q < g_lnLaneN[l]; q++) {   // (for the groups planned after it)
+		int lc = g_lnLane[l][q], lx = lc % 80, ly = lc / 80;
+		for (int ddy = -1; ddy <= 1; ddy++) for (int ddx = -1; ddx <= 1; ddx++) {
+			int cx = lx + ddx, cy = ly + ddy;
+			if (cx < 0 || cx > 79 || cy < 0 || cy > 79) continue;
+			BYTE v = ddx || ddy ? LN_COST / 2 : LN_COST;
+			if (g_lnUsed[side][cy * 80 + cx] < v) g_lnUsed[side][cy * 80 + cx] = v;
+		}
+	}
+	g_lnUsedT[side] = g_btick; g_lnUsedAny[side] = TRUE;
+	if (g_blog && g_battleLog >= 1)
+		blog("lanes group %d: %d units, %d lanes, way %d cells to %d,%d, narrowest %d lane%s at %d,%d", g, k, lanes, g_lnSpineN - 1, dx, dy,
+			g_lnNarrow, g_lnNarrow == 1 ? "" : "s", g_lnNarrowAt % 80, g_lnNarrowAt / 80);
+	int per = (k + lanes - 1) / lanes, routed = 0;
+	static int r[LN_SPINE * 3 + 100];
+	const int rmax = LN_SPINE * 3 + 100;
+	for (int i = 0; i < k; i++) {
+		int me = m[i], l = i / per;
+		if (l >= lanes) l = lanes - 1;
+		const int *L = g_lnLane[l];
+		int LNn = g_lnLaneN[l], x = FIG_S(me, 0x20), y = FIG_S(me, 0x22), gx = FIG_S(me, 0x24), gy = FIG_S(me, 0x26), rn = 0;
+		if (LNn < 1 || gx < 0 || gx > 79 || gy < 0 || gy > 79) continue;
+		int j = ln_nearest(L, LNn, 0, x, y), e = ln_nearest(L, LNn, j, gx, gy);
+		if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) continue;   // can't reach its lane: the old way
+		for (int q = j + 1; q <= e && rn < rmax; q++) r[rn++] = L[q];
+		int at = rn ? r[rn - 1] : y * 80 + x, keep = rn;
+		if (!ln_walk(at, gy * 80 + gx, r, &rn, rmax, 40)) rn = keep;   // (the game walks the rest)
+		if (!rn) continue;
+		gr_set_path(me, r, rn);
+		g_bplanned++; routed++;
+		for (int q = 0; q < *pn; q++) if (figs[q] == me) { figs[q] = figs[--*pn]; break; }
+		if (g_blog && g_battleLog >= 1) blog("route fig %d (group %d, lane %d of %d) to %d,%d: %d cells", me, g, l + 1, lanes, gx, gy, rn);
+	}
+	return routed;
+}
+
 static void __cdecl h_slot(int x, int y, int fig, int group)
 {
 	// the formation step hands places out again every ~500 steps: a unit still walking its route to
@@ -17133,7 +19750,8 @@ static void __cdecl h_slot(int x, int y, int fig, int group)
 	BYTE *f = FIG(fig);
 	if (!f[0x2c] || !GR_MARCHING(f) || f[0x12] >= 7) return;
 	int x0 = FIG_S(fig, 0x20), y0 = FIG_S(fig, 0x22);
-	if (max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
+	if (g_lnOn ? max(abs(x - x0), abs(y - y0)) < LN_MIN :   // (lanes: every unit with some way to go, planned with its group)
+		max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
 	for (int k = 0; k < g_grQLen; k++) if (g_grQueue[k] == fig) return;
 	if (g_grQLen < 80) g_grQueue[g_grQLen++] = fig;
 }
@@ -17163,6 +19781,18 @@ static void gr_step(void)
 	g_grPlannedThisStep = 0;
 	while (g_grQLen > 0 && g_grPlannedThisStep < GR_PER_STEP) {
 		int fig = g_grQueue[0];
+		if (g_lnOn) {   // lanes: the whole group's queued units at once (a group a step), the old way for any it can't serve
+			int g = FIG_S(fig, 0x178), figs[81], n = 0, q = 0;
+			for (int k = 0; k < g_grQLen; k++) {
+				if (FIG_S(g_grQueue[k], 0x178) == g) figs[n++] = g_grQueue[k];
+				else g_grQueue[q++] = g_grQueue[k];
+			}
+			g_grQLen = q;
+			ln_plan_group(g, figs, &n);
+			for (int k = 0; k < n; k++) gr_route(figs[k]);
+			g_grPlannedThisStep = GR_PER_STEP;
+			break;
+		}
 		memmove(g_grQueue, g_grQueue + 1, (size_t)(--g_grQLen) * sizeof g_grQueue[0]);
 		gr_route(fig);
 		g_grPlannedThisStep++;
@@ -18057,6 +20687,8 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
 // off then) says "(restart to apply)" when turned on.
+static BOOL g_moreFigures;                 // (More figures, below)
+static void (__cdecl *o_mf_tiers)(void);
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
 static void menu18_value(int i, char *v, int n, BOOL *restart)
 {
@@ -18069,9 +20701,11 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_BCTRL: snprintf(v, n, "%s", g_bcSet ? "Modern" : "Classic"); *restart = g_bcSet && !g_bcOk; break;
 	case M_ASTAR: snprintf(v, n, "%s", menu18_onoff(g_fixAStar)); *restart = g_fixAStar && !o_route_search; break;
 	case M_GSPEED: snprintf(v, n, "%s", menu18_onoff(g_fixGroupSpeed)); *restart = g_fixGroupSpeed && !o_mover; break;
+	case M_LANES: snprintf(v, n, "%s", menu18_onoff(g_fixGroupLanes)); *restart = g_fixGroupLanes && !o_slot; break;
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
+	case M_MOREFIG: snprintf(v, n, "%s", g_moreFigures ? "More" : "Original"); *restart = g_moreFigures && !o_mf_tiers; break;   // (from the next battle)
 	default: if (n > 0) v[0] = 0; break;
 	}
 }
@@ -18088,9 +20722,11 @@ static void menu18_change(int i)
 		break;
 	case M_ASTAR: g_fixAStar = !g_fixAStar; ini_set("Game", "PathAStar", g_fixAStar); break;
 	case M_GSPEED: g_fixGroupSpeed = !g_fixGroupSpeed; ini_set("Game", "GroupSpeed", g_fixGroupSpeed); break;
+	case M_LANES: g_fixGroupLanes = !g_fixGroupLanes; ini_set("Game", "GroupLanes", g_fixGroupLanes); break;
 	case M_CHOKE: g_fixChokeWait = !g_fixChokeWait; ini_set("Game", "ChokeWait", g_fixChokeWait); break;
 	case M_CATSTOP: g_fixCatStop = !g_fixCatStop; ini_set("Game", "CatapultStop", g_fixCatStop); break;
 	case M_MUARCH: g_fixMopUpArchers = !g_fixMopUpArchers; ini_set("Game", "MopUpArchers", g_fixMopUpArchers); break;
+	case M_MOREFIG: g_moreFigures = !g_moreFigures; ini_set("Game", "MoreFigures", g_moreFigures); break;
 	}
 }
 
@@ -18670,6 +21306,9 @@ static void battle_reset(void)
 	memset(g_fHold, 0, sizeof g_fHold); memset(g_fLogNext, 0, sizeof g_fLogNext); g_bfire = 0;
 	memset(g_fEnter, 0, sizeof g_fEnter);
 	g_aiListed = FALSE; g_aiStatsDone = FALSE;
+	// F10, Experimental: the 2.5D ground, its tilt and high ground switched between battles only
+	g_battleLight = g_b25dSet && !*(int *)0x0053e8fc; g_tilt = g_battleLight && g_tiltSet; g_highGround = g_hgHooked && g_battleLight && g_hgSet;   // (field battles: bl_check)
+	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	g_aiLevel = g_aiOk ? g_aiLevelSet : 0; g_aiDecided = FALSE; g_aiAttack = FALSE; g_aiWeighs = 0; g_aiInvader = FALSE;
 	memset(g_aiCharge, 0, sizeof g_aiCharge); memset(g_aiChargeAtt, 0, sizeof g_aiChargeAtt); memset(g_aiMenStart, 0, sizeof g_aiMenStart); memset(g_aiReadySince, 0, sizeof g_aiReadySince);
 	memset(g_aiAttackSince, 0, sizeof g_aiAttackSince);
@@ -18677,6 +21316,8 @@ static void battle_reset(void)
 	memset(g_aiCharged, 0, sizeof g_aiCharged); memset(g_aiBack, 0, sizeof g_aiBack); memset(g_aiRescue, 0, sizeof g_aiRescue);
 	// F10, Battles: the fixes switched between battles only, never in the middle of one
 	g_fixJitter = g_bfSet[BF_PATH] && g_bfOk[BF_PATH]; g_fixGroupMove = g_bfSet[BF_GROUP] && g_bfOk[BF_GROUP];
+	g_lnOn = fix_on(g_fixGroupLanes) && fix_on(g_fixGroupMove);   // (group lanes: needs GroupMoveFix's hooks)
+	memset(g_lnUsed, 0, sizeof g_lnUsed); memset(g_lnUsedT, 0, sizeof g_lnUsedT); memset(g_lnUsedAny, 0, sizeof g_lnUsedAny);
 	g_fixEngage = g_bfSet[BF_ENGAGE] && g_bfOk[BF_ENGAGE]; g_fixMopUp = g_bfSet[BF_MOPUP] && g_bfOk[BF_MOPUP];
 	memset(g_eAnchorOk, 0, sizeof g_eAnchorOk); memset(g_eTarget, 0, sizeof g_eTarget); memset(g_eIgnore, 0, sizeof g_eIgnore);
 	memset(g_eLastIdle, 0, sizeof g_eLastIdle);
@@ -19261,13 +21902,22 @@ static void ab_band_done(const ab_cv *cv, DWORD *px, BOOL keep)
 	else if (keep) return;
 	memcpy(px + (size_t)cv->y0 * cv->w, cv->px, n * 4);
 }
-static void ab_undo(DWORD *px, int w)
+static BOOL ab_undo_band(int i, int *y0, int *rows, const DWORD **px)   // the rows ab_draw drew over, as they were
+{
+	if (i < 0 || i >= g_abUndo.n) return FALSE;
+	*y0 = g_abUndo.y0[i]; *rows = g_abUndo.rows[i]; *px = g_abUndo.save + g_abUndo.off[i];
+	return TRUE;
+} void ab_undo(DWORD *px, int w)
 {
 	for (int i = g_abUndo.n - 1; i >= 0; i--)
 		memcpy(px + (size_t)g_abUndo.y0[i] * w, g_abUndo.save + g_abUndo.off[i], (size_t)g_abUndo.rows[i] * w * 4);
 	g_abUndo.n = 0; g_abUndo.used = 0;
 }
 // a rectangle in units, blended with colour c (0xRRGGBB) by a of 256
+static void ab_flat(const ab_cv *cv, int x0, int y0, int x1, int y1)   // (units, as ab_fill)
+{
+	if (g_abFlatN < AB_FLAT_MAX) SetRect(&g_abFlat[g_abFlatN++], x0 * cv->s, y0 * cv->s, x1 * cv->s, y1 * cv->s);
+}
 static void ab_fill(const ab_cv *cv, int x0, int y0, int x1, int y1, DWORD c, int a)
 {
 	int s = cv->s;
@@ -19363,7 +22013,7 @@ static void ab_draw_card(const ab_cv *cv, const ab_card *c, const RECT *r, DWORD
 }
 static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 {
-	g_abUndo.n = 0; g_abUndo.used = 0;
+	g_abUndo.n = 0; g_abUndo.used = 0; g_abFlatN = 0;
 	if ((!g_abBar && !g_abGauge && !g_abReport) || !px || s < 1 || g_menuOpen) return;
 	ab_view v;
 	if (!ab_read(&v) || (!v.bar && !v.gauge && !v.report)) return;
@@ -19375,6 +22025,7 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 	if (v.gauge && !menu_doubled() && v.menStart[0] + v.menStart[1] > 0 && ab_band(&cv, px, w, h, s, 48, 76)) {
 		int bw = min(fw / 2, 520), bx = (fw - bw) / 2, by = 57, tot = v.men[0] + v.men[1];
 		int w0 = tot ? (int)((long long)bw * v.men[0] / tot) : bw / 2;
+		ab_flat(&cv, bx - 112, 50, bx + bw + 112, 72);
 		ab_fill(&cv, bx - 112, 50, bx + bw + 112, 72, 0x18120c, 190);
 		ab_frame_box(&cv, bx - 112, 50, bx + bw + 112, 72, 1, 0x6a5a40);
 		ab_fill(&cv, bx, by, bx + w0, by + 8, ab_side_rgb(v.col[0], 0), 256);
@@ -19388,10 +22039,11 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 	}
 	if (v.bar && v.n && ab_band(&cv, px, w, h, s, 2 * GAME_H - 8 - AB_CH, 2 * GAME_H)) {
 		int shown = ab_layout(fw, v.n, 0, NULL);
-		for (int k = 0; k < shown; k++) { RECT r; ab_layout(fw, v.n, k, &r); ab_draw_card(&cv, &v.c[k], &r, now); }
+		for (int k = 0; k < shown; k++) { RECT r; ab_layout(fw, v.n, k, &r); ab_flat(&cv, r.left, r.top, r.right, r.bottom); ab_draw_card(&cv, &v.c[k], &r, now); }
 		if (shown < v.n) {   // groups that don't fit
 			RECT r; ab_layout(fw, v.n, shown - 1, &r);
 			snprintf(t, sizeof t, "+%d", v.n - shown);
+			ab_flat(&cv, r.right - 24, r.top - 14, r.right, r.top);
 			ab_fill(&cv, r.right - 24, r.top - 14, r.right, r.top, 0x18120c, 215);
 			ab_text(&cv, r.right - 24, r.top - 14, r.right, r.top, t, 0xf0e0c0, 10, TRUE, DT_CENTER);
 		}
@@ -19408,6 +22060,7 @@ static void ab_draw(DWORD *px, int w, int h, int s, BOOL keep)
 		if (ab_game_p(464 - battle_end_shift(), 100, &sx, &sy, &spw) && sx + 10 + W + 10 <= fw) x0 = sx + (fw - sx - W) / 2;
 		else if (ab_game_p(16 - battle_end_shift(), 100, &sx, &sy, &spw) && sx < x0 + W) x0 = max(8, sx - 10 - W);
 		if (ab_band(&cv, px, w, h, s, y0, y0 + H)) {
+			ab_flat(&cv, x0, y0, x0 + W, y0 + H);
 			ab_fill(&cv, x0, y0, x0 + W, y0 + H, 0x18120c, 225);
 			ab_frame_box(&cv, x0, y0, x0 + W, y0 + H, 2, 0xc8a050);
 			ab_text(&cv, x0, y0 + 6, x0 + W, y0 + 26, "Battle report", 0xf0d890, 16, TRUE, DT_CENTER);
@@ -19901,6 +22554,182 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 	o_castle_enter(army, county);
 }
 
+// Enemy sieges: at every Enemy tactics level, single player only, a computer lord's army
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Enemy sieges need) times the castle's garrison in
+// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
+// army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
+// - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
+// - so it doesn't march there first, or back again: the lord's campaign attack (FUN_0049fda5, the lord's target
+//   county 0x57bf4b), an army's move to a county (FUN_004a64ca: a castle with a garrison means its castle cell)
+//   and the roaming army's target pick (FUN_004a0649, from FUN_004a5b1f: the nearest county of a lord it is at
+//   war with that borders its own, a defended castle counting 40 cells further) skip castles it is too weak for.
+// Too weak, the army goes for another county it can take; with none, back to its own nearest county's centre (not
+// into its castle, where it would stay as the garrison), and it waits there until a target is in reach.
+// Army record 0x52f0b0 + a*0x1a4: +0 owner, +0x10 county now, +0x1a mode (2 roam), +0x150 free for an order,
+// +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
+// +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
+// building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
+static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+typedef void (__cdecl *army_county_fn)(int, unsigned);
+typedef int (__cdecl *player_county_fn)(unsigned, int);
+typedef int (__cdecl *army_fn)(int);
+static army_county_fn o_siege_start, o_ai_walk;    // FUN_004a7ca2, FUN_004a64ca
+static player_county_fn o_ai_target;               // FUN_004a0649
+static army_fn o_ai_roam;                          // FUN_004a5b1f
+typedef void (__cdecl *player_army_fn)(int, int);
+static player_army_fn o_ai_campaign;               // FUN_0049fda5
+// The game's helpers the pick and the walk home use (the tests put stand-ins here)
+static int (__cdecl *g_atWar)(unsigned, unsigned) = (int (__cdecl *)(unsigned, unsigned))0x004a16f7;
+static int (__cdecl *g_bordersOwn)(unsigned, int) = (int (__cdecl *)(unsigned, int))0x00467eb0;
+static int (__cdecl *g_cellDist)(int, int, int, int) = (int (__cdecl *)(int, int, int, int))0x00404f4c;
+static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsigned))0x004a6735; // -> 0x569570/78
+#define S3_ARMY(a, off) (*(BYTE *)(0x0052f0b0 + (a) * 0x1a4 + (off)))
+#define S3_MEN(a)       (*(int *)(0x0052f218 + (a) * 0x1a4))
+#define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
+#define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
+static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(TRUE); }
+static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
+{
+	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
+	DWORD lim = army_limit();
+	if (lim > 0 && need > (long long)lim) need = lim;
+	return (int)need;
+}
+static BOOL computer_army(int a)
+{
+	if (a <= 0 || a >= 0x97) return FALSE;
+	int owner = (signed char)S3_ARMY(a, 0);
+	return owner > 0 && owner < 6 && *(BYTE *)(0x0057bf05 + owner * 0x160) == 0;
+}
+// The garrison's men if a is a computer army and a siege of county c's castle would start (as FUN_004a7ca2 decides:
+// an enemy garrison in it, the skip flag clear, not a new castle being built, nobody besieging it), else -1.
+static int lsiege_garrison(int a, int c)
+{
+	if (!computer_army(a) || c <= 0 || c > counties_n()) return -1;
+	int g = S3_GARRISON(c), owner = (signed char)S3_ARMY(a, 0);
+	if (!S3_CTY(c, 0x1c0) || g <= 0 || g >= 0x97 || S3_CTY(c, 5) == owner || (signed char)S3_ARMY(g, 0) == owner) return -1;
+	if (S3_CTY(c, 0x1c2) || (S3_CTY(c, 0x1c3) == 1 && !S3_CTY(c, 0x1c1)) || S3_ARMY(g, 0x19a)) return -1;
+	return S3_MEN(g);
+}
+// TRUE: on Legendary, that siege would start with fewer men than needed.
+static BOOL lsiege_weak(int a, int c)
+{
+	int g;
+	return lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g);
+}
+// FUN_004a0649 (player, from county), with the army: the same scores, castles this army is too weak for left out.
+static int lsiege_pick(unsigned player, int from, int army)
+{
+	int best = 0x80, pick = 0, n = counties_n();
+	if (from < 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		unsigned own = S3_CTY(c, 5);
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
+		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
+		if (loot > 200) d -= 20; else if (loot > 100) d -= 10;
+		if (store > 1000) d -= 10; else if (store > 500) d -= 5;
+		if (d < best) best = d, pick = c;
+	}
+	return pick;
+}
+static int lsiege_home(unsigned player, int from)   // the lord's county nearest to county from, or 0
+{
+	int best = 1 << 30, home = 0, n = counties_n();
+	if (from <= 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		if (S3_CTY(c, 5) != player) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (d < best) best = d, home = c;
+	}
+	return home;
+}
+static void lsiege_log(int a, int c, const char *what, int to)
+{
+	static BYTE last[0x97][2];   // (the county and what it did, last time this army was turned away: logged once)
+	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
+	last[a][0] = (BYTE)c; last[a][1] = (BYTE)(what[0] + to);
+	int g = S3_GARRISON(c);
+	logf_("enemy sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
+		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
+		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
+}
+// Another county, or home: the army's orders as FUN_004a64ca leaves them.
+static void lsiege_elsewhere(int a, int c)
+{
+	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
+	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
+	int alt = lsiege_pick(owner, from, a);
+	if (alt && alt != c) {
+		lsiege_log(a, c, "goes for county", alt);
+		S3_ARMY(a, 0x151) = (BYTE)alt;
+		o_ai_walk(a, (unsigned)alt);
+		return;
+	}
+	S3_ARMY(a, 0x151) = 0;
+	S3_ARMY(a, 0x150) = 0;
+	int home = lsiege_home(owner, from);
+	if (home) {
+		lsiege_log(a, c, "back to county", home);
+		g_walkCentre(a, (unsigned)home);
+		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
+		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
+	} else {
+		lsiege_log(a, c, "stays, no county of its own", 0);
+		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
+		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
+	}
+}
+static void __cdecl h_siege_start(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) {
+		lsiege_log(army, (int)county, "no siege, drops the target", 0);
+		S3_ARMY(army, 0x151) = 0;
+		S3_ARMY(army, 0x1a) = 2;
+		S3_ARMY(army, 0x150) = 1;   // as an army the game turns away at a full castle
+		S3_ARMY(army, 0x14c) = 0;
+		return;
+	}
+	int g = lsiege_garrison(army, (int)county);
+	if (g >= 0) {   // (a log line only, at every level: the computer's sieges, to compare the levels)
+		static int lastArmy, lastCounty;
+		if (army != lastArmy || (int)county != lastCounty)
+			logf_("computer siege: army %d (lord %d, %d men) besieges county %d's castle (garrison %d, %s %d)", army,
+				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "would need", lsiege_need(g));
+		lastArmy = army; lastCounty = (int)county;
+	}
+	o_siege_start(army, county);
+}
+static void __cdecl h_ai_walk(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
+	o_ai_walk(army, county);
+}
+static int __cdecl h_ai_target(unsigned player, int from)
+{
+	if (g_lsiegeArmy && lsiege_on() && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
+	return o_ai_target(player, from);
+}
+static int __cdecl h_ai_roam(int army)
+{
+	int was = g_lsiegeArmy;
+	g_lsiegeArmy = army;
+	int r = o_ai_roam(army);
+	g_lsiegeArmy = was;
+	return r;
+}
+static void __cdecl h_ai_campaign(int player, int army)
+{
+	o_ai_campaign(player, army);
+	if (army > 0 && army < 0x97 && lsiege_weak(army, S3_ARMY(army, 0x151))) {
+		S3_ARMY(army, 0x1a) = 2;   // (not chasing an army there either: it picks its own target)
+		lsiege_elsewhere(army, S3_ARMY(army, 0x151));
+	}
+}
+
 // CRC-32 for the checksums of session.txt (crc_file) and the lords2hd-sync.req test hook below.
 static DWORD crc_block(DWORD h, const BYTE *p, size_t n)
 {
@@ -20077,6 +22906,231 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 	return 0;
 }
 
+// ---------------------------------------------------------------------------------------------
+// More figures ([Game] MoreFigures=1, also F9 > Battle screen > Soldiers in big battles; 0, the default, installs nothing). A prototype, single player only.
+// A battle has 80 figure slots for both armies. The game picks a step from the total men and fights with 4, 8, 16,
+// 32, 64... men per figure (0x004d9658), so one man over a limit halves the figures (2432 men: about 76, 2433: about
+// 39). This picks a value between the last step's and this step's: the smallest whose figures, counted as the game
+// makes them, fit in the 80 slots with nobody left out. Never above the game's own value, for either army; if
+// nothing fits, the game's value stays.
+// - Each troop type (hired men apart) takes men / value figures, rounded up; an engine is one figure. Full groups
+//   have no rounding of their own, so the group sizes don't matter here.
+// - An army under 9 figures fights with half the men per figure (the game's rule, 64 at most).
+// - A field army (and a besieger) has 12 starting places, one per group, read without a check (FUN_0048169e): the
+//   groups may not pass 12 unless the game's own value already does. A castle's garrison is placed by type.
+// - The step itself (0x00522f6c) stays, with what else uses it (FUN_00492c8b's damage cap on engines, FUN_0049459a).
+// - A figure's melee and missile damage falls at three men counts set by the step (FUN_0047f42d). They follow the new
+//   value: at 48/32/12 a fresh figure of 33 men would already strike like a battered one (MF_TIERS).
+// - An engine's men are its toughness: it keeps the game's number (MF_ENGINES).
+// - The strength bar over a figure is its men shifted by the step: full at the new value too (MF_BARS).
+// [Debug] MoreFiguresParts (1 tiers, 2 engines, 4 bars) keeps only those, to measure each.
+#define MF_SLOTS  80
+#define MF_PLACES 12
+enum { MF_TIERS = 1, MF_ENGINES = 2, MF_BARS = 4, MF_ALL = 7 };
+typedef struct { int n[11], merc, mercType, total; BOOL garrison; } MfArmy;
+typedef struct { int orig, value, origPer[2], per[2], origFigs, figs, origGroups[2], groups[2]; } MfPlan;
+static BOOL g_moreFigures;
+static int g_mfParts = MF_ALL;
+static MfPlan g_mfPlan;      // the battle's (value == orig: the game's own)
+static BOOL g_mfBuilding;    // inside FUN_0047efee
+static char g_mfTest[256];   // [Debug] TestArmies
+
+static int mf_div_up(int a, int b) { return a > 0 ? (a + b - 1) / b : 0; }
+static int mf_per(int total, int v)   // the small army rule of FUN_0047fea7 and FUN_004801f8, also between its values
+{
+	if (v <= 7 || total / v >= 9) return v;
+	return v >= 128 ? 64 : v / 2;
+}
+static int mf_army_figs(const MfArmy *a, int per)
+{
+	int n = mf_div_up(a->merc, per);
+	for (int t = 0; t < 11; t++)
+		if (t < 7) n += mf_div_up(a->n[t], per);
+		else if (!a->garrison || t == 10) n += max(a->n[t], 0);   // (a garrison's list has no other engines)
+	return n;
+}
+static int mf_group_size(int type) { int g = *(const int *)(0x004d96d0 + type * 0x14); return g > 0 ? g : 1; }
+static int mf_army_groups(const MfArmy *a, int per)   // not a garrison's
+{
+	int n = a->merc > 0 ? mf_div_up(a->merc, mf_group_size(a->mercType) * per) : 0;
+	for (int t = 0; t < 11; t++) n += mf_div_up(a->n[t], mf_group_size(t) * (t < 7 ? per : 1));
+	return n;
+}
+static void mf_choose(const MfArmy a[2], int prev, int orig, MfPlan *p)   // prev: the last step's value, 0 at the first step
+{
+	memset(p, 0, sizeof *p);
+	p->orig = p->value = orig;
+	for (int i = 0; i < 2; i++) {
+		p->origPer[i] = p->per[i] = mf_per(a[i].total, orig);
+		p->origFigs += mf_army_figs(&a[i], p->per[i]);
+		p->origGroups[i] = p->groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], p->per[i]);
+	}
+	p->figs = p->origFigs;
+	for (int v = prev; prev > 0 && v < orig; v++) {   // (the small army rule: not always fewer figures as v grows)
+		int per[2], groups[2], figs = 0;
+		BOOL fits = TRUE;
+		for (int i = 0; i < 2; i++) {
+			per[i] = min(mf_per(a[i].total, v), p->origPer[i]);
+			figs += mf_army_figs(&a[i], per[i]);
+			groups[i] = a[i].garrison ? 0 : mf_army_groups(&a[i], per[i]);
+			if (groups[i] > max(MF_PLACES, p->origGroups[i])) fits = FALSE;
+		}
+		if (!fits || figs > MF_SLOTS) continue;
+		p->value = v; p->figs = figs;
+		for (int i = 0; i < 2; i++) { p->per[i] = per[i]; p->groups[i] = groups[i]; }
+		return;
+	}
+}
+
+#define MF_ARMY(side) (*(const int *)((side) ? 0x00568218 : 0x00568210))   // the attacker's record, the defender's
+static BYTE *mf_rec(int army) { return (BYTE *)(0x0052f0b0 + army * 0x1a4); }   // +0 owner, +0x168 men, +0x16c each type
+static BOOL mf_on(void) { return fix_on(TRUE) && g_mfPlan.value < g_mfPlan.orig; }   // (the plan is made at a battle's build, and only with the switch on: a change in F9 counts from the next battle)
+static int mf_side(int fig)   // a figure's army: 0 the attacker's, 1 the defender's, -1 neither
+{
+	for (int s = 0; s < 2; s++) if (FIG(fig)[0x2c] && FIG(fig)[0x2c] == mf_rec(MF_ARMY(s))[0]) return s;
+	return -1;
+}
+static void mf_read(MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int s = 0; s < 2; s++) {
+		const BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) a[s].n[t] = *(const short *)(r + 0x16c + 2 * t);
+		a[s].total = *(const int *)(r + 0x168);
+		a[s].mercType = r[0x195] < 11 ? r[0x195] : 0; a[s].merc = r[0x196];
+		a[s].garrison = s == 1 && *(const int *)0x0053e8fc;
+	}
+}
+static void (__cdecl *o_mf_tiers)(void);
+static void __cdecl h_mf_tiers(void)   // FUN_0047f42d: at a battle's build, once the step is set, and when a saved one loads
+{
+	memset(&g_mfPlan, 0, sizeof g_mfPlan);
+	if (o_mf_tiers) o_mf_tiers();
+	int step = *(const int *)0x00522f6c;
+	if (!fix_on(g_moreFigures) || step < 0 || step > 8) return;
+	const int *men = (const int *)0x004d9658;
+	MfArmy a[2];
+	mf_read(a);
+	mf_choose(a, step > 0 ? men[step - 1] : 0, men[step], &g_mfPlan);
+	if (!g_mfBuilding)   // a loaded battle that was built with the game's own value keeps it
+		for (int i = 1; i < 0x51; i++) {
+			int s = FIG(i)[0x12] < 7 ? mf_side(i) : -1;
+			if (s >= 0 && FIG_S(i, 0x1a0) > g_mfPlan.per[s]) { g_mfPlan.value = g_mfPlan.orig; break; }
+		}
+	if (!mf_on() || !(g_mfParts & MF_TIERS)) return;
+	static const DWORD kTier[] = { 0x0053e86c, 0x00522f54, 0x00522f5c };
+	for (int i = 0; i < 3; i++) *(int *)kTier[i] = max(1, *(int *)kTier[i] * g_mfPlan.value / g_mfPlan.orig);
+}
+__attribute__((used)) void __cdecl l2hd_mf_set(int army)   // after the small army rule; the engines' men come next
+{
+	if (mf_on()) *(int *)0x004eea9c = g_mfPlan.per[army != MF_ARMY(0)];
+}
+__attribute__((naked)) static void mf_field_stub(void)   // FUN_0047fea7
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eead0\n\t" "pushl $0x0047ff93\n\t" "ret");
+}
+__attribute__((naked)) static void mf_garrison_stub(void)   // FUN_004801f8
+{
+	__asm__("pushal\n\t" "pushl 8(%ebp)\n\t" "call _l2hd_mf_set\n\t" "addl $4, %esp\n\t" "popal\n\t"
+		"movl $0, 0x004eeafc\n\t" "pushl $0x004802e4\n\t" "ret");
+}
+// the men FUN_004be070 draws a figure's strength bar for (at: figure * 0x1b0)
+__attribute__((used)) int __cdecl l2hd_mf_bar(int at)
+{
+	int men = *(const short *)(0x00554620 + at), type = *(const BYTE *)(0x00554492 + at);
+	if (!mf_on() || !(g_mfParts & MF_BARS) || (type >= 7 && (g_mfParts & MF_ENGINES))) return men;
+	return min(men * g_mfPlan.orig / g_mfPlan.value, g_mfPlan.orig);
+}
+#define MF_BAR_STUB(name, back) __attribute__((naked)) static void name(void) \
+	{ __asm__("pushl %ecx\n\t" "pushl %edx\n\t" "pushl %eax\n\t" "call _l2hd_mf_bar\n\t" "addl $4, %esp\n\t" \
+		"popl %edx\n\t" "popl %ecx\n\t" "pushl $" back "\n\t" "ret"); }
+MF_BAR_STUB(mf_bar_right_stub, "0x004be1d7")
+MF_BAR_STUB(mf_bar_left_stub, "0x004be1fd")
+
+// [Debug] TestArmies=<attacker>/<defender>: a custom battle's armies, each the 11 counts by type (peasants,
+// crossbows, maces, swords, pikes, archers, knights, catapults, towers, rams, oil), then maybe a hired type and count.
+static BOOL mf_test_parse(const char *s, MfArmy a[2])
+{
+	memset(a, 0, 2 * sizeof *a);
+	for (int side = 0; side < 2; side++) {
+		int v[13] = { 0 }, n = 0;
+		for (;; s++) {
+			char *e;
+			long x = strtol(s, &e, 10);
+			if (e == s || n >= 13 || x < 0 || x > 30000) return FALSE;
+			v[n++] = (int)x;
+			s = e;
+			if (*s != ',') break;
+		}
+		if ((n != 11 && n != 13) || (n == 13 && (v[11] > 6 || v[12] > 255)) || *s != (side ? 0 : '/')) return FALSE;
+		s++;
+		for (int t = 0; t < 11; t++) { a[side].n[t] = v[t]; if (t < 7) a[side].total += v[t]; }
+		a[side].mercType = v[11]; a[side].merc = v[12]; a[side].total += v[12];
+	}
+	return TRUE;
+}
+static void mf_test_armies(void)
+{
+	MfArmy a[2];
+	if (!g_mfTest[0] || *(int *)0x00553030 || !*(int *)0x0057a0f0) return;   // custom battles in single player only
+	if (!mf_test_parse(g_mfTest, a)) { logf_("TestArmies: can't read '%s'", g_mfTest); return; }
+	for (int s = 0; s < 2; s++) {
+		BYTE *r = mf_rec(MF_ARMY(s));
+		for (int t = 0; t < 11; t++) *(short *)(r + 0x16c + 2 * t) = (short)a[s].n[t];
+		*(int *)(r + 0x168) = a[s].total;
+		r[0x195] = (BYTE)a[s].mercType; r[0x196] = (BYTE)a[s].merc; r[0x197] = a[s].merc > 0;
+	}
+}
+static void (__cdecl *o_mf_build)(void);
+static void __cdecl h_mf_build(void)   // FUN_0047efee makes both armies' figures
+{
+	mf_test_armies();
+	g_mfBuilding = TRUE;
+	if (o_mf_build) o_mf_build();
+	g_mfBuilding = FALSE;
+	int figs[2] = { 0, 0 }, men[2] = { 0, 0 }, engines = 0;
+	for (int i = 1; i < 0x51; i++) {
+		int s = mf_side(i);
+		if (s < 0) continue;
+		figs[s]++;
+		if (FIG(i)[0x12] < 7) men[s] += FIG_S(i, 0x1a0);
+		else { engines++; if (mf_on() && (g_mfParts & MF_ENGINES)) FIG_S(i, 0x1a0) = (short)g_mfPlan.origPer[s]; }
+	}
+	int want[2] = { *(const int *)(mf_rec(MF_ARMY(0)) + 0x168), *(const int *)(mf_rec(MF_ARMY(1)) + 0x168) };
+	logf_("battle figures: %s, step %d, men per figure %d (game %d; armies %d/%d, game %d/%d), figures %d+%d (counted %d, game %d; %d engines), "
+		"groups %d/%d (game %d/%d), men %d/%d of %d/%d, left out %d, tiers %d/%d/%d",
+		mf_on() ? "more" : "game's own", *(const int *)0x00522f6c, g_mfPlan.value, g_mfPlan.orig, g_mfPlan.per[0], g_mfPlan.per[1],
+		g_mfPlan.origPer[0], g_mfPlan.origPer[1], figs[0], figs[1], g_mfPlan.figs, g_mfPlan.origFigs, engines,
+		g_mfPlan.groups[0], g_mfPlan.groups[1], g_mfPlan.origGroups[0], g_mfPlan.origGroups[1], men[0], men[1], want[0], want[1],
+		want[0] + want[1] - men[0] - men[1], *(const int *)0x0053e86c, *(const int *)0x00522f54, *(const int *)0x00522f5c);
+}
+static void mf_install(void)
+{
+	g_moreFigures = GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;
+	g_mfParts = GetPrivateProfileIntA("Debug", "MoreFiguresParts", MF_ALL, g_iniPath) & MF_ALL;
+	GetPrivateProfileStringA("Debug", "TestArmies", "", g_mfTest, sizeof g_mfTest, g_iniPath);
+	static const BYTE kBuild[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
+	static const BYTE kTiers[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi
+	static const struct { DWORD at; BYTE n; BYTE game[10]; void (*stub)(void); } kSite[] = {
+		{ 0x0047ff89, 10, { 0xC7, 0x05, 0xD0, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_field_stub },      // mov [4eead0],0
+		{ 0x004802da, 10, { 0xC7, 0x05, 0xFC, 0xEA, 0x4E, 0, 0, 0, 0, 0 }, mf_garrison_stub },   // mov [4eeafc],0
+		{ 0x004be1d0, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_right_stub },         // movsx eax,[eax+554620]
+		{ 0x004be1f6, 7, { 0x0F, 0xBF, 0x80, 0x20, 0x46, 0x55, 0 }, mf_bar_left_stub },
+	};
+	if (g_moreFigures) {   // every site checked before any is changed
+		BOOL ok = !memcmp((BYTE *)0x0047efee, kBuild, sizeof kBuild);
+		for (int i = 0; i < 4; i++) ok = ok && !memcmp((BYTE *)kSite[i].at, kSite[i].game, kSite[i].n);
+		ok = ok && hook_code((BYTE *)0x0047f42d, kTiers, sizeof kTiers, h_mf_tiers, &o_mf_tiers);
+		for (int i = 0; i < 4; i++) ok = ok && redirect((BYTE *)kSite[i].at, kSite[i].n, kSite[i].stub);
+		if (!ok) g_moreFigures = FALSE;   // (whatever went in then does what the game did)
+	}
+	// the build's hook: the engines' men, the log line and TestArmies; with the switch off only for test runs
+	if ((g_moreFigures || g_mfTest[0]) && !hook_code((BYTE *)0x0047efee, kBuild, sizeof kBuild, h_mf_build, &o_mf_build))
+		g_moreFigures = FALSE;
+	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
@@ -20092,6 +23146,19 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a6270, kStep18, sizeof kStep18, h_ai_march, &o_ai_march);
 	if (!g_canSiege) g_fixSiegeGarrison = FALSE;
 	logf_("siege garrison fix %s", g_fixSiegeGarrison ? "on" : "off");
+	// Enemy sieges (F9 Battles, single player): at Any army, the default, the hooks only run the
+	// game's own functions.
+	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
+		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
+	g_lsiegeOk = hook_code((BYTE *)0x004a7ca2, kStep08, sizeof kStep08, h_siege_start, &o_siege_start) &&
+		hook_code((BYTE *)0x004a64ca, kNoLocals, sizeof kNoLocals, h_ai_walk, &o_ai_walk) &&
+		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
+		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
+		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
+	int ls = GetPrivateProfileIntA("Game", "EnemySieges", 0, g_iniPath);   // (0 = Any army, the default)
+	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
+	if (g_lsiegeSet) logf_("enemy sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
+	else logf_("enemy sieges off (any army)");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
@@ -20138,7 +23205,9 @@ static void install_game_fixes(void)
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);
 	g_jenMen = clamp_ini("ReclaimPerSeason", RECLAIM_MEN, RECLAIM_MAX);
-	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath) != 0;
+	g_jenGarrison = GetPrivateProfileIntA("Game", "GarrisonLimits", 0, g_iniPath) != 0 ? GAR_ARMY : GAR_ORIGINAL;
+	g_garOwn = GetPrivateProfileIntA("Game", "OwnGarrisons", 0, g_iniPath) != 0;
+	for (int k = 0; k < 5; k++) g_garMen[k] = clamp_ini(kGarKey[k], (int)kCastleCap[k], GARRISON_MAX);
 	g_jenSpeed = GetPrivateProfileIntA("Game", "UncappedSpeed", 0, g_iniPath) != 0;
 	g_jenPlague = max(0, min(2, (int)GetPrivateProfileIntA("Game", "BlackDeath", 0, g_iniPath)));
 	g_jenPop = GetPrivateProfileIntA("Game", "PopulationTarget", 0, g_iniPath);
@@ -20175,6 +23244,8 @@ static void install_game_fixes(void)
 	logf_("Mop-Up fix %s", g_fixMopUp ? "on" : "off");
 
 	g_battleLog = GetPrivateProfileIntA("Debug", "BattleLog", 0, g_iniPath);
+	g_battleSpeed = max(1, min(16, (int)GetPrivateProfileIntA("Debug", "BattleSpeed", 1, g_iniPath)));
+	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
 	g_fixEngage = GetPrivateProfileIntA("Game", "EngageFix", 1, g_iniPath) != 0 && !g_chaseHookFailed;
 	logf_("engage fix %s", g_fixEngage ? "on" : "off");
@@ -20184,6 +23255,7 @@ static void install_game_fixes(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 1, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 	if (g_fixMopUpArchers) {   // (off: no hook, the game's own Mop-Up)
@@ -20191,6 +23263,7 @@ static void install_game_fixes(void)
 		if (g_chaseHookFailed || !hook_code((BYTE *)0x0047a76d, kMopUp, sizeof kMopUp, h_mopup, &o_mopup)) g_fixMopUpArchers = FALSE;
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
 	}
+	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);
 	if (g_aiLevelSet < 0 || g_aiLevelSet >= AI_LEVELS) g_aiLevelSet = 0;
 	g_aiParts = GetPrivateProfileIntA("Debug", "AiParts", AI_ALL, g_iniPath);
@@ -20242,6 +23315,7 @@ static void install_game_fixes(void)
 				sel && hook_code((BYTE *)0x00489654, kSlot, sizeof kSlot, h_reform, &o_reform) ? "on" : "failed");
 		}
 		logf_("group move fix %s", g_fixGroupMove ? "on" : "off");
+		logf_("group lanes %s", g_fixGroupLanes && g_fixGroupMove ? "on" : "off");
 	}
 	BOOL meleeOk = FALSE;
 	if ((g_fixMopUp || g_fixEngage) && figLoop) {
@@ -20317,6 +23391,13 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x0048b02b, kMelee2, sizeof kMelee2, h_ai_melee34, &o_ai_melee34) &&
 		hook_code((BYTE *)0x00494908, kMeleeHit, sizeof kMeleeHit, h_melee_hit, &o_melee_hit);
 	logf_("enemy tactics %s%s", kAiLevel[g_aiLevelSet], g_aiOk ? "" : " (hooks failed: Normal)");
+	{   // (a prototype for 1.9.0, with the 2.5D ground) Hooked always: F10's Debug switch turns it on from the next battle
+		// (battle_reset); off, the arrow flies as the game's own (h_arrow_step changes nothing).
+		static const BYTE kArrow[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 };   // push ebp; mov ebp,esp; sub esp,28h
+		g_hgHooked = figLoop && hook_code((BYTE *)0x00492c8b, kArrow, sizeof kArrow, h_arrow_step, &o_arrow_step);
+		g_highGround = g_hgHooked && g_battleLight && g_hgSet;
+		logf_("high ground %s", !g_hgHooked ? "failed (the battle loop's or the arrows' hook)" : g_highGround ? "on" : "off");
+	}
 	if (GetPrivateProfileIntA("Debug", "BattleSeed", 0, g_iniPath) && *(BYTE *)0x004778ca == 0xE8 &&
 		patch_dword(0x004778cb, (LONG)(0x0040489e - 0x004778cf), (LONG)((DWORD)h_setup_call - 0x004778cf)))
 		logf_("battle seed on");

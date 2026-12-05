@@ -4,13 +4,46 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.8.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.8.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.8.0.mp4) ·
+Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.9.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
 
+## New in 1.9.0
+
+- **Experimental: a 2.5D battlefield** (off by default: F10 → Experimental). Work in progress, for field
+  battles (sieges later), from the next battle. **2.5D battlefield** shapes the ground from the map
+  (hills, valleys, woods on high ground) and lights it by the sun; it needs Battle zoom-out.
+  **High ground** (single player): arrows and bolts shot up at higher ground do less damage, and on
+  Legendary shots down do more, and Legendary's computer holds hills with its archers on top. Still
+  rough; see [Known issues](#known-issues-in-190).
+- **Enemy sieges need** (F9 → Battles): a computer lord besieges a castle only with 2x or 3x the men
+  inside it. Any army, the original, is the default.
+- **Garrison sizes** (F9 → Castles; single player): each kind of castle can hold its own number of men,
+  from 100 to 2000, and computer lords plan for the same sizes. Original is the default.
+- **Soldiers in big battles** (F9 → Battle screen; off by default, a prototype): more soldiers on the
+  field in large battles, each standing for fewer men.
+- **Group lanes** (F9 → Movement; on by default; single player): an ordered group marches in lanes
+  side by side, in single file only where the ground narrows.
+- **Numbers can be typed**: the number beside a quantity's arrows is a box; type the number and press
+  Enter. Shift, Ctrl or both on an arrow count 10, 100 or 1000 clicks. By ldnunes.
+- **Run as administrator** (F10 → System, on by default): turned off, Steam's copy of the game restarts
+  as your own account instead of as administrator. By ldnunes.
+- **Fixes:** a double click on a man in a Modern battle, or on an army bar card, now counts as a double
+  click; Modern right clicks count even when the game runs slowly; the moat on a winter siege's minimap
+  stays wintry; the zoomed-out county map stays zoomed out under menus, windows, Game Help and between
+  turns; with an army selected, a click on File, HD or the side panel no longer sends the army off.
+- **1.8.0 and 1.9.0 players can play together**; see [Multiplayer](#multiplayer).
+
+### Known issues in 1.9.0
+
+- The battlefield judders a little while it scrolls, row by row. It's the game's own drawing; a new
+  battlefield renderer planned for the next release replaces it.
+
 ## New in 1.8.0
+
+[Watch 1.8.0's new features (77 s)](https://github.com/skaldic/lords2-hd/releases/download/v1.8.0/lords2hd-1.8.0.mp4)
 
 - **Modern battle controls** (off by default: F9 → Battle screen → Battle controls → Modern): the left
   button selects whole groups and the right button orders them, with attack-move, stop, hold, hold
@@ -114,7 +147,7 @@ Current version: **1.8.0** · [Download](https://github.com/skaldic/lords2-hd/re
 - **New widened paintings:** the armoury's side passages lit by its torches, the castle builder's
   brick wall, and seamless sides on the custom game, battle setup, greatest nobles and results
   screens. The town keeps the original's grain in its grass and dirt.
-- **Minimap outlines** (now F9 → Battles): troops on the battle minimap get a thin dark ring, so they
+- **Minimap outlines** (now F9 → Battle screen): troops on the battle minimap get a thin dark ring, so they
   stand out, the black player's especially.
 - Zoomed-out battles no longer freeze while scrolling over a forest, and clicks work across the whole
   battlefield.
@@ -179,8 +212,9 @@ The screenshots are hosted on the release: this repository holds no game art.
 - Fresh diplomatic letters where the game left the letter empty
 - Numbers can be typed: the number beside a quantity's arrows is a box (the merchant, the armoury,
   splitting an army, sending supplies, a gift of gold, taxes, siege engines, a custom battle's troops);
-  click it (or point at it), type the number and press Enter or click elsewhere (Esc drops it); a sale
-  at the merchant shows its minus. It edits like a text box: the caret by clicking or the arrow keys,
+  click it (or point at it), type the number (it replaces the one shown) and press Enter or click
+  elsewhere (Esc drops it); a sale at the merchant shows its minus. The boxes need Scale=smooth (the
+  default). It edits like a text box: a second click places the caret, as do the arrow keys,
   Home/End, Backspace/Delete, Shift or a drag to select, a double click or Ctrl+A for the whole number,
   Ctrl+arrows and Ctrl+Backspace/Delete by word, Ctrl+C/X/V/Z; Up/Down step the number (Shift, Ctrl:
   10, 100, 1000), Tab goes to the next box. A click on an arrow with Shift, Ctrl or both counts 10, 100
@@ -228,8 +262,6 @@ with the next battle. F9's Controls tab shows this list in the game.
 
 A left click on the battle minimap moves the view there.
 
-A right click can go wrong when the game is running slowly. Classic doesn't have this problem.
-
 ## Game fixes
 
 Bugs of the original game are fixed in single player, each with its own switch under `[Game]` in
@@ -271,6 +303,10 @@ Legendary plays like Hard, and also:
   swordsmen are strong against pikemen and maces against knights, and knights and swordsmen cut down the
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
 
+At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
+only with 2x or 3x the men inside it, or a full army (1500) when that is more; too weak, its army goes for
+another county or back home. It starts at Any army (original).
+
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
 
@@ -298,9 +334,12 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
-- **1.7.0 and 1.8.0 players can play together.** Everyone then plays Classic, with the original rules:
-  the campaign fixes are off. The game doesn't show a message about this, so for Modern or the host's
-  fixes, every player needs 1.8.0.
+- **1.8.0 and 1.9.0 players can play together**, with Modern and the host's fixes as before: 1.9.0's
+  new rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in
+  multiplayer.
+- **1.7.0 players can play with 1.8.0 or 1.9.0 players.** Everyone then plays Classic, with the original
+  rules: the campaign fixes are off. The game doesn't show a message about this, so for Modern or the
+  host's fixes, every player needs 1.8.0 or newer.
 - **Multiplayer logs:** each multiplayer game writes a folder `lords2hd-mp\<date and time>\` in the
   game's folder from the moment a second player joins the lobby, with what's needed to debug the
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
@@ -309,7 +348,7 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
 
 ## Install
 
-Download `Lords2-HD-1.8.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.9.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -326,7 +365,7 @@ From 1.8.0 on, a new version also adds its new settings to your `lords2hd.ini` t
 starts, and changes nothing else in it. `lords2hd.log` lists what it added. For the defaults again,
 delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.8.0.zip` holds the same files: unzip it into the game's folder,
+Rather unzip by hand? `Lords2-HD-1.9.0.zip` holds the same files: unzip it into the game's folder,
 replacing the old files. Up to 1.7.0 the zip has a `lords2hd.ini` too, which replaces your settings:
 leave that file out to keep them. From 1.8.0 on, the zip has none, so unzipping keeps your settings.
 
@@ -364,8 +403,8 @@ as they are.
 ## Settings
 
 Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
-tabs, Battles, Battle screen and Movement; with the Modern battle controls on, a fourth, Controls,
+of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
 too, and F10 goes back. Click a line (or use the arrow keys
@@ -406,23 +445,29 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
+| Battles | Enemy sieges need | 2x the garrison, 3x the garrison, Any army (original) | Any army (original) | `EnemySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
 | Battles | Group cohesion | On, Off | On | `GroupMoveFix` |
 | Battles | Improved engagement | On, Off | On | `EngageFix` |
 | Battles | Mop-Up fix | On, Off | On | `MopUpFix` |
 | Battles | Battle zoom-out * | On, Off | On | `BattleZoom` |
 | Battles | Wheel zoom | Up to 2x (normal size), Up to 4x, Off | Up to 2x | `WheelZoom` |
-| Battles | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | Battle controls | Classic, Modern | Classic | `BattleControls` |
 | Battle screen | Army bar | On, Off | On | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
+| Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
+| Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
+| Movement | Group lanes | On, Off | On | `GroupLanes` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |
+| Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
+| Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
+| Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
@@ -456,6 +501,12 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Unit costs | Buy price | Original (sell price + the merchant's share), or a price (never below the sell price) | Original | `<Unit>BuyPrice` in `[Units]` |
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
+| Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
+| Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
+
+The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
+battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
+damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
