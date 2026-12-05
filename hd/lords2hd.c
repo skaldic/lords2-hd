@@ -8217,7 +8217,7 @@ static struct {
 	float spr[TL_MAX * 12];                   // per sprite: x, y, w, h in the picture; its feet's field x, y; its number, far; far: its HD pixels in the far atlas
 	DWORD *fpx; int farH;                     // the far troops' HD pixels (TL_FW wide, farH rows used)
 	BOOL failed, said, lastOn;
-	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK, *psF;
+	ID3D11VertexShader *vsG, *vsS; ID3D11PixelShader *psG, *psS, *psK, *psF, *psB;
 	ID3D11Buffer *cb, *sb; ID3D11ShaderResourceView *sbV;
 	ID3D11RasterizerState *rs; ID3D11DepthStencilState *ds;
 	ID3D11Texture2D *out, *dep; ID3D11ShaderResourceView *outV; ID3D11RenderTargetView *outR; ID3D11DepthStencilView *depV; int outW, outH;
@@ -8226,13 +8226,16 @@ static struct {
 	ID3D11Texture2D *fT; ID3D11ShaderResourceView *fV;
 	ID3D11Texture2D *clT; ID3D11ShaderResourceView *clV; int clW, clH;   // the picture without the army bar, gauge and report (ab_draw)
 } g_tlg;
-#define TL_FW 1024                            // the far atlas: 1024 x 1024
+// The battle's selection box while the field is tilted (h_box): its corners as the game has them, flat (the drag's
+// start and the mouse now, game points), and its colour. tl_gpu draws it straight through the corners as shown.
+static struct { volatile LONG tick; int sx, sy, cx, cy; DWORD rgb; } g_tlBox;
+#define TL_FW 1024                           // the far atlas: 1024 x 1024
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	g_tlg.pic = NULL;
 	const tl_field *F = g_tlField;
 	LONG view = g_primaryView;
-	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !g_bt.frame) return;
+	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !wz_field_screen() || !g_bt.frame) return;   // (only the bare field, 41 or 42: the end-of-battle scroll, 34, and other pictures over it stay flat)
 	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
 	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
 	if (W <= 0 || H <= 0) return;
@@ -8358,20 +8361,24 @@ static const char kTlShader[] =
 "  int2 c = int2((int)C.z + (int)(q % gw) + (int)((26u >> k) & 1), (int)(q / gw) + (int)((52u >> k) & 1) - (int)E.z);\n"   // (E.z rows before the field's first)
 "  float2 w = (float2(c) + 0.5) * 4; VG o; o.w = w;\n"
 "  o.pos = ndc(proj(w, H.Load(int3(clamp(c, 0, 639), 0))), 0.9 - w.y / 3200); return o; }\n"
+// the picture over the rows a screen pixel covers (the squash puts ~1.4 picture rows in a screen row: one sample
+// a row skipped some, in lines that crawled up and down as the view scrolled, like an interlaced video)
+"float3 tp(float2 p, float d) { float o = d / 3; return (T.SampleLevel(S, float2(p.x, p.y - o) / A.xy, 0).rgb + T.SampleLevel(S, p / A.xy, 0).rgb\n"
+"  + T.SampleLevel(S, float2(p.x, p.y + o) / A.xy, 0).rgb) / 3; }\n"
 "float4 psG(VG i) : SV_Target {\n"
-"  float2 p = flat(i.w);\n"
+"  float2 p = flat(i.w); float d = clamp(abs(ddy(p.y)), 1, 6);\n"
 "  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
 "  bool own = pic && mask(p) == 0;\n"
 "  float k = saturate((p.y - A.w) / (120 * A.z));\n"   // the frame's far edge: faded into the ground beyond it over 24 game pixels (no seam)
-"  if (own && k >= 1) return float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1);\n"
+"  if (own && k >= 1) return float4(tp(p, d), 1);\n"
 "  int2 c = int2(floor(i.w / 32)), cc = clamp(c, 0, 79);\n"
 "  float o = max(max(-i.w.x, i.w.x - 2560), max(-i.w.y, i.w.y - 2560));\n"   // past the field's edge: its edge cells carried on, into a haze
 "  uint t = Ce.Load(int3(cc, 0));\n"
-"  if (t == 65535) return pic ? float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1) : float4(kSky, 1);\n"
+"  if (t == 65535) return pic ? float4(tp(p, d), 1) : float4(kSky, 1);\n"
 "  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
 "  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb * M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
 "  g = lerp(g, kSky, saturate(o / 192));\n"
-"  return float4(own ? lerp(g, T.SampleLevel(S, p / A.xy, 0).rgb, k) : g, 1); }\n"
+"  return float4(own ? lerp(g, tp(p, d), k) : g, 1); }\n"
 "struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; float2 hd : TEXCOORD2; nointerpolation float3 far : TEXCOORD3; };\n"
 "VS2 vsS(uint id : SV_VertexID) {\n"
 "  uint n = id / 6, k = id % 6; float4 r = Sp[3 * n], f = Sp[3 * n + 1], a = Sp[3 * n + 2];\n"
@@ -8387,10 +8394,12 @@ static const char kTlShader[] =
 "  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
 "float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n"
 "float4 psF(float4 pos : SV_Position) : SV_Target {\n"   // game text over the field (0xfffe in the mask): flat on top, as drawn
-"  if (mask(pos.xy) != 65534) discard; return float4(T.Load(int3(int2(pos.xy), 0)).rgb, 1); }\n";
+"  if (mask(pos.xy) != 65534) discard; return float4(T.Load(int3(int2(pos.xy), 0)).rgb, 1); }\n"
+"float4 psB(float4 pos : SV_Position) : SV_Target {\n"   // the selection box (E.w: its colour, 0xRRGGBB), straight on the screen
+"  uint v = (uint)E.w; return float4((v >> 16 & 255) / 255.0, (v >> 8 & 255) / 255.0, (v & 255) / 255.0, 1); }\n";
 static void tl_gpu_release(void)
 {
-	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
+	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.psB); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
 	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
 	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT); REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
 	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
@@ -8419,8 +8428,8 @@ static BOOL tl_shaders(void)
 	typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 	HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
 	compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
-	static const char *const entry[6] = { "vsG", "vsS", "psG", "psS", "psK", "psF" };
-	for (int i = 0; i < 6; i++) {
+	static const char *const entry[7] = { "vsG", "vsS", "psG", "psS", "psK", "psF", "psB" };
+	for (int i = 0; i < 7; i++) {
 		ID3DBlob *code = NULL, *err = NULL;
 		HRESULT hr = compile ? compile(kTlShader, sizeof kTlShader - 1, "lords2hd-tilt", NULL, NULL, entry[i], i < 2 ? "vs_5_0" : "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
 		if (FAILED(hr)) { if (err) logf_("shader %s: %s", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); return FALSE; }
@@ -8428,7 +8437,7 @@ static BOOL tl_shaders(void)
 		void *b = ID3D10Blob_GetBufferPointer(code); SIZE_T n = ID3D10Blob_GetBufferSize(code);
 		hr = i == 0 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsG)
 			: i == 1 ? ID3D11Device_CreateVertexShader(g_gpu.dev, b, n, NULL, &g_tlg.vsS)
-			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : i == 4 ? &g_tlg.psK : &g_tlg.psF);
+			: ID3D11Device_CreatePixelShader(g_gpu.dev, b, n, NULL, i == 2 ? &g_tlg.psG : i == 3 ? &g_tlg.psS : i == 4 ? &g_tlg.psK : i == 5 ? &g_tlg.psF : &g_tlg.psB);
 		REL(code);
 		if (FAILED(hr)) return FALSE;
 	}
@@ -8509,7 +8518,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	c[4] = (float)cols; c[5] = (float)ox; c[6] = (float)oy; c[7] = g_tlSquash;
 	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
 	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
-	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = 0;
+	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = (float)(g_tlBox.rgb & 0xffffff);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
 	// the bar and the side panel as they are; the field drawn over them
 	ID3D11Resource *srcR = NULL;
@@ -8572,6 +8581,32 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
 	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psF, NULL, 0);
 	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	// the selection box (h_box left it out of the frame: drawn there, the tilt bent it with the ground): straight,
+	// its top and bottom where its corners show on the tilted ground, a field pixel thick as the game's
+	if (g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && g_tlField) {
+		const tl_field *Fb = g_tlField;
+		int mapW = battle_map_w(), fh = 2 * GAME_H - 48, gx0 = PANEL_X - mapW;
+		int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
+		float ax = vc * 32.0f - left + PANEL_X - mapW, ay = vr * 32.0f - topG - 24, P = (float)(fh + 48), Lf = g_tlLift / 2;
+		int gx[2] = { g_tlBox.sx, g_tlBox.cx }, gy[2] = { g_tlBox.sy, g_tlBox.cy };
+		float X[2], Y[2];
+		for (int k = 0; k < 2; k++) {
+			float fx = (float)(gx[k] - gx0), py = (float)(gy[k] - 24 + 48) + 0.5f;
+			X[k] = fx;
+			Y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(Fb, fx + 0.5f + ax, py + ay) - Fb->href);
+		}
+		int x0 = (int)floorf(min(X[0], X[1])) * s, x1 = ((int)floorf(max(X[0], X[1])) + 1) * s;
+		int y0 = (int)floorf(min(Y[0], Y[1]) * s), y1 = (int)floorf(max(Y[0], Y[1]) * s) + s;
+		D3D11_RECT e[4] = { { x0, y0, x1, y0 + s }, { x0, y1 - s, x1, y1 }, { x0, y0, x0 + s, y1 }, { x1 - s, y0, x1, y1 } };
+		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psB, NULL, 0);
+		for (int k = 0; k < 4; k++) {
+			D3D11_RECT r = { max(e[k].left, 0), max(e[k].top, top), min(e[k].right, cols), min(e[k].bottom, sh) };
+			if (r.right <= r.left || r.bottom <= r.top) continue;
+			ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &r);
+			ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+		}
+		ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &field);
+	}
 	// an open drop-down stays flat
 	if (!IsRectEmpty(&g_tlg.menu)) {
 		D3D11_BOX box = { g_tlg.menu.left, g_tlg.menu.top, 0, g_tlg.menu.right, g_tlg.menu.bottom, 1 };
@@ -8614,25 +8649,38 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 	float ax = vc * 32.0f - left + PANEL_X - fw, ay = vr * 32.0f - top - 24;
 	float P = (float)(fh + 48), K = g_tlSquash, Lf = g_tlLift / 2, href = F->href;
 	float wx = *fx + 0.5f + ax, Y = *fy + 48 + 0.5f, prev = 0, hit = P + 400;
-	// on a troop drawn upright: that troop's own pixel (the nearest one there, as drawn), not the ground behind it
-	int got = -1;
+	// on a troop drawn upright: that troop's own pixel (the nearest one there, as drawn), not the ground behind it.
+	// A click on one of its own pixels first (the front one there); else anywhere in a troop's box, a little
+	// more around it (thin figures, archers' bows and legs, are mostly gaps: the ground behind them is far up
+	// the field, where the game finds no one), the front troop's pixel nearest the click.
+	int got = -1, gotX = -1;
 	AcquireSRWLockShared(&g_tlHitLock);
 	if (g_tlg.mask && g_tlg.s > 0 && g_tlg.mw == fw) {
-		float s = (float)g_tlg.s, best = -1e9f, P1 = (float)(fh + 48);
+		float s = (float)g_tlg.s, best = -1e9f, P1 = (float)(fh + 48), d2 = 1e18f, bestNear = -1e9f;
+		const int R = 5;   // (field px: the reach around a troop's own pixels)
+		int nearY = -1, nearX = -1;
 		for (int i = 0; i < g_tlg.ns; i++) {
 			const float *q = g_tlg.spr + i * 12;
 			if (q[7]) continue;   // (beyond the frame: the game has no troop there to click)
 			float footY = q[5] - g_tlg.ay, dy = P1 + (footY - P1) * K - Lf * (tl_h(F, q[4], q[5]) - g_tlg.href) - footY;
 			float px = *fx + 0.5f, py = Y - dy;   // the flat point under the shown one, if it is this troop's
-			if (px < q[0] / s || px >= (q[0] + q[2]) / s || py < q[1] / s || py >= (q[1] + q[3]) / s || q[5] <= best) continue;
+			if (px < q[0] / s - R || px >= (q[0] + q[2]) / s + R || py < q[1] / s - R || py >= (q[1] + q[3]) / s + R) continue;
 			int mx = (int)px, my = (int)floorf(py) - 48;
-			if (my < 0 || my >= g_tlg.mh || mx < 0 || mx >= g_tlg.mw || g_tlg.mask[my * g_tlg.mw + mx] != i + 1) continue;
-			best = q[5]; got = my;
+			for (int j = max(0, my - R); j <= min(g_tlg.mh - 1, my + R); j++) for (int k = max(0, mx - R); k <= min(g_tlg.mw - 1, mx + R); k++) {
+				if (g_tlg.mask[j * g_tlg.mw + k] != i + 1) continue;
+				float ddx = k + 0.5f - px, ddy = j + 48 + 0.5f - py, d = ddx * ddx + ddy * ddy;
+				if (d > R * R) continue;
+				if (d < d2 - 0.01f || (d < d2 + 0.01f && q[5] > bestNear)) { d2 = d; bestNear = q[5]; nearY = j; nearX = k; }
+			}
+			if (my < 0 || my >= g_tlg.mh || mx < 0 || mx >= g_tlg.mw || q[5] <= best || g_tlg.mask[my * g_tlg.mw + mx] != i + 1) continue;
+			best = q[5]; got = my; gotX = mx;
 		}
+		if (got < 0 && nearY >= 0) { got = nearY; gotX = nearX; }
 	}
 	ReleaseSRWLockShared(&g_tlHitLock);
 	if (got >= 0) {
-		if (g_clickLog) logf_("battle tilt: the point %d,%d shown is on a troop at %d,%d on the field", *fx, *fy, *fx, got);
+		if (g_clickLog) logf_("battle tilt: the point %d,%d shown is on a troop at %d,%d on the field", *fx, *fy, gotX, got);
+		*fx = max(0, min(fw - 1, gotX));
 		*fy = min(fh - 1, got);
 		return;
 	}
@@ -13840,6 +13888,13 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 	// stayed on the battle overview as a second, black rectangle.
 	if (zoomed && x + w - 1 >= PANEL_X) w = PANEL_X - x;
 	if (zoomed && (x >= PANEL_X || w <= 0)) return;
+	// the field tilted: left out of the frame (the tilt would bend it with the hills), drawn straight by tl_gpu
+	if (zoomed && g_tilt && g_tlShown) {
+		g_tlBox.sx = *(int *)0x0057a0f4; g_tlBox.sy = *(int *)0x0057a0e8; g_tlBox.cx = *(int *)0x004e65fc; g_tlBox.cy = *(int *)0x004e65f4;
+		g_tlBox.rgb = g_lut[colour & 255];
+		InterlockedExchange(&g_tlBox.tick, (LONG)GetTickCount());
+		return;
+	}
 	if (g_timing && battle_zoom_on()) {
 		static void *seen[32];
 		void *from = __builtin_return_address(0);
@@ -18175,8 +18230,74 @@ static void __cdecl h_bc_draw(void)
 	g_bcViewW = *(int *)0x004e5d5c; g_bcViewH = *(int *)0x004e5d4c;
 	if (o_bc_draw) o_bc_draw();
 }
+// [Debug] Battle25DTilt: what FUN_004be070 draws over a selected man (his health bar) isn't one of his sprites, so the tilted
+// view took it for ground and stood the man up over it. Its pixels (the frame before and after, in a box round him) are
+// kept as a record of their own with his feet, so they stand up with him (tl_apply, tl_gpu).
+#define TL_BAR_W 96
+#define TL_BAR_H 96
+static void tl_bar(const BYTE *was, int bx0, int by0, int X, int Y)
+{
+	if (!g_back || !g_back->bits) return;
+	tl_list *L = &g_tlLive;
+	int x0 = 9999, y0 = 9999, x1 = -9999, y1 = -9999;
+	for (int r = 0; r < TL_BAR_H; r++) {
+		int fy = by0 + r;
+		if (fy < 0 || fy >= g_frameH) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < TL_BAR_W; c++) {
+			int fx = bx0 + c + g_back->org;
+			if (fx < 0 || fx >= g_frameW || row[fx] == was[r * TL_BAR_W + c] || !row[fx]) continue;
+			x0 = min(x0, bx0 + c); x1 = max(x1, bx0 + c); y0 = min(y0, fy); y1 = max(y1, fy);
+		}
+	}
+	if (x1 < x0) return;
+	const tl_rec *own = NULL;   // the man it's over: the troop record nearest his place
+	int best = 1 << 30;
+	for (int i = 0; i < L->n; i++) {
+		const tl_rec *e = &L->r[i];
+		int d = abs(e->x + e->fx - (X + 16)) + abs(e->y + e->foot - (Y + 16));
+		if (e->x + e->w > bx0 && e->x < bx0 + TL_BAR_W && e->y + e->h > by0 && e->y < by0 + TL_BAR_H && d < best) { best = d; own = e; }
+	}
+	if (!own) return;
+	int feetX = own->x + own->fx, feetY = own->y + own->foot;
+	x0 = min(x0, feetX); x1 = max(x1, feetX); y1 = max(y1, feetY);
+	int w = x1 - x0 + 1, h = y1 - y0 + 1;
+	if (L->n >= TL_MAX || L->used + w * h > TL_POOL) return;
+	BYTE *m = L->pool + L->used;
+	memset(m, 0, (size_t)w * h);
+	for (int r = 0; r < h; r++) {
+		int fy = y0 + r, br = fy - by0;
+		if (fy < 0 || fy >= g_frameH || br < 0 || br >= TL_BAR_H) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < w; c++) {
+			int bc = x0 + c - bx0, fx = x0 + c + g_back->org;
+			if (bc < 0 || bc >= TL_BAR_W || fx < 0 || fx >= g_frameW) continue;
+			if (row[fx] != was[br * TL_BAR_W + bc]) m[r * w + c] = row[fx];
+		}
+	}
+	for (int i = 0; i < L->n; i++) {   // drawn again where it was: kept once
+		const tl_rec *e = &L->r[i];
+		if (e->set == own->set && e->x == x0 && e->y == y0 && e->w == w && e->h == h && !memcmp(L->pool + e->off, m, (size_t)w * h)) return;
+	}
+	L->r[L->n++] = (tl_rec){ own->set, x0, y0, w, h, feetY - y0, feetX - x0, L->used };
+	L->used += w * h;
+	g_tlDirty = TRUE;
+}
 static void __cdecl h_bc_bar(int fig)
 {
+	static BYTE was[TL_BAR_W * TL_BAR_H];
+	int X = 0, Y = 0, bx0 = 0, by0 = 0;
+	BOOL tilt = g_tilt && g_back && g_back->bits && fig > 0 && fig < 0x51 && o_bc_bar;
+	if (tilt) {   // the frame round him before the game draws over him
+		const BYTE *f = FIG(fig);
+		const int *step = (const int *)(0x004e4030 + (signed char)f[0x18] * 0x88 + (signed char)f[0x32] * 8);
+		X = *(int *)0x00591524 + step[0]; Y = *(int *)0x00591528 + step[1];
+		bx0 = X + 16 - TL_BAR_W / 2; by0 = Y - 56;
+		for (int r = 0; r < TL_BAR_H; r++) for (int c = 0; c < TL_BAR_W; c++) {
+			int fy = by0 + r, fx = bx0 + c + g_back->org;
+			was[r * TL_BAR_W + c] = fy >= 0 && fy < g_frameH && fx >= 0 && fx < g_frameW ? g_back->bits[fy * g_back->pitch + fx] : 0;
+		}
+	}
 	g_bcBarN++;
 	if (bc_modern() && fig > 0 && fig < 0x51 && g_bcFigN < BC_FIG_MAX && bc_own(fig) && FIG(fig)[0x09] == (BYTE)BC_PLAYER) {
 		const BYTE *f = FIG(fig);
@@ -18186,6 +18307,7 @@ static void __cdecl h_bc_bar(int fig)
 		g_bcFigN++;
 	}
 	if (o_bc_bar) o_bc_bar(fig);
+	if (tilt) tl_bar(was, bx0, by0, X, Y);
 }
 static void bc_mark_order(int x, int y, BOOL attack)
 {
