@@ -2820,6 +2820,8 @@ static void gp_forget(const BYTE *data)
 
 static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
 static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
+static int g_scCheck;   // [Debug] SceneCheck (below)
+static void sc_rec(const BYTE *idx, const DWORD *hd, const BYTE *map, int x, int y, int w, int h, int kind, const char *name);
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -2897,6 +2899,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	const BYTE *map = kind == BT_TROOP ? frame_shadow(set, index, idx, w, h) : NULL;
 	if (kind == BT_TROOP && !map) kind = BT_OTHER; // (nor for the frame's shadow)
 	if (battle_zoom_on() && g_btLayer && !g_ownScroll) { // (the settings scroll is not the battle's: its ground keeps its HD art)
+		if (g_scCheck >= 3) sc_rec(idx, hd, map, x, y, w, h, kind, setName);   // [Debug] SceneCheck=3: the draw call's stamps, for the troops check
 		rows_dirty(g_btDirty, y, y + h);
 		fs_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25D: the troops' shadows
 		tl_record(buf, setName, idx, x, y, w, h);   // [Experimental] Battle25DTilt: the troops stood upright
@@ -8629,6 +8632,219 @@ static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *l
 	fprintf(g_scCk, "    GPU light: %lld ground pixels, %lld equal to today's lit picture; unequal by largest difference (1, <4, <16, more): %lld %lld %lld %lld\n",
 		ln, leq, ld[0], ld[1], ld[2], ld[3]);
 }
+// ---- [Debug] SceneCheck=3: step 2, the troops (a test build only; 4: the same with a deliberate fault) ----
+// Each battle draw call's stamps are recorded in order, with the kind stamp_sprite gave them (sc_rec); the list of the
+// last finished call goes out with the frame it drew (copy_rect: sc_rec_publish). The check builds the scene from
+// scratch: the ground from the cells (step 1a), then the list's stamps in order through bt_put's rules, where "the
+// frame shows it" is taken from the list itself (the last stamp's index at each pixel), not from the frame. The pass-1
+// ground stamps the call begins with are left out (the cells' ground is under everything); ground stamps after the
+// first other stamp (the wall tops, FUN_004bd07f) are drawn where they come. It then compares that with today's
+// picture where the 1x frame shows what the list says is on top.
+typedef struct { const BYTE *idx; const DWORD *hd; const BYTE *map; int x, y, w, h, kind; char name[16]; } sc_job;
+#define SC_JOBS 8192
+static sc_job g_scRec[SC_JOBS], g_scFin[SC_JOBS], g_scPub[SC_JOBS], g_scMine[SC_JOBS];
+static int g_scRecN, g_scFinN, g_scPubN;
+static BOOL g_scRecIn, g_scRecOver, g_scFinOver, g_scPubOver, g_scFinNew;
+static LONG g_scFinView = -1, g_scPubView = -1;
+static DWORD g_scFinGen, g_scPubGen;
+static volatile LONG g_scRecOut;   // troop stamps outside a draw call (counted, not drawn)
+static SRWLOCK g_scPubLock = SRWLOCK_INIT;
+static void sc_rec(const BYTE *idx, const DWORD *hd, const BYTE *map, int x, int y, int w, int h, int kind, const char *name)
+{
+	if (!g_scRecIn) { if (kind == BT_TROOP) g_scRecOut++; return; }
+	if (g_scRecN >= SC_JOBS) { g_scRecOver = TRUE; return; }
+	sc_job *j = &g_scRec[g_scRecN++];
+	*j = (sc_job){ idx, hd, map, x, y, w, h, kind, "" };
+	lstrcpynA(j->name, name ? name : "", sizeof j->name);
+}
+static void sc_rec_begin(void) { g_scRecIn = TRUE; g_scRecN = 0; g_scRecOver = FALSE; }
+static void sc_rec_end(void)
+{
+	if (!g_scRecIn) return;
+	g_scRecIn = FALSE;
+	memcpy(g_scFin, g_scRec, g_scRecN * sizeof *g_scRec);
+	g_scFinN = g_scRecN; g_scFinOver = g_scRecOver; g_scFinGen = g_bindGen;
+	g_scFinView = *(int *)0x004e657c + *(int *)0x004e6580 * 256;
+	g_scFinNew = TRUE;
+}
+static void sc_rec_publish(void)
+{
+	if (!g_scFinNew) return;
+	g_scFinNew = FALSE;
+	AcquireSRWLockExclusive(&g_scPubLock);
+	memcpy(g_scPub, g_scFin, g_scFinN * sizeof *g_scFin);
+	g_scPubN = g_scFinN; g_scPubOver = g_scFinOver; g_scPubGen = g_scFinGen; g_scPubView = g_scFinView;
+	ReleaseSRWLockExclusive(&g_scPubLock);
+}
+enum { STC_GROUND, STC_FIGURE, STC_FULL, STC_KEPT, STC_PART, STC_HALO, STC_OTHER, STC_N };
+static const char *const kStcName[STC_N] = { "ground", "troop figure", "shadow, darkened", "shadow, darkened before", "partly shadow", "winter halo", "other stamp" };
+static BYTE *g_stTop, *g_stBase, *g_stGnd, *g_stVal, *g_stCls;
+static DWORD *g_stHd;
+static short *g_stOwn;
+static int g_stCap;
+typedef struct { char name[16]; long long ne; } sc_setn;
+static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
+{
+	AcquireSRWLockShared(&g_scPubLock);
+	int n = g_scPubN; BOOL over = g_scPubOver; DWORD gen = g_scPubGen; LONG pv = g_scPubView;
+	memcpy(g_scMine, g_scPub, n * sizeof *g_scPub);
+	ReleaseSRWLockShared(&g_scPubLock);
+	static int said;
+	if (!said) { said = 1; fprintf(g_scCk, "    troops: shadow multipliers b,g,r %d %d %d, winter halo %d\n", g_shMul[0], g_shMul[1], g_shMul[2], g_shHalo); }
+	if (!n) { fprintf(g_scCk, "    troops: no draw call's list yet\n"); return; }
+	if (gen != g_bindGen) { fprintf(g_scCk, "    troops: the art was loaded again since the list: skipped\n"); return; }
+	if (pv != view) { fprintf(g_scCk, "    troops: the list is of view %ld,%ld, the picture of %ld,%ld: skipped\n", pv % 256, pv / 256, view % 256, view / 256); return; }
+	int fw = battle_map_w(), gx0 = PANEL_X - fw, W = min(w / s, mapW), H = min(g_frameH, h / s - 24) - 24;
+	if (W <= 0 || H <= 0) return;
+	if (W * H > g_stCap) {
+		free(g_stTop); free(g_stBase); free(g_stGnd); free(g_stVal); free(g_stCls); free(g_stHd); free(g_stOwn);
+		g_stTop = malloc(W * H); g_stBase = malloc(W * H); g_stGnd = malloc(W * H); g_stVal = malloc(W * H); g_stCls = malloc(W * H);
+		g_stHd = malloc((size_t)W * H * 16); g_stOwn = malloc((size_t)W * H * sizeof(short));
+		g_stCap = g_stTop && g_stBase && g_stGnd && g_stVal && g_stCls && g_stHd && g_stOwn ? W * H : 0;
+		if (!g_stCap) return;
+	}
+	int vc = view % 256, vr = view / 256, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	// the cells' ground under everything
+	for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
+		int i = yy * W + xx, wx = vc * 32 + gx0 + xx - left, wy = vr * 32 + 24 + yy - top;
+		g_stVal[i] = 0; g_stGnd[i] = 0; g_stCls[i] = 0xff; g_stOwn[i] = -1; g_stTop[i] = 0; g_stBase[i] = 0xff;
+		if (wx < 0 || wy < 0 || wx >= 80 * 32 || wy >= 80 * 32) continue;
+		const BYTE *idx; int sheet, state;
+		const DWORD *hd = sc_cell_hd(cells + ((wy / 32) * 80 + wx / 32) * 8, wx / 32, wy / 32, &idx, &sheet, &state);
+		if (!hd) continue;
+		int tx = wx % 32, ty = wy % 32;
+		const DWORD *h0 = hd + (2 * ty) * 64 + 2 * tx;
+		DWORD *o = g_stHd + (size_t)i * 4;
+		o[0] = h0[0]; o[1] = h0[1]; o[2] = h0[64]; o[3] = h0[65];
+		g_stTop[i] = g_stBase[i] = idx[ty * 32 + tx];
+		g_stVal[i] = 1; g_stGnd[i] = 1; g_stCls[i] = STC_GROUND;
+	}
+	// the pass-1 ground stamps the call begins with: left out, but each checked to be its cell's own tile
+	int L = 0, notCell = 0, nTroop = 0, nOther = 0, nGround = 0;
+	while (L < n && g_scMine[L].kind == BT_GROUND) {
+		const sc_job *j = &g_scMine[L++];
+		int wx = vc * 32 + j->x - left, wy = vr * 32 + j->y - top;
+		if (j->w != 32 || j->h != 32 || wx < 0 || wy < 0 || wx >= 80 * 32 || wy >= 80 * 32 || wx % 32 || wy % 32) { notCell++; continue; }
+		const BYTE *idx; int sheet, state;
+		if (sc_cell_hd(cells + ((wy / 32) * 80 + wx / 32) * 8, wx / 32, wy / 32, &idx, &sheet, &state) && idx != j->idx) notCell++;
+	}
+	for (int k = L; k < n; k++) { int kd = g_scMine[k].kind; if (kd == BT_TROOP) nTroop++; else if (kd == BT_GROUND) nGround++; else nOther++; }
+	// what is on top at each pixel, by the list
+	for (int k = L; k < n; k++) {
+		const sc_job *j = &g_scMine[k];
+		for (int r = max(0, 24 - j->y); r < j->h && j->y + r < 24 + H; r++)
+			for (int c = max(0, gx0 - j->x); c < j->w && j->x + c < gx0 + W; c++) {
+				BYTE v = j->idx[r * j->w + c];
+				if (v) g_stTop[(j->y + r - 24) * W + j->x + c - gx0] = v;
+			}
+	}
+	long long field = 0, differ = 0;
+	for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
+		int i = yy * W + xx;
+		if (g_stBase[i] == 0xff) continue;
+		field++;
+		if (g_bt.frame[(24 + yy) * g_bt.pitch + gx0 + xx] != g_stTop[i]) differ++;
+	}
+	// the list's stamps in order, through bt_put's rules (bt_apply)
+	for (int k = L; k < n; k++) {
+		const sc_job *j = &g_scMine[k];
+		int kind = j->kind;
+		for (int r = max(0, 24 - j->y); r < j->h && j->y + r < 24 + H; r++)
+			for (int c = max(0, gx0 - j->x); c < j->w && j->x + c < gx0 + W; c++) {
+				BYTE v = j->idx[r * j->w + c];
+				if (!v) continue;
+				int i = (j->y + r - 24) * W + j->x + c - gx0;
+				BOOL match = v == g_stTop[i];
+				DWORD *p = g_stHd + (size_t)i * 4;
+				const DWORD *h0 = j->hd + (2 * r) * (2 * j->w) + 2 * c, *h1 = h0 + 2 * j->w;
+				if (kind == BT_OTHER) {
+					if (!match) continue;
+					p[0] = h0[0]; p[1] = h0[1]; p[2] = h1[0]; p[3] = h1[1];
+					g_stVal[i] = 1; g_stGnd[i] = 0; g_stCls[i] = STC_OTHER; g_stOwn[i] = (short)k;
+					continue;
+				}
+				if (!match) {
+					if (kind == BT_GROUND && !g_stVal[i]) { p[0] = h0[0]; p[1] = h0[1]; p[2] = h1[0]; p[3] = h1[1]; g_stGnd[i] = 1; g_stCls[i] = STC_GROUND; g_stOwn[i] = (short)k; }
+					continue;
+				}
+				int sh = kind == BT_TROOP ? troop_shade(j->idx, j->hd, j->map, j->w, j->h, r, c) : 0;
+				BYTE gd = g_stGnd[i];
+				if (kind == BT_TROOP && sh >= SH_HALO_OPEN && (gd == 1 || gd == 2)) {
+					if (sh == SH_HALO_SHADOW && gd == 1) { for (int q = 0; q < 4; q++) p[q] = shade_px(p[q]); g_stGnd[i] = 2; }
+					g_stVal[i] = 1; g_stCls[i] = STC_HALO; g_stOwn[i] = (short)k;
+					continue;
+				}
+				if (kind == BT_TROOP && sh && sh < SH_FULL && (gd == 1 || (gd == 3 && g_stVal[i]))) {
+					const DWORD q4[4] = { h0[0], h0[1], h1[0], h1[1] };
+					for (int q = 0; q < 4; q++) p[q] = !(sh >> q & 1) ? q4[q] : gd == 1 ? shade_px(p[q]) : p[q];
+					g_stVal[i] = 1; g_stGnd[i] = 3; g_stCls[i] = STC_PART; g_stOwn[i] = (short)k;
+					continue;
+				}
+				if (kind == BT_TROOP && sh == SH_FULL) {
+					if (gd == 1 || (g_scCheck >= 4 && gd == 2)) {   // (4: the deliberate fault, darkened again)
+						for (int q = 0; q < 4; q++) p[q] = shade_px(p[q]);
+						g_stVal[i] = 1; g_stGnd[i] = 2; g_stCls[i] = STC_FULL; g_stOwn[i] = (short)k;
+						continue;
+					}
+					if (gd == 2 && g_stVal[i]) { g_stCls[i] = STC_KEPT; g_stOwn[i] = (short)k; continue; }
+				}
+				p[0] = h0[0]; p[1] = h0[1]; p[2] = h1[0]; p[3] = h1[1];
+				g_stVal[i] = 1; g_stGnd[i] = kind == BT_GROUND; g_stCls[i] = kind == BT_GROUND ? STC_GROUND : STC_FIGURE; g_stOwn[i] = (short)k;
+			}
+	}
+	// against today's picture, where the frame shows what the list puts on top
+	long long eq[STC_N] = { 0 }, ne[STC_N] = { 0 }, onex[STC_N] = { 0 }, nearOld[STC_N] = { 0 }, tile0 = 0;
+	static sc_setn sets[32];
+	int nsets = 0, ns = 0;
+	static char samp[8][320];
+	for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
+		int i = yy * W + xx, gx = gx0 + xx, fr = 24 + yy, cl = g_stCls[i];
+		if (!g_stVal[i] || cl >= STC_N) continue;
+		BYTE fv = g_bt.frame[fr * g_bt.pitch + gx];
+		if (fv != g_stTop[i]) continue;
+		int f = fr * g_frameW + g_off + gx;
+		if (!g_bt.btOn || g_off + gx < 0 || g_off + gx >= g_frameW || !g_bt.btV[f] || g_bt.btS[f] != fv) { onex[cl]++; continue; }
+		const DWORD *o = g_stHd + (size_t)i * 4;
+		DWORD t[4];
+		int bad = 0;
+		for (int q = 0; q < 4; q++) {
+			int x = xx * 2 + (q & 1), y = (fr + 24) * 2 + (q >> 1);
+			t[q] = y < h && x < w ? px[y * w + x] : o[q];
+			if ((t[q] ^ o[q]) & 0xffffff) bad = 1;
+		}
+		if (!bad) { eq[cl]++; continue; }
+		if (g_stBase[i] == 0 && (cl == STC_FULL || cl == STC_PART || cl == STC_HALO)) { tile0++; continue; }
+		{	// art within 2 px that the frame shows but the list has not (drawn by an earlier call: the cell objects and the rest, steps 3-4)
+			int besideArt = 0;
+			for (int dj = -2; dj <= 2 && !besideArt; dj++) for (int di = -2; di <= 2 && !besideArt; di++) {
+				int x2 = xx + di, y2 = yy + dj;
+				if (x2 >= 0 && y2 >= 0 && x2 < W && y2 < H && g_bt.frame[(24 + y2) * g_bt.pitch + gx0 + x2] != g_stTop[y2 * W + x2]) besideArt = 1;
+			}
+			if (besideArt) { nearOld[cl]++; continue; }
+		}
+		ne[cl]++;
+		const char *nm = g_stOwn[i] >= 0 ? g_scMine[g_stOwn[i]].name : "(cells)";
+		int k = 0;
+		for (; k < nsets; k++) if (!strcmp(sets[k].name, nm)) break;
+		if (k == nsets && nsets < 32) { lstrcpynA(sets[k].name, nm, sizeof sets[k].name); sets[k].ne = 0; nsets++; }
+		if (k < nsets) sets[k].ne++;
+		if (ns < 8) {
+			ns++;
+			snprintf(samp[ns - 1], sizeof samp[0], "      sample: game %d,%d %s, set %s, index %d, gnd %d: scene %06lx %06lx %06lx %06lx, today %06lx %06lx %06lx %06lx\n", gx, fr, kStcName[cl], nm, fv, g_stGnd[i],
+				(unsigned long)(o[0] & 0xffffff), (unsigned long)(o[1] & 0xffffff), (unsigned long)(o[2] & 0xffffff), (unsigned long)(o[3] & 0xffffff),
+				(unsigned long)(t[0] & 0xffffff), (unsigned long)(t[1] & 0xffffff), (unsigned long)(t[2] & 0xffffff), (unsigned long)(t[3] & 0xffffff));
+		}
+	}
+	fprintf(g_scCk, "    troops: list of %d stamps%s (%d troop, %d other, %d ground after the first other; %d leading ground, %d of them not the cell's tile), %ld troop stamps outside a draw call so far; frame differs from the list's top at %lld of %lld field pixels\n",
+		n, over ? " OVERFLOWED" : "", nTroop, nOther, nGround, L, notCell, (long)g_scRecOut, differ, field);
+	for (int c = 0; c < STC_N; c++) if (eq[c] || ne[c] || onex[c] || nearOld[c]) fprintf(g_scCk, "      %-24s equal %lld, unequal %lld, shown 1x today %lld, unequal beside art not in the list %lld\n", kStcName[c], eq[c], ne[c], onex[c], nearOld[c]);
+	if (tile0) fprintf(g_scCk, "      unequal shadow over a tile's index-0 pixel (today keeps no ground mark there): %lld\n", tile0);
+	for (int k = 0; k < nsets; k++) for (int j = k + 1; j < nsets; j++) if (sets[j].ne > sets[k].ne) { sc_setn t = sets[k]; sets[k] = sets[j]; sets[j] = t; }
+	for (int k = 0; k < nsets && k < 8; k++) fprintf(g_scCk, "      unequal from set %s: %lld\n", sets[k].name, sets[k].ne);
+	for (int k = 0; k < ns; k++) fputs(samp[k], g_scCk);
+}
+
 static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
 {
 	static DWORD last;
@@ -8681,6 +8897,7 @@ static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
 		fprintf(g_scCk, "    mapping check: best offset %d,%d game pixels (%lld equal on a sample)\n", bx, by, be);
 	}
 	if (g_scCheck >= 2) sc_snap(px, w, h, s, mapW);
+	if (g_scCheck >= 3) sc_troops(px, w, h, s, mapW, view);
 	fflush(g_scCk);
 }
 
@@ -10612,6 +10829,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		g_copyView = *(int *)0x004e657c + *(int *)0x004e6580 * 256;   // (the view the frame was drawn with: FUN_004bc142 sets it, then draws the map; BATTLE_COL is where it is going)
 		text_publish(dy, dy + h);
 		bt_publish(dy, dy + h);
+		if (g_scCheck >= 3) sc_rec_publish();   // [Debug] SceneCheck=3
 		fs_publish(dx - dst->org, dy, w, h);
 		tl_publish();
 		spr_publish(dy, dy + h);
@@ -14167,6 +14385,7 @@ static void sc_note(int kind, const void *buf, int frame, int x, int y, const vo
 }
 static void sc_begin(void)
 {
+	if (g_scCheck >= 3) sc_rec_begin();
 	if (!g_scLog) return;
 	g_scIn = TRUE;
 	g_scLastDraw = GetTickCount();
@@ -14176,6 +14395,7 @@ static void sc_begin(void)
 }
 static void sc_end(void)
 {
+	if (g_scCheck >= 3) sc_rec_end();
 	if (!g_scLog) return;
 	g_scIn = FALSE;
 	int size = *(int *)0x004e656c, vc = *(int *)0x004e657c, vr = *(int *)0x004e6580, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
