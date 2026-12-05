@@ -23147,9 +23147,10 @@ static void mf_install(void)
 //   game's own editing goes on.
 // - B94: No on "Cannot garrison castle" closes the box. FUN_004376bb serves both thumbs but closes the message
 //   (FUN_00476768) only on Yes; on No it went back to the map with the scroll still up. Its siblings close first.
-// - B105: a county without a castle says "Barracks for 0 troops". FUN_0041dedb reads the barracks from
-//   DAT_004d8a0c + kind * 4, right for kinds 1-5 (DAT_004d8a10 on); for kind 0 it read the word before the table
-//   (2500). For the length of that drawing the word reads 0. (Its tax line reads 0 for kind 0 already.)
+// - B105: a county without a castle says "Barracks for 0 troops". FUN_0041dedb (the county scroll's castle page, a
+//   castle site's panel) and FUN_0041da2f (the castle's own panel, which writes the same lines itself) read the
+//   barracks from DAT_004d8a0c + kind * 4, right for kinds 1-5 (DAT_004d8a10 on); for kind 0 they read the word before
+//   the table (2500). For the length of those drawings the word reads 0. (The tax line reads 0 for kind 0 already.)
 // - B13: the levy slider shows what was taken. FUN_00435ebc lowers the percent until the county's happiness allows
 //   it and takes those men, but left the slider (DAT_0056d65c) at the percent asked for. It now shows the one used.
 // - B293: the music follows the county just taken. FUN_004a72fe recounts the realm (FUN_0049d1e0) before the county
@@ -23187,6 +23188,7 @@ static void (__cdecl *o_sf_battle_end)(int);
 static void (__cdecl *o_sf_edit_put)(BYTE);
 static void (__cdecl *o_sf_garrison_box)(void);
 static void (__cdecl *o_sf_castle_block)(int, int, int, int);
+static void (__cdecl *o_sf_castle_panel)(void);
 static void (__cdecl *o_sf_levy)(int, int);
 
 static void __cdecl h_sf_battle_end(int resumed)
@@ -23237,6 +23239,16 @@ static void __cdecl h_sf_castle_block(int county, int x, int y, int row)
 	DWORD keep = SF_BARRACKS0;
 	SF_BARRACKS0 = 0;
 	o_sf_castle_block(county, x, y, row);
+	SF_BARRACKS0 = keep;
+}
+
+static void __cdecl h_sf_castle_panel(void)   // (its county: DAT_005681e0)
+{
+	int county = *(int *)0x005681e0;
+	if (!g_screenFixes || county < 1 || county > 60 || SF_CASTLE_KIND(county) != 0) { o_sf_castle_panel(); return; }
+	DWORD keep = SF_BARRACKS0;
+	SF_BARRACKS0 = 0;
+	o_sf_castle_panel();
 	SF_BARRACKS0 = keep;
 }
 
@@ -23297,11 +23309,12 @@ static void sf_install(void)
 	static const BYTE kSub10[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 }, kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
 		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
 	static const BYTE kMusicCall[5] = { 0xE8, 0xF6, 0x26, 0xFF, 0xFF };   // call 00499aca
-	BOOL ok[6];
+	BOOL ok[7];
 	ok[0] = hook_code((BYTE *)0x004ab383, kSub10, sizeof kSub10, h_sf_battle_end, &o_sf_battle_end);
 	ok[1] = hook_code((BYTE *)0x00401d26, kNoLocals, sizeof kNoLocals, h_sf_edit_put, &o_sf_edit_put);
 	ok[2] = hook_code((BYTE *)0x004376bb, kSub04, sizeof kSub04, h_sf_garrison_box, &o_sf_garrison_box);
 	ok[3] = hook_code((BYTE *)0x0041dedb, kSub04, sizeof kSub04, h_sf_castle_block, &o_sf_castle_block);
+	ok[6] = hook_code((BYTE *)0x0041da2f, kSub04, sizeof kSub04, h_sf_castle_panel, &o_sf_castle_panel);
 	ok[4] = hook_code((BYTE *)0x00435ebc, kNoLocals, sizeof kNoLocals, h_sf_levy, &o_sf_levy);
 	BYTE mine[5] = { 0xE8 };
 	*(DWORD *)(mine + 1) = (DWORD)h_sf_music_taken - (SF_MUSIC_CALL + 5);
@@ -23309,7 +23322,7 @@ static void sf_install(void)
 		(!memcmp((const void *)SF_MUSIC_CALL, kMusicCall, 5) && code_put(SF_MUSIC_CALL, mine, 5));
 	if (!ok[5]) logf_("not hooked: unexpected code at %08x (screen fixes: music)", SF_MUSIC_CALL);
 	logf_("screen and sound fixes %s (fanfare %d, typing %d, garrison box %d, barracks %d, levy %d, music %d)",
-		g_screenFixes ? "on" : "off", ok[0], ok[1], ok[2], ok[3], ok[4], ok[5]);
+		g_screenFixes ? "on" : "off", ok[0], ok[1], ok[2], ok[3] && ok[6], ok[4], ok[5]);
 }
 
 static void install_game_fixes(void)

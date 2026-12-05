@@ -144,6 +144,7 @@ static void __cdecl t_sf_castle_block(int county, int x, int y, int row)
 	t_sfBarracks = *(const DWORD *)(0x004d8a0c + kind * 4);
 	t_sfTax = *(const DWORD *)(0x004d8a24 + kind * 4);
 }
+static void __cdecl t_sf_castle_panel(void) { t_sf_castle_block(*(int *)0x005681e0, 0, 0, 0); }
 TEST(screenfix_no_castle_no_barracks)
 {
 	static const DWORD table[12] = { 2500, 150, 200, 200, 400, 600, 0, 50, 75, 100, 125, 150 };   // the exe's, 0x4d8a0c on
@@ -164,6 +165,14 @@ TEST(screenfix_no_castle_no_barracks)
 	g_screenFixes = FALSE;
 	h_sf_castle_block(9, 0, 0, 0);
 	CHECK_EQ(t_sfBarracks, 2500);               // the game's own
+	g_screenFixes = TRUE;
+	o_sf_castle_panel = t_sf_castle_panel;      // the castle's own panel, its county in DAT_005681e0
+	*(int *)0x005681e0 = 9;
+	h_sf_castle_panel();
+	CHECK_EQ(t_sfBarracks, 0); CHECK_EQ(*(DWORD *)0x004d8a0c, 2500);
+	SF_CASTLE_KIND(9) = 1;
+	h_sf_castle_panel();
+	CHECK_EQ(t_sfBarracks, 150);
 	t_sf_end();
 }
 
@@ -255,7 +264,7 @@ TEST(hooks_screen_fixes_go_in)   // all six sites hold the game's code; on by de
 	CHECK_EQ(t_count_lines(log, "screen and sound fixes on (fanfare 1, typing 1, garrison box 1, barracks 1, levy 1, music 1)"), 1);
 	CHECK_EQ(*(BYTE *)SF_MUSIC_CALL, 0xE8);
 	CHECK_EQ(*(DWORD *)(SF_MUSIC_CALL + 1) + SF_MUSIC_CALL + 5, (DWORD)h_sf_music_taken);
-	CHECK(o_sf_battle_end && o_sf_edit_put && o_sf_garrison_box && o_sf_castle_block && o_sf_levy);
+	CHECK(o_sf_battle_end && o_sf_edit_put && o_sf_garrison_box && o_sf_castle_block && o_sf_castle_panel && o_sf_levy);
 	CHECK_EQ(t_count_lines(log, "screen fixes: fields begun seen"), 1);   // 4:3: through its own hook
 	CHECK(o_sf_edit_begin != NULL);
 	free(log);
