@@ -369,8 +369,8 @@ as they are.
 ## Settings
 
 Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with three
-tabs, Battles, Battle screen and Movement; with the Modern battle controls on, a fourth, Controls,
+of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
 too, and F10 goes back. Click a line (or use the arrow keys
@@ -431,6 +431,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |
+| Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
+| Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
+| Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
