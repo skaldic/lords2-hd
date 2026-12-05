@@ -75,6 +75,7 @@ static void t_reset(void)
 	free(g_pak); g_pak = NULL; g_pakN = 0; g_pakPath[0] = 0;
 	hv_free_file(); g_hv.smk = NULL; g_hv.dest = NULL; InterlockedExchange(&g_hv.on, 0);
 	g_hdVideos = TRUE;
+	g_modN = g_modFileN = 0; g_modHash = 0;   // (no mods: t_mods.c sets them up itself)
 	t_rand_state = 12345;
 	t_battle_reset();
 }
@@ -102,6 +103,7 @@ static void t_reset(void)
 #include "t_mopuparchers.c"   /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_runasadmin.c"
 #include "t_morefigures.c"    /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_mods.c"
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {

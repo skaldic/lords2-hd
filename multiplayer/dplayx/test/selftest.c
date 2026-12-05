@@ -510,16 +510,29 @@ static void send_caps(SOCKET s, const char *id, DWORD can)
     *(DWORD *)(f + 29) = can;
     send(s, (char *)f, 33, 0);
 }
-/* T43: the next T_RULES on a raw joiner's conn (0xdead = none within its timeout); its locked word in g43_locked */
-static DWORD g43_locked;
+/* T44 (rules.c, mods): T_CAPS with the mods' hash after can */
+static void send_caps_mods(SOCKET s, const char *id, DWORD can, DWORD mods)
+{
+    BYTE f[37];
+    *(DWORD *)f = 33; f[4] = 15;
+    memset(f + 5, 0, 24);
+    strcpy((char *)f + 5, id);
+    *(DWORD *)(f + 29) = can;
+    *(DWORD *)(f + 33) = mods;
+    send(s, (char *)f, 37, 0);
+}
+/* T43: the next T_RULES on a raw joiner's conn (0xdead = none within its timeout); its locked word in g43_locked, its
+ * why word in g43_why (T44; 0xeeeeeeee when the frame had none) */
+static DWORD g43_locked, g43_why;
 static DWORD next_rules(SOCKET s)
 {
     BYTE b[300];
     int k, ty;
     for (k = 0; k < 30; k++) {
+        memset(b, 0xee, 12);
         ty = readframe(s, b, sizeof b);
         if (!ty) break;
-        if (ty == 16) { g43_locked = *(DWORD *)(b + 4); return *(DWORD *)b; }
+        if (ty == 16) { g43_locked = *(DWORD *)(b + 4); g43_why = *(DWORD *)(b + 8); return *(DWORD *)b; }
     }
     return 0xdead;
 }
@@ -2006,6 +2019,56 @@ int main(int argc, char **argv)
             result("T43 the host decides the game's fixes", none && hr == 0 && have_alone && alone == 0x0b && mark && a1 == 0x03 && b1 == 0 && b2 == 0x03 &&
                    c1 == 0 && c2 == 0x03 && w1 == 0x01 && s1 == 0x01 && s1lk == 1 && sdata && late && lk == 0x01 && after == 0x01 && d1 == 0x0b && l1 == 0x0b && l1lk == 1 &&
                    !strcmp(g43_id, "L2HD test 1") && g43_can == 0x06 && jhave && j1 == 0x05 && j2 == 0x07, buf);
+        }
+    }
+    {   /* T44 (rules.c, mods): a player whose mods' hash differs from the host's falls back as another patch does: rules 0
+         * with why RU_WHY_MODS (2) to every joiner; the same hash plays the host's rules; a joiner's dplayx without the
+         * hash (T_CAPS of id and can only) counts as no mods */
+        typedef void (WINAPI *RSET)(const char *, DWORD, DWORD);
+        typedef int (WINAPI *RGET)(DWORD *);
+        typedef void (WINAPI *MSET)(DWORD);
+        typedef DWORD (WINAPI *WHY)(void);
+        RSET rset = (RSET)GetProcAddress(m, "LF_NetRulesSet");
+        RGET rget = (RGET)GetProcAddress(m, "LF_NetRulesGet");
+        MSET mset = (MSET)GetProcAddress(m, "LF_NetModsSet");
+        WHY rwhy = (WHY)GetProcAddress(m, "LF_NetRulesWhy");
+        NAME_ nm = {sizeof nm, 0, "host44", NULL};
+        DWORD me44 = 0, a1 = 0, aw1 = 0, b1 = 0, bw1 = 0, hw1 = 0, b2 = 0, bw2 = 0, hw2 = 0, c1 = 0, cw1 = 0;
+        int len = 0;
+        SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
+        BYTE ib[128];
+        if (!rset || !rget || !mset || !rwhy) result("T44 players with other mods play the original rules", 0, "LF_NetModsSet / LF_NetRulesWhy not exported");
+        else {
+            ((CLOSE)dp->vt[4])(dp);
+            mset(0x12345678);
+            rset("L2HD test 1", 0x0f, 0x0b);
+            ((OPEN)dp->vt[24])(dp, &sd, 2);
+            ((CPL)dp->vt[6])(dp, &me44, &nm, NULL, NULL, 0, 0);
+            hello_len(proto, ib, sizeof ib, &len, &ja);                /* A: the same mods -> 0x0b & 0x07 = 0x03, why 0 */
+            send_caps_mods(ja, "L2HD test 1", 0x07, 0x12345678);
+            make_player(ja, "a44");
+            a1 = next_rules(ja); aw1 = g43_why;
+            hello_len(proto, ib, sizeof ib, &len, &jb);                /* B: other mods -> 0 for everyone, why 2 */
+            send_caps_mods(jb, "L2HD test 1", 0x0f, 0x0badf00d);
+            make_player(jb, "b44");
+            b1 = next_rules(ja); bw1 = g43_why;
+            hw1 = rwhy();
+            closesocket(jb);                                           /* B leaves -> 0x03 again, why 0 */
+            b2 = next_rules(ja); bw2 = g43_why;
+            hw2 = rwhy();
+            hello_len(proto, ib, sizeof ib, &len, &jc);                /* C: a dplayx without the hash: no mods -> 0, why 2 */
+            send_caps(jc, "L2HD test 1", 0x0f);
+            make_player(jc, "c44");
+            c1 = next_rules(ja); cw1 = g43_why;
+            closesocket(jc);
+            closesocket(ja);
+            ((CLOSE)dp->vt[4])(dp);
+            mset(0);
+            rset(NULL, 0, 0);
+            sprintf(buf, "same mods A %02lx why %lx (03, 0); other mods B %02lx why %lx (00, 2), host's why %lx (2); B gone %02lx why %lx, host's %lx (03, 0, 0); no hash C %02lx why %lx (00, 2)",
+                    a1, aw1, b1, bw1, hw1, b2, bw2, hw2, c1, cw1);
+            result("T44 players with other mods play the original rules", a1 == 0x03 && aw1 == 0 && b1 == 0 && bw1 == 2 && hw1 == 2 &&
+                   b2 == 0x03 && bw2 == 0 && hw2 == 0 && c1 == 0 && cw1 == 2, buf);
         }
     }
     if (rl_raw_list(NULL, 0) < 0) printf("SKIP T42: no lords2-relay on 127.0.0.1:%d\n", RELAY_PORT);
