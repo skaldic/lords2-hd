@@ -8768,7 +8768,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	int vc = view % 256, vr = view / 256, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
 	const BYTE *cells = (const BYTE *)0x005440e0;
 	// the cells' ground under everything
-	long long noRec = 0, stalePx = 0, hdOther = 0, staleEq = 0, staleNe = 0;
+	long long noRec = 0, stalePx = 0, hdOther = 0, staleEq = 0, staleNe = 0, noCellHd = 0;
 	memset(g_stFlag, 0, (size_t)W * H);
 	for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
 		int i = yy * W + xx, wx = vc * 32 + gx0 + xx - left, wy = vr * 32 + 24 + yy - top;
@@ -8779,7 +8779,8 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 		const DWORD *hd = sc_cell_hd(cells + ck * 8, wx / 32, wy / 32, &idx, &sheet, &state);
 		g_stFlag[i] = 0;
 		if (!g_scCellIM[ck]) noRec++;
-		else if (g_scCellIM[ck] != idx || !hd) { idx = g_scCellIM[ck]; hd = g_scCellHM[ck]; stalePx++; g_stFlag[i] = 1; }   // the frame still shows the tile drawn before the cell changed (the game redraws only some changed cells)
+		else if (!hd) { idx = g_scCellIM[ck]; hd = g_scCellHM[ck]; noCellHd++; g_stFlag[i] = 2; }   // the scene can't draw this cell (no patch cache yet): drawn from the record, not covered
+		else if (g_scCellIM[ck] != idx) { idx = g_scCellIM[ck]; hd = g_scCellHM[ck]; stalePx++; g_stFlag[i] = 1; }   // the frame still shows the tile drawn before the cell changed (the game redraws only some changed cells)
 		else if (g_scCellHM[ck] != hd) hdOther++;
 		if (!hd) continue;
 		int tx = wx % 32, ty = wy % 32;
@@ -8963,7 +8964,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 			t[q] = y < h && x < w ? px[y * w + x] : o[q];
 			if ((t[q] ^ o[q]) & 0xffffff) bad = 1;
 		}
-		if (g_stFlag[i]) { if (bad) staleNe++; else staleEq++; }
+		if (g_stFlag[i] == 1) { if (bad) staleNe++; else staleEq++; }
 		int sl = -1;
 		if (g_stOwn[i] >= 0) {
 			int k = g_stOwn[i];
@@ -9004,8 +9005,8 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	for (int k = 0; k < nsets; k++) fprintf(g_scCk, "      set %s: equal %lld, unequal %lld\n", sets[k].name, sets[k].eq, sets[k].ne);
 	for (int k = 0; k < ns; k++) fputs(samp[k], g_scCk);
 	fprintf(g_scCk, "    blitter strays (opcode 3): %lld in the field, %lld shown by the frame (1x today %lld, HD today %lld)\n", nStray, stray1x + strayHd, stray1x, strayHd);
-	fprintf(g_scCk, "    residual: previous call %lld, text %lld, outside-call stamp %lld (HD equal %lld, unequal %lld, 1x today %lld), unexplained %lld; stale cells: %lld pixels drawn from the earlier tile (compared: equal %lld, unequal %lld), %lld pixels with no record, %lld with the same tile but other HD; cell blits off the grid %ld\n",
-		rPrev, rText, rOut, oEq, oNe, o1x, rUnex, stalePx, staleEq, staleNe, noRec, hdOther, (long)g_scCellOdd);
+	fprintf(g_scCk, "    residual: previous call %lld, text %lld, outside-call stamp %lld (HD equal %lld, unequal %lld, 1x today %lld), unexplained %lld; stale cells: %lld pixels drawn from the earlier tile (compared: equal %lld, unequal %lld), %lld pixels with no record, %lld with the same tile but other HD, %lld of cells the scene cannot draw yet (drawn from the record, not covered); cell blits off the grid %ld\n",
+		rPrev, rText, rOut, oEq, oNe, o1x, rUnex, stalePx, staleEq, staleNe, noRec, hdOther, noCellHd, (long)g_scCellOdd);
 	for (int k = 0; k < nOutSets; k++) fprintf(g_scCk, "      outside-call stamp set %s: %lld pixels\n", outSets[k].name, outSets[k].eq);
 	for (int k = 0; k < nus; k++) fputs(usamp[k], g_scCk);
 	{	// what the list holds, by set and kind
@@ -14847,7 +14848,7 @@ static blit_t o_blit[8]; // 6 and 7: the panels' solid 16x16 and 24x24 tiles
 		int r = o_blit[i](buf); \
 		if (g_scCheck >= 3) g_scBlit = i; \
 		stamp_sprite(buf, frame, x, y); \
-		g_scBlit = -1; \
+		if (g_scCheck >= 3) g_scBlit = -1; \
 		return r; \
 	}
 SPRITE_STAMP(0) SPRITE_STAMP(1) SPRITE_STAMP(2) SPRITE_STAMP(3) SPRITE_STAMP(4) SPRITE_STAMP(5)
@@ -15055,7 +15056,7 @@ static void __cdecl h_cell_32(const BYTE *buf)
 		gp_at(x, y);
 		if (g_scCheck >= 3) g_scCellBlit = TRUE;   // [Debug] SceneCheck=3: the tile each cell was drawn with (sc_rec)
 		stamp_sprite(buf, frame, x, y);
-		g_scCellBlit = FALSE;
+		if (g_scCheck >= 3) g_scCellBlit = FALSE;
 		g_gpCol = -1;
 	}
 	if (g_timing) ct_add(6, &t);
