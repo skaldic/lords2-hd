@@ -8295,20 +8295,22 @@ static BOOL tl_screen(void) { BYTE s = *(BYTE *)0x004eac50; return s == 41 || s 
 // whose 1x frame still shows the tile's own colour (so troops, text and the interface drop out by themselves), and
 // writes the counts to lords2hd-scene-check.txt: equal and unequal pixels, cells not cached, and the unequal ones by
 // sheet, frame and patch state. Nothing is drawn or changed.
-// Each unequal pixel is put in a class: spill (art other than ground within 2 game pixels in the 1x frame: HD art
-// reaches a little past its 1x outline), a troop's shadow (shade_px of the ground), shown 1x today (the HD layer has
+// Each unequal pixel is put in a class: near art (other art within 2 game pixels in the 1x frame: an object's pixels
+// that share the tile's palette index, so the frame can't tell them from ground; not verified as ground until the
+// scene draws those objects too), a troop's shadow (shade_px of the ground), shown 1x today (the HD layer has
 // nothing valid there: bt_apply skips a tile's index-0 pixels as see-through), or unexplained; for the unexplained,
 // up to 8 samples with their cell's bytes. The first picture with over 100 unexplained is written once to
-// lords2hd-scene-check.ppm (unexplained magenta, spill cyan) with the 1x frame as lords2hd-scene-check-1x.pgm.
+// lords2hd-scene-check.ppm (unexplained magenta, near art cyan) with the 1x frame as lords2hd-scene-check-1x.pgm.
 // (Picture row y is frame row y / s - 24, as bt_row reads it.)
 static int g_scCheck;
 static FILE *g_scCk;
 typedef struct { int sheet, frame, state, n, cells; } sc_bad;
 typedef struct { int x, y, wx, wy; DWORD a, b; BYTE v; } sc_samp;
-static long long g_scEdge[4], g_scDiff[4], g_scSpill[4]; static long long g_scField, g_scState[8]; static BYTE *g_scMask; static int g_scDumped; static sc_samp g_scSamp[8]; static int g_scNs;
+static long long g_scEdge[4], g_scDiff[4], g_scSpill[4]; static long long g_scField, g_scState[8], g_scOvl[2]; static BYTE *g_scMask; static int g_scDumped; static sc_samp g_scSamp[8]; static int g_scNs;
 static const DWORD *sc_cell_hd(const BYTE *cell, int c, int r, const BYTE **idx, int *sheetOut, int *stateOut)
 {
 	int sheet = cell[2] & 0x1c;
+	*stateOut = GP_PLAIN;
 	if (sheet != 0 && sheet != 4) return NULL;
 	const BYTE *buf = *(const BYTE **)(sheet ? 0x004e6560 : 0x004e5d78), *data = NULL;
 	for (int i = 0; i < MAX_SPRITE_SETS && buf; i++) if (g_spriteSets[i].buf == buf) { data = g_spriteSets[i].data; break; }
@@ -8347,6 +8349,7 @@ static int sc_compare(const DWORD *px, int w, int h, int s, int mapW, int dxg, i
 			const DWORD *hd = sc_cell_hd(cells + (r * 80 + c) * 8, c, r, &idx, &sheet, &state);
 			if (!hd) { if (state == GP_NEW) (*uncached)++; continue; }
 			g_scField++;
+			{ const BYTE *cb = cells + (r * 80 + c) * 8; if (cb[0] && cb[4] >= 1 && cb[4] <= 3) { g_scOvl[0]++; if (g_bt.frame[fr * g_bt.pitch + gx] == idx[(wy % 32) * 32 + wx % 32]) g_scOvl[1]++; } }
 			BYTE v = g_bt.frame[fr * g_bt.pitch + gx];
 			if (v != idx[(wy % 32) * 32 + wx % 32]) continue;   // something else drawn here
 			compared++;
@@ -8358,7 +8361,7 @@ static int sc_compare(const DWORD *px, int w, int h, int s, int mapW, int dxg, i
 			{	// where in the cell, and by how much (diagnostics)
 				int ex = min(wx % 32, 31 - wx % 32), ey = min(wy % 32, 31 - wy % 32), e = min(min(ex, ey), 3);
 				g_scEdge[e]++;
-				int spill = 0;   // something other than ground within 2 game pixels in the 1x frame (HD art is a little wider)
+				int spill = 0;   // other art within 2 game pixels in the 1x frame (this pixel may be that art's, of the tile's index)
 				for (int j = -2; j <= 2 && !spill; j++) for (int i = -2; i <= 2 && !spill; i++) {
 					int nx = wx + i, ny = wy + j, nfr = fr + j, ngx = gx + i, ns2, nst;
 					if (nx < 0 || ny < 0 || nx >= 80 * 32 || ny >= 80 * 32 || nfr < 0 || nfr >= g_frameH || ngx < -g_off || ngx >= g_bt.pitch - g_off) continue;
@@ -8402,17 +8405,18 @@ static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
 	long long eq = 0, ne = 0;
 	if (!g_scDumped && !g_scMask) g_scMask = calloc((size_t)w * h, 1);
 	memset(g_scEdge, 0, sizeof g_scEdge); memset(g_scDiff, 0, sizeof g_scDiff); memset(g_scSpill, 0, sizeof g_scSpill); g_scNs = 0;
-	g_scField = 0; memset(g_scState, 0, sizeof g_scState);
+	g_scField = 0; memset(g_scState, 0, sizeof g_scState); memset(g_scOvl, 0, sizeof g_scOvl);
 	int n = sc_compare(px, w, h, s, mapW, 0, 0, 1, &eq, &ne, &unc, bad, &nbad);
 	fprintf(g_scCk, "%8lu view %ld,%ld light season %d, test season %d: field pixels %lld, compared %d, equal %lld, unequal %lld (%.3f%%), uncached cell pixels %d\n", now, view % 256, view / 256,
 		g_blSeason, g_testSeason, g_scField, n, eq, ne, n ? 100.0 * ne / n : 0.0, unc);
 	for (int k = 0; k < nbad; k++) for (int j = k + 1; j < nbad; j++) if (bad[j].n > bad[k].n) { sc_bad t = bad[k]; bad[k] = bad[j]; bad[j] = t; }
+	if (g_scOvl[0]) fprintf(g_scCk, "    cells with an overlay piece (byte +0, level 1-3; the scene's step 5): %lld field pixels, %lld of them compared\n", g_scOvl[0], g_scOvl[1]);
 	fprintf(g_scCk, "    compared by patch state (GP_ 0..4): %lld %lld %lld %lld %lld\n", g_scState[0], g_scState[1], g_scState[2], g_scState[3], g_scState[4]);
 	for (int k = 0; k < nbad && k < 12; k++) fprintf(g_scCk, "    unequal: sheet %d frame %d state %d: %d pixels\n", bad[k].sheet, bad[k].frame, bad[k].state, bad[k].n);
 	if (ne) {
 		fprintf(g_scCk, "    unequal by distance to the cell edge (game px 0,1,2,3+): %lld %lld %lld %lld; by largest channel difference (<4, <16, <64, more): %lld %lld %lld %lld\n",
 			g_scEdge[0], g_scEdge[1], g_scEdge[2], g_scEdge[3], g_scDiff[0], g_scDiff[1], g_scDiff[2], g_scDiff[3]);
-		fprintf(g_scCk, "    unequal next to troops, text or other art in the 1x frame (spill): %lld; a troop's shadow on ground of the same index: %lld; shown 1x today (no HD there): %lld; unexplained: %lld\n", g_scSpill[1], g_scSpill[2], g_scSpill[3], g_scSpill[0]);
+		fprintf(g_scCk, "    unequal within 2 px of other art in the 1x frame (near art): %lld; a troop's shadow on ground of the same index: %lld; shown 1x today (no HD there): %lld; unexplained: %lld\n", g_scSpill[1], g_scSpill[2], g_scSpill[3], g_scSpill[0]);
 		for (int k = 0; k < g_scNs; k++) { const BYTE *cb = (const BYTE *)0x005440e0 + ((g_scSamp[k].wy / 32) * 80 + g_scSamp[k].wx / 32) * 8; fprintf(g_scCk, "    sample: picture %d,%d world %d,%d (cell %d,%d: %02x %02x %02x %02x %02x %02x %02x %02x) index %d: picture %06lx scene %06lx\n", g_scSamp[k].x, g_scSamp[k].y, g_scSamp[k].wx, g_scSamp[k].wy, g_scSamp[k].wx / 32, g_scSamp[k].wy / 32, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], g_scSamp[k].v, g_scSamp[k].a & 0xffffff, g_scSamp[k].b & 0xffffff); }
 	}
 	if (g_scMask && g_scSpill[0] > 100) {   // once: the picture with the clean unequal pixels magenta, the spill cyan
