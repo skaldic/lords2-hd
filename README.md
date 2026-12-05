@@ -4,11 +4,45 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.8.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
 [Watch what's new in 1.8.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.8.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
+
+## New in 1.9.0
+
+- **Experimental: a 2.5D battlefield** (off by default: F10 → Experimental). Work in progress, for field
+  battles (sieges later), from the next battle. **2.5D battlefield** shapes the ground from the map
+  (hills, valleys, woods on high ground) and lights it by the sun; it needs Battle zoom-out. **Tilted
+  view** shows it from a camera tilted back over the field; it needs drawing on the graphics card.
+  **High ground** (single player): arrows and bolts shot up at higher ground do less damage, and on
+  Legendary shots down do more, and Legendary's computer holds hills with its archers on top. Still
+  rough; see [Known issues](#known-issues-in-190).
+- **Enemy sieges need** (F9 → Battles): a computer lord besieges a castle only with 2x or 3x the men
+  inside it. Any army, the original, is the default.
+- **Garrison sizes** (F9 → Castles; single player): each kind of castle can hold its own number of men,
+  from 100 to 2000, and computer lords plan for the same sizes. Original is the default.
+- **Soldiers in big battles** (F9 → Battle screen; off by default, a prototype): more soldiers on the
+  field in large battles, each standing for fewer men.
+- **Group lanes** (F9 → Movement; off by default; single player): an ordered group marches in lanes
+  side by side, in single file only where the ground narrows.
+- **Numbers can be typed**: the number beside a quantity's arrows is a box; type the number and press
+  Enter. Shift, Ctrl or both on an arrow count 10, 100 or 1000 clicks. By ldnunes.
+- **Run as administrator** (F10 → System, on by default): turned off, Steam's copy of the game restarts
+  as your own account instead of as administrator. By ldnunes.
+- **Fixes:** a double click on a man in a Modern battle, or on an army bar card, now counts as a double
+  click; Modern right clicks count even when the game runs slowly; the moat on a winter siege's minimap
+  stays wintry; the zoomed-out county map stays zoomed out under menus, windows, Game Help and between
+  turns; with an army selected, a click on File, HD or the side panel no longer sends the army off.
+- **1.8.0 and 1.9.0 players can play together**; see [Multiplayer](#multiplayer).
+
+### Known issues in 1.9.0
+
+- The battlefield judders a little while it scrolls, row by row, flat or tilted. It's the game's own
+  drawing; a new battlefield renderer planned for the next release replaces it.
+- Tilted view: past the field's far edge there's a band of sky, and troops in the far quarter of the
+  field can't be clicked.
 
 ## New in 1.8.0
 
@@ -229,8 +263,6 @@ with the next battle. F9's Controls tab shows this list in the game.
 
 A left click on the battle minimap moves the view there.
 
-A right click can go wrong when the game is running slowly. Classic doesn't have this problem.
-
 ## Game fixes
 
 Bugs of the original game are fixed in single player, each with its own switch under `[Game]` in
@@ -303,9 +335,12 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
-- **1.7.0 and 1.8.0 players can play together.** Everyone then plays Classic, with the original rules:
-  the campaign fixes are off. The game doesn't show a message about this, so for Modern or the host's
-  fixes, every player needs 1.8.0.
+- **1.8.0 and 1.9.0 players can play together**, with Modern and the host's fixes as before: 1.9.0's
+  new rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in
+  multiplayer.
+- **1.7.0 players can play with 1.8.0 or 1.9.0 players.** Everyone then plays Classic, with the original
+  rules: the campaign fixes are off. The game doesn't show a message about this, so for Modern or the
+  host's fixes, every player needs 1.8.0 or newer.
 - **Multiplayer logs:** each multiplayer game writes a folder `lords2hd-mp\<date and time>\` in the
   game's folder from the moment a second player joins the lobby, with what's needed to debug the
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
@@ -314,7 +349,7 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
 
 ## Install
 
-Download `Lords2-HD-1.8.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.9.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -331,7 +366,7 @@ From 1.8.0 on, a new version also adds its new settings to your `lords2hd.ini` t
 starts, and changes nothing else in it. `lords2hd.log` lists what it added. For the defaults again,
 delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.8.0.zip` holds the same files: unzip it into the game's folder,
+Rather unzip by hand? `Lords2-HD-1.9.0.zip` holds the same files: unzip it into the game's folder,
 replacing the old files. Up to 1.7.0 the zip has a `lords2hd.ini` too, which replaces your settings:
 leave that file out to keep them. From 1.8.0 on, the zip has none, so unzipping keeps your settings.
 

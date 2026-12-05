@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.8.0: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.9.0: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.8.0-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.9.0-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -40,9 +40,11 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
-- 1.7.0 and 1.8.0 players can play together. Everyone then plays Classic, with the original rules:
-  the campaign fixes are off. The game doesn't show a message about this, so for Modern or the host's
-  fixes, every player needs 1.8.0.
+- 1.8.0 and 1.9.0 players can play together, with Modern and the host's fixes as before: 1.9.0's new
+  rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in multiplayer.
+- 1.7.0 players can play with 1.8.0 or 1.9.0 players. Everyone then plays Classic, with the original
+  rules: the campaign fixes are off. The game doesn't show a message about this, so for Modern or the
+  host's fixes, every player needs 1.8.0 or newer.
 - MULTIPLAYER LOGS: each multiplayer game writes a folder lords2hd-mp\<date and time>\ with what is
   needed to debug the session (versions, settings, all the logs and a summary of the session; the
   logs of all players share one clock, so they line up). If a game desyncs or crashes, every player zips their folder for that game and posts it
@@ -68,6 +70,32 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.9.0
+- Experimental (F10, Experimental; all off by default; work in progress, field battles only, from the
+  next battle): 2.5D battlefield (the ground shaped by the map and lit by the sun; needs BattleZoom),
+  Tilted view (seen from a tilted camera; needs Renderer=gpu) and High ground (single player: shots up
+  at higher ground do less damage, on Legendary shots down do more and the computer holds hills).
+  Known issues: the battlefield judders a little while it scrolls (the game's own drawing, flat too;
+  a new renderer is planned for the next release); in Tilted view a band of sky shows past the field's
+  far edge, and troops in the far quarter can't be clicked
+- Enemy sieges need (F9, Battles): a computer lord besieges a castle only with 2x or 3x its garrison
+  (default: Any army, the original)
+- Garrison sizes (F9, Castles; single player): each kind of castle holds its own number of men, 100 to
+  2000, and computer lords plan for the same sizes (default: Original)
+- Soldiers in big battles (F9, Battle screen; off by default, a prototype): more soldiers on the field
+  in large battles, each standing for fewer men (MoreFigures)
+- Group lanes (F9, Movement; off by default; single player): an ordered group marches in lanes side by
+  side, in single file only where the ground narrows (GroupLanes)
+- Numbers can be typed into the box beside a quantity's arrows; Shift, Ctrl or both on an arrow count
+  10, 100 or 1000 clicks. By ldnunes
+- Run as administrator (F10, System; on by default): off, Steam's copy restarts as your own account
+  (RunAsAdmin). By ldnunes
+- Fixes: double clicks in Modern battles and on the army bar; Modern right clicks when the game runs
+  slowly; the moat on a winter siege's minimap stays wintry; the zoomed-out county map stays zoomed out
+  under menus, windows, Game Help and between turns; with an army selected, File, HD and the side panel
+  no longer send it off
+- 1.8.0 and 1.9.0 players can play together (see MULTIPLAYER)
 
 NEW IN 1.8.0
 - Modern battle controls (F9, Battle screen, Battle controls; off by default: Classic, the game's own):
