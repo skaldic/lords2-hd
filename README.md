@@ -5,7 +5,7 @@ modern widescreen monitor, shows the game's art and videos at double detail, and
 play. You need your own copy of the game; the patch changes none of its files.
 
 Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.8.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.8.0.mp4) ·
+[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.9.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
@@ -42,6 +42,8 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
   battlefield renderer planned for the next release replaces it.
 
 ## New in 1.8.0
+
+[Watch 1.8.0's new features (77 s)](https://github.com/skaldic/lords2-hd/releases/download/v1.8.0/lords2hd-1.8.0.mp4)
 
 - **Modern battle controls** (off by default: F9 → Battle screen → Battle controls → Modern): the left
   button selects whole groups and the right button orders them, with attack-move, stop, hold, hold
