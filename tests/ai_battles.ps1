@@ -14,7 +14,7 @@
 # Battles cut by the clock end at different seconds under load: compare runs second by second over the seconds
 # both have, not by their last hash.
 # Maps: field tb (Three Bridges), isth (Isthmus), lakes (Two Lakes), guer (Guerrilla War), sq (Squigglewood),
-# inland (Inland Sea); sieges palisade, acre (Castle Acre), keep (Norman Keep).
+# inland (Inland Sea); sieges palisade, acre (Castle Acre), island (River Island), keep (Norman Keep), bodiam (Bodiam Castle).
 # Campaign battles (a random battlefield) from a saved game in tests\saves: camp (aibattle.sav, Ireland winter 1277:
 # your 706 peasants attack the Bishop's 103 pikemen in Limerick; you attack, the computer defends). The save is
 # loaded from the main menu, the army is clicked onto the enemy and the battle taken; -Odds and -Roles don't apply
@@ -82,6 +82,8 @@ $mapDefs = @{
     palisade = @{ pre = @('click:480,306'); paused = @() }                     # sieges: the Siege switch, then the castle
     acre     = @{ pre = @('click:480,306', 'wait:2', 'click:533,209'); paused = @() }
     keep     = @{ pre = @('click:480,306', 'wait:2', 'click:533,257'); paused = @() }
+    island   = @{ pre = @('click:480,306', 'wait:2', 'click:533,225'); paused = @() }    # River Island
+    bodiam   = @{ pre = @('click:480,306', 'wait:2', 'click:533,273'); paused = @() }    # Bodiam Castle (a wide moat)
     # campaign: load the save (the only one in the load list), click your army, then the enemy army, take the field
     camp     = @{ save = 'aibattle.sav'; role = 'cpudef'; paused = @()
                   pre = @('click:320,139', 'wait:4', 'click:158,124', 'wait:1', 'click:415,90', 'wait:12',
@@ -210,7 +212,7 @@ try {
         $crash = Select-String -Path "$out\$name.log" -Pattern 'exception|crash' -Quiet
         $s = Get-AiSummary $file
         $line = Format-AiLine ("{0,-8} {1,-6} {2,-7} {3,-6}" -f $m, $r, $p, $o) $s $crash
-        if ($m -in 'palisade', 'acre', 'keep' -and -not (Select-String -Path $file -Pattern ' siege, \d+ units' -Quiet)) { $line += ' | NOT A SIEGE' }
+        if ($m -in 'palisade', 'acre', 'island', 'keep', 'bodiam' -and -not (Select-String -Path $file -Pattern ' siege, \d+ units' -Quiet)) { $line += ' | NOT A SIEGE' }
         $line
       } } }
     }
