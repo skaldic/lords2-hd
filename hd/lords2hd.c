@@ -8231,21 +8231,24 @@ static struct {
 	ID3D11Texture2D *mT; ID3D11ShaderResourceView *mV; int mW, mH;
 	ID3D11Texture2D *fT; ID3D11ShaderResourceView *fV;
 	ID3D11Texture2D *clT; ID3D11ShaderResourceView *clV; int clW, clH;   // the picture without the army bar, gauge and report (ab_draw)
+	ID3D11Texture2D *baseT; int baseW, baseH; BOOL baseOk, fieldOut;     // a drop-down open: the tilted field from before it (out held the bare field: fieldOut)
 } g_tlg;
 // The battle's selection box while the field is tilted (h_box): its corners as the game has them, flat (the drag's
 // start and the mouse now, game points), and its colour. tl_gpu draws it straight through the corners as shown.
 static struct { volatile LONG tick; int sx, sy, cx, cy; DWORD rgb; } g_tlBox;
+static BOOL left_button_down(void);
 // How much of the heights' lift a picture row py gets (P: the near row, the pivot): none on the near row, all from
 // TL_NEAR rows up (as the shader's proj)
 #define TL_NEAR 160.0f
 static inline float tl_near(float py, float P) { float w = (P - py) / TL_NEAR; return w < 0 ? 0 : w > 1 ? 1 : w; }
 #define TL_FW 1024                           // the far atlas: 1024 x 1024
+static BOOL tl_screen(void) { BYTE s = *(BYTE *)0x004eac50; return s == 41 || s == 42 || s == 50; }
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	g_tlg.pic = NULL;
 	const tl_field *F = g_tlField;
 	LONG view = g_primaryView;
-	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !wz_field_screen() || !g_bt.frame) return;   // (only the bare field, 41 or 42: the end-of-battle scroll, 34, and other pictures over it stay flat)
+	if (!g_tilt || !F || !g_blMap || view < 0 || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !tl_screen() || !g_bt.frame) return;   // (the bare field, 41 or 42, or a drop-down open on it, 50 (put back flat below): the end-of-battle scroll, 34, the dialogs, 30, stay flat)
 	if (!g_gpuWanted || g_gpu.state != 1 || g_tlg.failed) return;
 	int W = mapW, H = min(g_frameH, h / s - 24) - 24;
 	if (W <= 0 || H <= 0) return;
@@ -8415,6 +8418,7 @@ static void tl_gpu_release(void)
 	REL(g_tlg.vsG); REL(g_tlg.vsS); REL(g_tlg.psG); REL(g_tlg.psS); REL(g_tlg.psK); REL(g_tlg.psF); REL(g_tlg.psB); REL(g_tlg.cb); REL(g_tlg.sbV); REL(g_tlg.sb);
 	REL(g_tlg.rs); REL(g_tlg.ds); REL(g_tlg.outV); REL(g_tlg.outR); REL(g_tlg.out); REL(g_tlg.depV); REL(g_tlg.dep);
 	REL(g_tlg.hV); REL(g_tlg.hT); REL(g_tlg.lV); REL(g_tlg.lT); REL(g_tlg.aV); REL(g_tlg.aT); REL(g_tlg.cV); REL(g_tlg.cT); REL(g_tlg.mV); REL(g_tlg.mT); REL(g_tlg.fV); REL(g_tlg.fT); REL(g_tlg.clV); REL(g_tlg.clT); g_tlg.clW = g_tlg.clH = 0;
+	REL(g_tlg.baseT); g_tlg.baseW = g_tlg.baseH = 0; g_tlg.baseOk = g_tlg.fieldOut = FALSE;
 	g_tlg.outW = g_tlg.outH = g_tlg.mW = g_tlg.mH = 0; g_tlg.upBuilt = 0; g_tlg.lastOn = FALSE; g_tlShown = FALSE;
 }
 static void tl_gpu_fail(const char *why)
@@ -8477,6 +8481,8 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	if (!src) return g_tlg.lastOn && g_tlg.outW == sw && g_tlg.outH == sh ? g_tlg.outV : sv;   // a repeat: as the last picture
 	const DWORD *pic = g_tlg.pic;
 	g_tlg.pic = NULL; g_tlg.lastOn = FALSE;
+	BOOL wasField = g_tlg.fieldOut;   // out holds the bare tilted field (the picture before a drop-down opened)
+	g_tlg.fieldOut = FALSE;
 	if (!pic || g_tlg.failed || !sv) { g_tlShown = FALSE; return sv; }
 	int ox = 0, oy = 0;
 	if (src == g_ss.out && g_ssSliding && g_ss.cur == pic) { ox = g_ss.dx; oy = g_ss.dy; }   // sliding: new-picture x shows at x + ox
@@ -8485,7 +8491,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	if (!g_tlg.vsG && !tl_shaders()) { tl_gpu_fail("no shaders"); return sv; }
 	const tl_field *F = g_tlg.F;
 	if (F->built != g_tlg.upBuilt) {   // a new field: its heights, light and tiles up once
-		g_tlg.upBuilt = 0;
+		g_tlg.upBuilt = 0; wasField = FALSE;
 		if (!tl_tex(DXGI_FORMAT_R32_FLOAT, BL_N, BL_N, F->hgt, BL_N * 4, FALSE, &g_tlg.hT, &g_tlg.hV) ||
 			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, BL_N, BL_N, F->light, BL_N * 4, FALSE, &g_tlg.lT, &g_tlg.lV) ||
 			!tl_tex(DXGI_FORMAT_B8G8R8A8_UNORM, 1024, F->atlasH, F->atlas, 1024 * 4, FALSE, &g_tlg.aT, &g_tlg.aV) ||
@@ -8493,7 +8499,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 		g_tlg.upBuilt = F->built;
 	}
 	if (sw != g_tlg.outW || sh != g_tlg.outH) {
-		g_tlg.outW = g_tlg.outH = 0;
+		g_tlg.outW = g_tlg.outH = 0; wasField = FALSE;
 		REL(g_tlg.depV); REL(g_tlg.dep);
 		D3D11_TEXTURE2D_DESC td;
 		memset(&td, 0, sizeof td);
@@ -8533,10 +8539,25 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
 	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = (float)(g_tlBox.rgb & 0xffffff);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
+	// a drop-down open (the battle paused under it): the tilted field as it was just before, kept; the drop-down, the
+	// paused text and the army bar put on it flat. (Tilting this picture would lay the drop-down on the ground as well.)
+	BOOL menu = !IsRectEmpty(&g_tlg.menu);
+	if (!menu) g_tlg.baseOk = FALSE;
+	else if (!g_tlg.baseOk && wasField) {
+		if (g_tlg.baseW != sw || g_tlg.baseH != sh) {
+			REL(g_tlg.baseT); g_tlg.baseW = g_tlg.baseH = 0;
+			D3D11_TEXTURE2D_DESC td;
+			ID3D11Texture2D_GetDesc(g_tlg.out, &td);
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.MiscFlags = 0;
+			if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_tlg.baseT))) { g_tlg.baseW = sw; g_tlg.baseH = sh; }
+		}
+		if (g_tlg.baseT) { ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.baseT, (ID3D11Resource *)g_tlg.out); g_tlg.baseOk = TRUE; }
+	}
+	BOOL held = menu && g_tlg.baseOk;
 	// the bar and the side panel as they are; the field drawn over them
 	ID3D11Resource *srcR = NULL;
 	ID3D11ShaderResourceView_GetResource(sv, &srcR);
-	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, srcR);
+	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_tlg.out, held ? (ID3D11Resource *)g_tlg.baseT : srcR);
 	// the ground and the troops are read from the picture as it was before ab_draw: the army bar, gauge and report
 	// would be tilted with the ground (they are put back flat at the end)
 	ID3D11ShaderResourceView *picV = sv;
@@ -8570,6 +8591,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_RSSetScissorRects(g_gpu.ctx, 1, &field);
 	ID3D11DeviceContext_VSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 2, 1, &g_tlg.cb);
+	if (!held) {
 	// the sky past the field's far edge
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
@@ -8589,6 +8611,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_tlg.psS, NULL, 0);
 		ID3D11DeviceContext_Draw(g_gpu.ctx, (UINT)g_tlg.ns * 6, 0);
 	}
+	}
 	// game text over the field, flat on top
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_tlg.outR, NULL);
 	ID3D11DeviceContext_VSSetShader(g_gpu.ctx, g_gpu.vs, NULL, 0);
@@ -8596,7 +8619,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
 	// the selection box (h_box left it out of the frame: drawn there, the tilt bent it with the ground): straight,
 	// its top and bottom where its corners show on the tilted ground, a field pixel thick as the game's
-	if (g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && g_tlField) {
+	if (!held && g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down() && g_tlField) {
 		const tl_field *Fb = g_tlField;
 		int mapW = battle_map_w(), fh = 2 * GAME_H - 48, gx0 = PANEL_X - mapW;
 		int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
@@ -8648,7 +8671,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 		if (!tl) tl = now;
 		if (now - tl >= 5000) { logf_("timing: battle tilt %.2f ms a picture to send (%d pictures, %d sprites)", sum / n, n, g_tlg.ns); n = 0; sum = 0; tl = now; }
 	}
-	g_tlg.lastOn = TRUE; g_tlShown = TRUE;
+	g_tlg.lastOn = TRUE; g_tlShown = TRUE; g_tlg.fieldOut = !menu;
 	return g_tlg.outV;
 }
 // A click on the tilted field (fx, fy: the field's point shown, as client_to_game has it): the flat point
@@ -8774,6 +8797,12 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 				diffRows, firstRow, lastRowD, fh, forced);
 		}
 		lastCol = col; lastRow = row;
+	}
+	// the tilted field's selection box is not in the frame (h_box): a box that starts, moves or ends is a new picture all the same
+	{
+		static LONG boxTick; static BOOL boxOn;
+		BOOL on = *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down();
+		if (g_tlBox.tick != boxTick || on != boxOn) { forced = TRUE; boxTick = g_tlBox.tick; boxOn = on; }
 	}
 	if (!forced && palSame && memcmp(copy, shown, pitch * fh) == 0) return FALSE;
 	// A half-drawn battle frame (entering a battle the game shows its frame before the battlefield is
@@ -10803,7 +10832,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	g_fake.x = fx;
 	g_fake.y = fy;
 	lp = MAKELPARAM((WORD)(short)fx, (WORD)(short)fy);
-	if (n == 2) g_lbDown = TRUE; else if (n == 3) g_lbDown = FALSE;
+	if (n == 2) g_lbDown = TRUE; else if (n == 3) { g_lbDown = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // (a tilted field's box ends)
 	if (n == 6 && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; }
 	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(-1, -1, fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
 	if (n == 2 || n == 3) {   // the army bar's cards (the driver aims at the picture as a player does)
@@ -11638,7 +11667,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	}
 	if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != WM_MOUSEWHEEL) {
 		int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-		if (msg == WM_LBUTTONUP) { client_to_game(&x, &y); g_fieldDrag = FALSE; }   // the release still counts on the field
+		if (msg == WM_LBUTTONUP) { client_to_game(&x, &y); g_fieldDrag = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // the release still counts on the field
 		else {
 			client_to_game(&x, &y);
 			if (msg == WM_LBUTTONDOWN) g_fieldDrag = battle_zoom_on() && g_lastOnField;
@@ -13903,9 +13932,11 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 	if (zoomed && (x >= PANEL_X || w <= 0)) return;
 	// the field tilted: left out of the frame (the tilt would bend it with the hills), drawn straight by tl_gpu
 	if (zoomed && g_tilt && g_tlShown) {
+		if (!left_button_down()) return;   // (let go: the box is over, whatever the screen still says)
 		g_tlBox.sx = *(int *)0x0057a0f4; g_tlBox.sy = *(int *)0x0057a0e8; g_tlBox.cx = *(int *)0x004e65fc; g_tlBox.cy = *(int *)0x004e65f4;
 		g_tlBox.rgb = g_lut[colour & 255];
 		InterlockedExchange(&g_tlBox.tick, (LONG)GetTickCount());
+		InterlockedExchange(&g_forcePresent, 1);   // (the frame may not change: the box is a new picture all the same)
 		return;
 	}
 	if (g_timing && battle_zoom_on()) {
