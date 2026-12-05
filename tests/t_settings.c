@@ -281,6 +281,7 @@ static int t_panel(int i)
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
+	case M_MOREFIG: return g_moreFigures;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
 	case M_JEN_DOOR_IN: return g_jenDoorIn; case M_JEN_DOOR_OUT: return g_jenDoorOut;
@@ -301,6 +302,7 @@ static int t_read_back(int i)
 	switch (i) {
 	case M_SCREENS: return g_hdScreens; case M_TILES: return g_hdTiles; case M_WIDE: return g_wantWide;
 	case M_ZOOM: return g_battleZoom;   case M_RENDERER: return g_gpuWanted;
+	case M_MOREFIG: return GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;   // (its hooks need the game's code)
 	default: return t_panel(i);         // (the same variable: read_settings / install_game_fixes set it)
 	}
 }
@@ -982,9 +984,17 @@ TEST(f10_restart_marks)
 	o_mopup = NULL;                             // Mop-Up archers was off at start-up: its hook isn't in
 	menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_MUARCH); menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(!rs);   // off again: nothing to wait for
-	g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x")); CHECK(rs);   // its hooks failed
-	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(!rs);
-	g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeOk = lsOk;
+	g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x the garrison")); CHECK(rs);   // its hooks failed
+	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Any army (original)")); CHECK(!rs);
+	g_lsiegeOk = lsOk;   // (g_lsiegeSet 0 again: the default)
+	void (__cdecl *mfWas)(void) = o_mf_tiers;   // More figures off at start-up: its hooks aren't in, so a restart
+	o_mf_tiers = NULL;
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "More")); CHECK(rs);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath), 1);
+	o_mf_tiers = (void (__cdecl *)(void))1;     // on at start-up: from the next battle, nothing to wait for
+	menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!rs);
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "Original")); CHECK(!rs);
+	o_mf_tiers = mfWas;
 	o_route_search = NULL; menu_value(M_ASTAR, v, sizeof v, &rs); CHECK(rs);
 	o_mover = NULL; menu_value(M_CATSTOP, v, sizeof v, &rs); CHECK(rs);
 	g_bcOk = FALSE; menu_change(M_BCTRL); menu_value(M_BCTRL, v, sizeof v, &rs); CHECK(!strcmp(v, "Modern")); CHECK(rs);

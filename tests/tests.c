@@ -101,6 +101,7 @@ static void t_reset(void)
 #include "t_battlespeed.c"
 #include "t_mopuparchers.c"   /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_runasadmin.c"
+#include "t_morefigures.c"    /* (after t_hooks.c: its install test uses its helpers) */
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {
