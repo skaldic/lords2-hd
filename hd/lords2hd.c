@@ -4541,6 +4541,11 @@ static BOOL g_bfSet[BF_COUNT], g_bfOk[BF_COUNT];
 static int g_aiLevelSet;
 static BOOL g_aiOk;
 static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" };
+// Legendary sieges ([Game] LegendarySieges, F9 Battles): on Legendary a computer army besieges a castle only with this
+// many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
+#define LSIEGE_FACTOR 2   // the default (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static int g_lsiegeSet = LSIEGE_FACTOR; static BOOL g_lsiegeOk;   // (g_lsiegeOk: its hooks went in)
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x, Off
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -5174,7 +5179,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5217,9 +5222,9 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
-	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MOREFIG, -1 },
-	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
+	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
+	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -5366,6 +5371,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx", g_lsiegeSet); else snprintf(v, n, "Off"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5423,7 +5429,8 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers", "More figures",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "More figures",
+	"Legendary sieges",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5512,6 +5519,7 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "LegendarySieges", g_lsiegeSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -11597,7 +11605,7 @@ static void menu_scroll_draw(void)
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_BSCREEN) { // under its 6 rows (the last ends at y0 + 162)
+	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
 		ctext("Controls and More figures: next battle; rest at once", x0, y0 + 200, MS_W, small, ink);
 		ctext("Speed keys and More figures in single player only", x0, y0 + 214, MS_W, small, ink);
 	}
@@ -12765,6 +12773,11 @@ static const BYTE *g_msData[2], *g_msSheet[2];   // the HD set and the game's sh
 static DWORD g_msBindGen;                        // and the last load then (g_bindGen)
 static BYTE g_msOn[MS_MAX];                      // the minimap pixels stamped
 static int g_msFx, g_msFy, g_msW, g_msH, g_msN;  // where they are (the frame's pixels), how many
+// Per cell, the frame its four minimap pixels last all showed: (sheet << 8 | frame) + 1, 0 none. The game redraws only
+// some of the cells whose frame changes (a winter moat's water starting to move changed hundreds, #32), so a cell may
+// still show its old frame: then it keeps that frame's seasonal colours instead of the game's summer ones.
+static WORD g_msCell[96 * 96];
+static int g_msStale;                            // cells still showing an earlier frame, in the last stamp
 
 // The HD data of the set the game's sprite buffer `buf` holds, if that set is a season's (<file>_<season>.bin).
 static const BYTE *season_set_of(const BYTE *buf)
@@ -12818,6 +12831,7 @@ static void ms_clear(void)
 		rows_dirty(g_btDirty, fy, fy + 1);
 	}
 	g_msN = 0;
+	memset(g_msCell, 0, sizeof g_msCell); g_msStale = 0;
 }
 
 // The stamps: the minimap (cw x ch cells of `stride` bytes at `cells`) is at ox, oy in the game's frame `fb`,
@@ -12831,6 +12845,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 	for (int k = 0; k < 2; k++)
 		if (g_msBindGen != g_bindGen || set[k] != g_msData[k] || sheet[k] != g_msSheet[k]) { memset(g_msHave[k], 0, sizeof g_msHave[k]); g_msData[k] = set[k]; g_msSheet[k] = sheet[k]; }
 	g_msBindGen = g_bindGen;
+	g_msStale = 0;
 	for (int r = 0; r < ch; r++) for (int c = 0; c < cw; c++) {
 		const BYTE *rec = cells + (size_t)(r * cw + c) * stride;
 		int kind = rec[2] & 0x1c, s = kind == 0 ? 0 : kind == 4 ? 1 : -1, f = rec[3];
@@ -12843,21 +12858,31 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			g_msHave[s][f] = ok ? 1 : 2;
 		}
 		use = use && g_msHave[s][f] == 1;
+		// the frame the game last drew here: this one when all four pixels show it, else the one remembered
+		int cell = r * cw + c, old = g_msCell[cell] - 1, fo = -1;
+		BOOL stale = FALSE;
+		if (use) {
+			const BYTE *px = fb + (oy + 2 * r) * pitch + ox + 2 * c, *want = g_msIdx[s][f];
+			if (px[0] == want[0] && px[1] == want[1] && px[pitch] == want[2] && px[pitch + 1] == want[3]) g_msCell[cell] = (WORD)((s << 8 | f) + 1);
+			else if (old >= 0 && old >> 8 == s && (old & 255) != f && g_msHave[s][old & 255] == 1) fo = old & 255;
+		}
 		for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
 			int x = 2 * c + dx, y = 2 * r + dy, fx = fx0 + x, fy = fy0 + y, i = y * w + x;
 			if (fx < 0 || fy < 0 || fx >= g_frameW || fy >= g_frameH) continue;
 			BYTE v = fb[(oy + y) * pitch + ox + x];
+			int fu = f;   // the frame this pixel shows
+			if (use && v != g_msIdx[s][f][dy * 2 + dx] && fo >= 0 && v == g_msIdx[s][fo][dy * 2 + dx]) { fu = fo; stale = TRUE; }
 			BOOL hidden = FALSE; // under the patch's scrolls (settings, army): those stay as drawn
 			for (int o = 0; o < 2 && !hidden; o++) {
 				const SCROLL_OVL *sc = &g_ovl[o];
 				hidden = sc->on && ox + x >= sc->x && ox + x < sc->x + sc->w && oy + y >= sc->y && oy + y < sc->y + sc->h;
 			}
 			int f2 = fy * g_frameW + fx;
-			if (!use || hidden || v != g_msIdx[s][f][dy * 2 + dx]) { // not the ground (any more): the game's pixel
+			if (!use || hidden || v != g_msIdx[s][fu][dy * 2 + dx]) { // not the ground (any more): the game's pixel
 				if (g_msOn[i]) { g_msOn[i] = 0; g_msN--; g_btValid[f2] = 0; if (g_btGnd) g_btGnd[f2] = 0; rows_dirty(g_btDirty, fy, fy + 1); }
 				continue;
 			}
-			const DWORD *pt = g_msTab[s][f];
+			const DWORD *pt = g_msTab[s][fu];
 			DWORD q[4] = { pt[(2 * dy) * 4 + 2 * dx], pt[(2 * dy) * 4 + 2 * dx + 1], pt[(2 * dy + 1) * 4 + 2 * dx], pt[(2 * dy + 1) * 4 + 2 * dx + 1] };
 			DWORD *o = g_btLayer + (size_t)f2 * 4;
 			if (g_msOn[i] && g_btValid[f2] && g_btShadow[f2] == v && !memcmp(o, q, sizeof q)) continue; // as stamped
@@ -12867,6 +12892,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			rows_dirty(g_btDirty, fy, fy + 1);
 			if (!g_msOn[i]) { g_msOn[i] = 1; g_msN++; }
 		}
+		if (stale) g_msStale++;
 	}
 }
 
@@ -17170,6 +17196,7 @@ static int g_grPlannedThisStep;
 static BOOL g_grSolo;                 // gr_plan for one unit alone: no lane costs, nothing marked
 static int g_grAvoid = -1;            // a cell gr_plan must not use (a friend standing in the way)
 static int *g_grOut, g_grOutMax;      // set: gr_plan only hands back the cells (goal first), at most this many
+static const BYTE *g_grExtra;         // set: a cost added for each cell (group lanes: other groups' lanes)
 
 static BOOL gr_line_clear(int x0, int y0, int x1, int y1)
 {
@@ -17224,7 +17251,7 @@ static int gr_plan(int me, int gx, int gy)
 			int v = vy * 80 + vx;
 			if (!dm_step_ok(u, v)) continue;
 			if (v == g_grAvoid) continue;
-			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0));
+			int cost = g[u] + (dx && dy ? 14 : 10) + (g_grSolo ? 0 : 3 * g_grCong[v] + (g_grLeaderSet && !g_grCorr[v] ? 10 : 0)) + (g_grExtra ? g_grExtra[v] : 0);
 			if (stamp[v] != cur) { stamp[v] = cur; closed[v] = 0; g[v] = 0x7fffffff; }
 			if (closed[v] || cost >= g[v]) continue;
 			g[v] = cost; from[v] = u;
@@ -17380,6 +17407,223 @@ static void gr_route(int me)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// Group lanes ([Game] GroupLanes=1, off by default; needs GroupMoveFix; single player only, both sides, decided at a
+// battle's start). The user's report: a group sent somewhere walked in one long file and waited in line, through a gap
+// between two lakes with room to spread, and worst of all onto and along castle walls. Two causes: with a clear straight
+// line every unit walks straight at its own place, so a block of units closes into a column; and with GroupMoveFix the
+// followers' shifted way was pushed onto the leader's own cells wherever the cell beside it was blocked (A* ways hug the
+// obstacle they go round). Now every unit of an ordered group that has LN_MIN cells or more to go is planned with its
+// group at once:
+// - one way (A*, the game's movement rules) from the unit nearest the group's middle to the group's destination;
+// - lanes along it side by side: as many as the group is wide across the way at the start (its units' places across
+//   it), and at least one for every 3 of its units (a group strung out along the way fans out too), at most LN_MAX. At each cell of the way the lanes lie across it (8 directions: a
+//   diagonal way gets diagonal lanes), shifted together away from a forest, lake or wall the way hugs, and squeezed onto
+//   fewer cells where the open ground across the way is narrower, down to one at a bridge, a gate or a wall walk one cell
+//   wide (on a wall, height 2 and up, the lanes stay on the wall's own level);
+// - each unit takes the lane on its side of the group (by its place across the way, an equal share to a lane, the front
+//   first), joins it at the lane's cell nearest to it, leaves it at the cell nearest its own place and walks there.
+// Whole numbers only, from game state alone: the same on every PC. A unit the plan can't serve (no way, it can't reach
+// its lane) gets GroupMoveFix's own route instead.
+#define LN_MIN 6        // cells to its place: nearer units walk there the game's way
+#define LN_MAX 4        // lanes at most
+#define LN_W 3          // cells looked at across the way on each side
+#define LN_SPINE 400    // way cells planned at most
+static BOOL g_fixGroupLanes, g_lnOn;
+static int g_lnSpine[LN_SPINE], g_lnSpineN;
+static int g_lnLane[LN_MAX][LN_SPINE * 3], g_lnLaneN[LN_MAX];
+static int g_lnNarrow, g_lnNarrowAt;   // (the last plan: the fewest lanes along it, and where)
+// Other groups of the same side planned in the last LN_SHARE steps (several groups sent to one place at once): their
+// lanes cost LN_COST a cell and the cells beside them half that, so the next group's way goes beside them instead of
+// laying its lanes over theirs; where the ground is narrow they still share it.
+#define LN_SHARE 164
+#define LN_COST 6
+static BYTE g_lnUsed[3][6400];
+static unsigned g_lnUsedT[3];
+static BOOL g_lnUsedAny[3];
+
+static void ln_quant(int dx, int dy, int *ux, int *uy)   // a direction as one of 8
+{
+	if (!dx && !dy) { *ux = 0; *uy = 1; return; }
+	int ax = abs(dx), ay = abs(dy);
+	*ux = ax * 2 < ay ? 0 : (dx > 0) - (dx < 0);
+	*uy = ay * 2 < ax ? 0 : (dy > 0) - (dy < 0);
+}
+static void ln_dir(int i, int *ux, int *uy)   // the way's direction at its cell i (over 3 cells each side)
+{
+	int a = g_lnSpine[i - 3 < 0 ? 0 : i - 3], b = g_lnSpine[i + 3 >= g_lnSpineN ? g_lnSpineN - 1 : i + 3];
+	ln_quant(b % 80 - a % 80, b / 80 - a / 80, ux, uy);
+}
+
+// How far the open ground goes across the way from (x, y), in steps of (nx, ny), at most LN_W: each step a legal move
+// from the last, and on a wall (height 2 and up) on its level.
+static int ln_extent(int x, int y, int nx, int ny)
+{
+	int h = BCELL(x, y)[4], k = 0, px = x, py = y;
+	while (k < LN_W) {
+		int cx = px + nx, cy = py + ny;
+		if (cx < 0 || cx > 79 || cy < 0 || cy > 79 || !dm_step_ok(py * 80 + px, cy * 80 + cx)) break;
+		if (h >= 2 && BCELL(cx, cy)[4] != h) break;
+		k++; px = cx; py = cy;
+	}
+	return k;
+}
+
+// Legal single steps from cell a toward cell b (straight at it, else the two steps beside that direction), appended
+// to out (at most max cells in all); FALSE when it gets stuck, runs out of tries or of room.
+static BOOL ln_walk(int a, int b, int *out, int *n, int max, int tries)
+{
+	int px = a % 80, py = a / 80, tx = b % 80, ty = b / 80;
+	for (int t = 0; (px != tx || py != ty) && t < tries; t++) {
+		int sx = (tx > px) - (tx < px), sy = (ty > py) - (ty < py);
+		int cand[3][2] = { { sx, sy }, { sx, 0 }, { 0, sy } }, k;
+		if (!sx) { cand[1][0] = 1; cand[1][1] = sy; cand[2][0] = -1; cand[2][1] = sy; }
+		if (!sy) { cand[1][0] = sx; cand[1][1] = 1; cand[2][0] = sx; cand[2][1] = -1; }
+		for (k = 0; k < 3; k++) {
+			int nx = px + cand[k][0], ny = py + cand[k][1];
+			if ((cand[k][0] || cand[k][1]) && nx >= 0 && nx < 80 && ny >= 0 && ny < 80 && dm_step_ok(py * 80 + px, ny * 80 + nx)) {
+				if (*n >= max) return FALSE;
+				px = nx; py = ny; out[(*n)++] = py * 80 + px;
+				break;
+			}
+		}
+		if (k == 3) return FALSE;
+	}
+	return px == tx && py == ty;
+}
+
+// The lanes along the planned way (g_lnSpine), `lanes` of them, each a chain of legal steps.
+static void ln_build(int lanes)
+{
+	g_lnNarrow = lanes; g_lnNarrowAt = g_lnSpine[0];
+	for (int l = 0; l < lanes; l++) g_lnLaneN[l] = 0;
+	for (int i = 0; i < g_lnSpineN; i++) {
+		int s = g_lnSpine[i], sx = s % 80, sy = s / 80, ux, uy;
+		ln_dir(i, &ux, &uy);
+		int nx = -uy, ny = ux;   // across the way
+		int el = ln_extent(sx, sy, -nx, -ny), er = ln_extent(sx, sy, nx, ny);
+		int lo = -(lanes - 1) / 2, hi = lo + lanes - 1;
+		if (hi > er) { lo -= hi - er; hi = er; }     // away from what the way hugs on that side
+		if (lo < -el) lo = -el;
+		int distinct = 0, last = 0x7fffffff;
+		for (int l = 0; l < lanes; l++) {
+			int o = lo + l;
+			if (o > er) o = er;
+			if (o < -el) o = -el;
+			if (o != last) distinct++;
+			last = o;
+			int c = (sy + o * ny) * 80 + sx + o * nx;
+			int *L = g_lnLane[l], *n = &g_lnLaneN[l];
+			if (!*n) { L[(*n)++] = c; continue; }
+			if (c == L[*n - 1]) continue;
+			int keep = *n;
+			if (!ln_walk(L[*n - 1], c, L, n, LN_SPINE * 3, 8)) {   // can't get across to it: to the way's own cell
+				*n = keep;
+				if (!ln_walk(L[*n - 1], s, L, n, LN_SPINE * 3, 8)) *n = keep;
+			}
+		}
+		if (distinct < g_lnNarrow) { g_lnNarrow = distinct; g_lnNarrowAt = s; }
+	}
+}
+
+static int ln_nearest(const int *L, int n, int from, int x, int y)   // the lane's cell nearest (x, y), from index from on
+{
+	int best = from, bd = 0x7fffffff;
+	for (int k = from; k < n; k++) {
+		int d = cheb(L[k] % 80, L[k] / 80, x, y);
+		if (d < bd) { bd = d; best = k; }
+	}
+	return best;
+}
+
+// Plans the queued units figs[0..*pn-1] of group g together. The units it routes are taken out of figs; the ones
+// left are for the caller to route the GroupMoveFix way. Returns how many it routed.
+static int ln_plan_group(int g, int *figs, int *pn)
+{
+	int m[81], k = 0;
+	for (int i = 0; i < *pn; i++) {
+		BYTE *f = FIG(figs[i]);
+		if (f[0x2c] && GR_MARCHING(f) && f[0x12] < 7) m[k++] = figs[i];
+	}
+	if (k < 2) return 0;
+	int dx = GRP_S(g, 0x22), dy = GRP_S(g, 0x24);
+	if (dx < 0 || dx > 79 || dy < 0 || dy > 79) return 0;
+	// the way: from the unit nearest the group's middle
+	int sx = 0, sy = 0, c = m[0], cd = 0x7fffffff;
+	for (int i = 0; i < k; i++) { sx += FIG_S(m[i], 0x20); sy += FIG_S(m[i], 0x22); }
+	for (int i = 0; i < k; i++) {
+		int ex = FIG_S(m[i], 0x20) * k - sx, ey = FIG_S(m[i], 0x22) * k - sy, d = ex * ex + ey * ey;
+		if (d < cd || (d == cd && m[i] < c)) { cd = d; c = m[i]; }
+	}
+	static int out[LN_SPINE];
+	int side = FIG(c)[0x2c] < 3 ? FIG(c)[0x2c] : 0;
+	if (g_lnUsedAny[side] && g_btick - g_lnUsedT[side] > LN_SHARE) { memset(g_lnUsed[side], 0, 6400); g_lnUsedAny[side] = FALSE; }
+	g_grSolo = TRUE; g_grAvoid = -1; g_grOut = out; g_grOutMax = LN_SPINE - 1; g_grExtra = g_lnUsedAny[side] ? g_lnUsed[side] : NULL;
+	int w = gr_plan(c, dx, dy);
+	g_grSolo = FALSE; g_grOut = NULL; g_grExtra = NULL;
+	int c0 = FIG_S(c, 0x22) * 80 + FIG_S(c, 0x20);
+	if (!w) return 0;
+	g_lnSpineN = 0;
+	g_lnSpine[g_lnSpineN++] = c0;
+	for (int i = w - 1; i >= 0; i--) g_lnSpine[g_lnSpineN++] = out[i];
+	// how wide the group is across the way at the start (over its first 6 cells): its lanes
+	int b = g_lnSpine[g_lnSpineN - 1 < 6 ? g_lnSpineN - 1 : 6], ux, uy;
+	ln_quant(b % 80 - c0 % 80, b / 80 - c0 / 80, &ux, &uy);
+	int nx = -uy, ny = ux, across[81], along[81], seen[LN_MAX + 1], ns = 0;
+	for (int i = 0; i < k; i++) {
+		int rx = FIG_S(m[i], 0x20) - c0 % 80, ry = FIG_S(m[i], 0x22) - c0 / 80, j;
+		across[i] = rx * nx + ry * ny; along[i] = rx * ux + ry * uy;
+		for (j = 0; j < ns && seen[j] != across[i]; j++) {}
+		if (j == ns && ns <= LN_MAX) seen[ns++] = across[i];
+	}
+	// (a group already strung out along the way fans out too: at least one lane for every 3 of its units)
+	int lanes = ns > (k + 2) / 3 ? ns : (k + 2) / 3;
+	if (lanes > LN_MAX) lanes = LN_MAX;
+	if (lanes > k) lanes = k;
+	for (int i = 1; i < k; i++) {   // across the way, then the front first, then by number
+		int a = across[i], o = along[i], f = m[i], j = i;
+		while (j > 0 && (across[j - 1] > a || (across[j - 1] == a && (along[j - 1] < o || (along[j - 1] == o && m[j - 1] > f))))) {
+			across[j] = across[j - 1]; along[j] = along[j - 1]; m[j] = m[j - 1]; j--;
+		}
+		across[j] = a; along[j] = o; m[j] = f;
+	}
+	ln_build(lanes);
+	for (int l = 0; l < lanes; l++) for (int q = 0; q < g_lnLaneN[l]; q++) {   // (for the groups planned after it)
+		int lc = g_lnLane[l][q], lx = lc % 80, ly = lc / 80;
+		for (int ddy = -1; ddy <= 1; ddy++) for (int ddx = -1; ddx <= 1; ddx++) {
+			int cx = lx + ddx, cy = ly + ddy;
+			if (cx < 0 || cx > 79 || cy < 0 || cy > 79) continue;
+			BYTE v = ddx || ddy ? LN_COST / 2 : LN_COST;
+			if (g_lnUsed[side][cy * 80 + cx] < v) g_lnUsed[side][cy * 80 + cx] = v;
+		}
+	}
+	g_lnUsedT[side] = g_btick; g_lnUsedAny[side] = TRUE;
+	if (g_blog && g_battleLog >= 1)
+		blog("lanes group %d: %d units, %d lanes, way %d cells to %d,%d, narrowest %d lane%s at %d,%d", g, k, lanes, g_lnSpineN - 1, dx, dy,
+			g_lnNarrow, g_lnNarrow == 1 ? "" : "s", g_lnNarrowAt % 80, g_lnNarrowAt / 80);
+	int per = (k + lanes - 1) / lanes, routed = 0;
+	static int r[LN_SPINE * 3 + 100];
+	const int rmax = LN_SPINE * 3 + 100;
+	for (int i = 0; i < k; i++) {
+		int me = m[i], l = i / per;
+		if (l >= lanes) l = lanes - 1;
+		const int *L = g_lnLane[l];
+		int LNn = g_lnLaneN[l], x = FIG_S(me, 0x20), y = FIG_S(me, 0x22), gx = FIG_S(me, 0x24), gy = FIG_S(me, 0x26), rn = 0;
+		if (LNn < 1 || gx < 0 || gx > 79 || gy < 0 || gy > 79) continue;
+		int j = ln_nearest(L, LNn, 0, x, y), e = ln_nearest(L, LNn, j, gx, gy);
+		if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) continue;   // can't reach its lane: the old way
+		for (int q = j + 1; q <= e && rn < rmax; q++) r[rn++] = L[q];
+		int at = rn ? r[rn - 1] : y * 80 + x, keep = rn;
+		if (!ln_walk(at, gy * 80 + gx, r, &rn, rmax, 40)) rn = keep;   // (the game walks the rest)
+		if (!rn) continue;
+		gr_set_path(me, r, rn);
+		g_bplanned++; routed++;
+		for (int q = 0; q < *pn; q++) if (figs[q] == me) { figs[q] = figs[--*pn]; break; }
+		if (g_blog && g_battleLog >= 1) blog("route fig %d (group %d, lane %d of %d) to %d,%d: %d cells", me, g, l + 1, lanes, gx, gy, rn);
+	}
+	return routed;
+}
+
 static void __cdecl h_slot(int x, int y, int fig, int group)
 {
 	// the formation step hands places out again every ~500 steps: a unit still walking its route to
@@ -17398,7 +17642,8 @@ static void __cdecl h_slot(int x, int y, int fig, int group)
 	BYTE *f = FIG(fig);
 	if (!f[0x2c] || !GR_MARCHING(f) || f[0x12] >= 7) return;
 	int x0 = FIG_S(fig, 0x20), y0 = FIG_S(fig, 0x22);
-	if (max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
+	if (g_lnOn ? max(abs(x - x0), abs(y - y0)) < LN_MIN :   // (lanes: every unit with some way to go, planned with its group)
+		max(abs(x - x0), abs(y - y0)) < 3 || gr_line_clear(x0, y0, x, y)) return;   // the game's own walk is fine
 	for (int k = 0; k < g_grQLen; k++) if (g_grQueue[k] == fig) return;
 	if (g_grQLen < 80) g_grQueue[g_grQLen++] = fig;
 }
@@ -17428,6 +17673,18 @@ static void gr_step(void)
 	g_grPlannedThisStep = 0;
 	while (g_grQLen > 0 && g_grPlannedThisStep < GR_PER_STEP) {
 		int fig = g_grQueue[0];
+		if (g_lnOn) {   // lanes: the whole group's queued units at once (a group a step), the old way for any it can't serve
+			int g = FIG_S(fig, 0x178), figs[81], n = 0, q = 0;
+			for (int k = 0; k < g_grQLen; k++) {
+				if (FIG_S(g_grQueue[k], 0x178) == g) figs[n++] = g_grQueue[k];
+				else g_grQueue[q++] = g_grQueue[k];
+			}
+			g_grQLen = q;
+			ln_plan_group(g, figs, &n);
+			for (int k = 0; k < n; k++) gr_route(figs[k]);
+			g_grPlannedThisStep = GR_PER_STEP;
+			break;
+		}
 		memmove(g_grQueue, g_grQueue + 1, (size_t)(--g_grQLen) * sizeof g_grQueue[0]);
 		gr_route(fig);
 		g_grPlannedThisStep++;
@@ -18336,6 +18593,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_BCTRL: snprintf(v, n, "%s", g_bcSet ? "Modern" : "Classic"); *restart = g_bcSet && !g_bcOk; break;
 	case M_ASTAR: snprintf(v, n, "%s", menu18_onoff(g_fixAStar)); *restart = g_fixAStar && !o_route_search; break;
 	case M_GSPEED: snprintf(v, n, "%s", menu18_onoff(g_fixGroupSpeed)); *restart = g_fixGroupSpeed && !o_mover; break;
+	case M_LANES: snprintf(v, n, "%s", menu18_onoff(g_fixGroupLanes)); *restart = g_fixGroupLanes && !o_slot; break;
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
@@ -18356,6 +18614,7 @@ static void menu18_change(int i)
 		break;
 	case M_ASTAR: g_fixAStar = !g_fixAStar; ini_set("Game", "PathAStar", g_fixAStar); break;
 	case M_GSPEED: g_fixGroupSpeed = !g_fixGroupSpeed; ini_set("Game", "GroupSpeed", g_fixGroupSpeed); break;
+	case M_LANES: g_fixGroupLanes = !g_fixGroupLanes; ini_set("Game", "GroupLanes", g_fixGroupLanes); break;
 	case M_CHOKE: g_fixChokeWait = !g_fixChokeWait; ini_set("Game", "ChokeWait", g_fixChokeWait); break;
 	case M_CATSTOP: g_fixCatStop = !g_fixCatStop; ini_set("Game", "CatapultStop", g_fixCatStop); break;
 	case M_MUARCH: g_fixMopUpArchers = !g_fixMopUpArchers; ini_set("Game", "MopUpArchers", g_fixMopUpArchers); break;
@@ -18946,6 +19205,8 @@ static void battle_reset(void)
 	memset(g_aiCharged, 0, sizeof g_aiCharged); memset(g_aiBack, 0, sizeof g_aiBack); memset(g_aiRescue, 0, sizeof g_aiRescue);
 	// F10, Battles: the fixes switched between battles only, never in the middle of one
 	g_fixJitter = g_bfSet[BF_PATH] && g_bfOk[BF_PATH]; g_fixGroupMove = g_bfSet[BF_GROUP] && g_bfOk[BF_GROUP];
+	g_lnOn = fix_on(g_fixGroupLanes) && fix_on(g_fixGroupMove);   // (group lanes: needs GroupMoveFix's hooks)
+	memset(g_lnUsed, 0, sizeof g_lnUsed); memset(g_lnUsedT, 0, sizeof g_lnUsedT); memset(g_lnUsedAny, 0, sizeof g_lnUsedAny);
 	g_fixEngage = g_bfSet[BF_ENGAGE] && g_bfOk[BF_ENGAGE]; g_fixMopUp = g_bfSet[BF_MOPUP] && g_bfOk[BF_MOPUP];
 	memset(g_eAnchorOk, 0, sizeof g_eAnchorOk); memset(g_eTarget, 0, sizeof g_eTarget); memset(g_eIgnore, 0, sizeof g_eIgnore);
 	memset(g_eLastIdle, 0, sizeof g_eLastIdle);
@@ -20170,6 +20431,182 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 	o_castle_enter(army, county);
 }
 
+// Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges) times the castle's garrison in
+// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
+// army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
+// - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
+// - so it doesn't march there first, or back again: the lord's campaign attack (FUN_0049fda5, the lord's target
+//   county 0x57bf4b), an army's move to a county (FUN_004a64ca: a castle with a garrison means its castle cell)
+//   and the roaming army's target pick (FUN_004a0649, from FUN_004a5b1f: the nearest county of a lord it is at
+//   war with that borders its own, a defended castle counting 40 cells further) skip castles it is too weak for.
+// Too weak, the army goes for another county it can take; with none, back to its own nearest county's centre (not
+// into its castle, where it would stay as the garrison), and it waits there until a target is in reach.
+// Army record 0x52f0b0 + a*0x1a4: +0 owner, +0x10 county now, +0x1a mode (2 roam), +0x150 free for an order,
+// +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
+// +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
+// building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
+static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+typedef void (__cdecl *army_county_fn)(int, unsigned);
+typedef int (__cdecl *player_county_fn)(unsigned, int);
+typedef int (__cdecl *army_fn)(int);
+static army_county_fn o_siege_start, o_ai_walk;    // FUN_004a7ca2, FUN_004a64ca
+static player_county_fn o_ai_target;               // FUN_004a0649
+static army_fn o_ai_roam;                          // FUN_004a5b1f
+typedef void (__cdecl *player_army_fn)(int, int);
+static player_army_fn o_ai_campaign;               // FUN_0049fda5
+// The game's helpers the pick and the walk home use (the tests put stand-ins here)
+static int (__cdecl *g_atWar)(unsigned, unsigned) = (int (__cdecl *)(unsigned, unsigned))0x004a16f7;
+static int (__cdecl *g_bordersOwn)(unsigned, int) = (int (__cdecl *)(unsigned, int))0x00467eb0;
+static int (__cdecl *g_cellDist)(int, int, int, int) = (int (__cdecl *)(int, int, int, int))0x00404f4c;
+static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsigned))0x004a6735; // -> 0x569570/78
+#define S3_ARMY(a, off) (*(BYTE *)(0x0052f0b0 + (a) * 0x1a4 + (off)))
+#define S3_MEN(a)       (*(int *)(0x0052f218 + (a) * 0x1a4))
+#define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
+#define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
+static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(g_aiLevelSet == 2); }
+static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
+{
+	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
+	DWORD lim = army_limit();
+	if (lim > 0 && need > (long long)lim) need = lim;
+	return (int)need;
+}
+static BOOL computer_army(int a)
+{
+	if (a <= 0 || a >= 0x97) return FALSE;
+	int owner = (signed char)S3_ARMY(a, 0);
+	return owner > 0 && owner < 6 && *(BYTE *)(0x0057bf05 + owner * 0x160) == 0;
+}
+// The garrison's men if a is a computer army and a siege of county c's castle would start (as FUN_004a7ca2 decides:
+// an enemy garrison in it, the skip flag clear, not a new castle being built, nobody besieging it), else -1.
+static int lsiege_garrison(int a, int c)
+{
+	if (!computer_army(a) || c <= 0 || c > counties_n()) return -1;
+	int g = S3_GARRISON(c), owner = (signed char)S3_ARMY(a, 0);
+	if (!S3_CTY(c, 0x1c0) || g <= 0 || g >= 0x97 || S3_CTY(c, 5) == owner || (signed char)S3_ARMY(g, 0) == owner) return -1;
+	if (S3_CTY(c, 0x1c2) || (S3_CTY(c, 0x1c3) == 1 && !S3_CTY(c, 0x1c1)) || S3_ARMY(g, 0x19a)) return -1;
+	return S3_MEN(g);
+}
+// TRUE: on Legendary, that siege would start with fewer men than needed.
+static BOOL lsiege_weak(int a, int c)
+{
+	int g;
+	return lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g);
+}
+// FUN_004a0649 (player, from county), with the army: the same scores, castles this army is too weak for left out.
+static int lsiege_pick(unsigned player, int from, int army)
+{
+	int best = 0x80, pick = 0, n = counties_n();
+	if (from < 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		unsigned own = S3_CTY(c, 5);
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
+		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
+		if (loot > 200) d -= 20; else if (loot > 100) d -= 10;
+		if (store > 1000) d -= 10; else if (store > 500) d -= 5;
+		if (d < best) best = d, pick = c;
+	}
+	return pick;
+}
+static int lsiege_home(unsigned player, int from)   // the lord's county nearest to county from, or 0
+{
+	int best = 1 << 30, home = 0, n = counties_n();
+	if (from <= 0 || from > n) return 0;
+	for (int c = 1; c <= n; c++) {
+		if (S3_CTY(c, 5) != player) continue;
+		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
+		if (d < best) best = d, home = c;
+	}
+	return home;
+}
+static void lsiege_log(int a, int c, const char *what, int to)
+{
+	static BYTE last[0x97][2];   // (the county and what it did, last time this army was turned away: logged once)
+	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
+	last[a][0] = (BYTE)c; last[a][1] = (BYTE)(what[0] + to);
+	int g = S3_GARRISON(c);
+	logf_("legendary sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
+		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
+		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
+}
+// Another county, or home: the army's orders as FUN_004a64ca leaves them.
+static void lsiege_elsewhere(int a, int c)
+{
+	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
+	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
+	int alt = lsiege_pick(owner, from, a);
+	if (alt && alt != c) {
+		lsiege_log(a, c, "goes for county", alt);
+		S3_ARMY(a, 0x151) = (BYTE)alt;
+		o_ai_walk(a, (unsigned)alt);
+		return;
+	}
+	S3_ARMY(a, 0x151) = 0;
+	S3_ARMY(a, 0x150) = 0;
+	int home = lsiege_home(owner, from);
+	if (home) {
+		lsiege_log(a, c, "back to county", home);
+		g_walkCentre(a, (unsigned)home);
+		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
+		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
+	} else {
+		lsiege_log(a, c, "stays, no county of its own", 0);
+		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
+		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
+	}
+}
+static void __cdecl h_siege_start(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) {
+		lsiege_log(army, (int)county, "no siege, drops the target", 0);
+		S3_ARMY(army, 0x151) = 0;
+		S3_ARMY(army, 0x1a) = 2;
+		S3_ARMY(army, 0x150) = 1;   // as an army the game turns away at a full castle
+		S3_ARMY(army, 0x14c) = 0;
+		return;
+	}
+	int g = lsiege_garrison(army, (int)county);
+	if (g >= 0) {   // (a log line only, at every level: the computer's sieges, to compare the levels)
+		static int lastArmy, lastCounty;
+		if (army != lastArmy || (int)county != lastCounty)
+			logf_("computer siege: army %d (lord %d, %d men) besieges county %d's castle (garrison %d, %s %d)", army,
+				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "Legendary would need", lsiege_need(g));
+		lastArmy = army; lastCounty = (int)county;
+	}
+	o_siege_start(army, county);
+}
+static void __cdecl h_ai_walk(int army, unsigned county)
+{
+	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
+	o_ai_walk(army, county);
+}
+static int __cdecl h_ai_target(unsigned player, int from)
+{
+	if (g_lsiegeArmy && lsiege_on() && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
+	return o_ai_target(player, from);
+}
+static int __cdecl h_ai_roam(int army)
+{
+	int was = g_lsiegeArmy;
+	g_lsiegeArmy = army;
+	int r = o_ai_roam(army);
+	g_lsiegeArmy = was;
+	return r;
+}
+static void __cdecl h_ai_campaign(int player, int army)
+{
+	o_ai_campaign(player, army);
+	if (army > 0 && army < 0x97 && lsiege_weak(army, S3_ARMY(army, 0x151))) {
+		S3_ARMY(army, 0x1a) = 2;   // (not chasing an army there either: it picks its own target)
+		lsiege_elsewhere(army, S3_ARMY(army, 0x151));
+	}
+}
+
 // CRC-32 for the checksums of session.txt (crc_file) and the lords2hd-sync.req test hook below.
 static DWORD crc_block(DWORD h, const BYTE *p, size_t n)
 {
@@ -20586,6 +21023,19 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a6270, kStep18, sizeof kStep18, h_ai_march, &o_ai_march);
 	if (!g_canSiege) g_fixSiegeGarrison = FALSE;
 	logf_("siege garrison fix %s", g_fixSiegeGarrison ? "on" : "off");
+	// Legendary sieges (on with Enemy tactics at Legendary, single player): at Normal and Hard the hooks only run the
+	// game's own functions.
+	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
+		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
+	g_lsiegeOk = hook_code((BYTE *)0x004a7ca2, kStep08, sizeof kStep08, h_siege_start, &o_siege_start) &&
+		hook_code((BYTE *)0x004a64ca, kNoLocals, sizeof kNoLocals, h_ai_walk, &o_ai_walk) &&
+		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
+		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
+		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
+	int ls = GetPrivateProfileIntA("Game", "LegendarySieges", 2, g_iniPath);   // (2 = LSIEGE_FACTOR)
+	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
+	if (g_lsiegeSet) logf_("legendary sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
+	else logf_("legendary sieges off");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
@@ -20678,6 +21128,7 @@ static void install_game_fixes(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 0, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 	if (g_fixMopUpArchers) {   // (off: no hook, the game's own Mop-Up)
@@ -20737,6 +21188,7 @@ static void install_game_fixes(void)
 				sel && hook_code((BYTE *)0x00489654, kSlot, sizeof kSlot, h_reform, &o_reform) ? "on" : "failed");
 		}
 		logf_("group move fix %s", g_fixGroupMove ? "on" : "off");
+		logf_("group lanes %s", g_fixGroupLanes && g_fixGroupMove ? "on" : "off");
 	}
 	BOOL meleeOk = FALSE;
 	if ((g_fixMopUp || g_fixEngage) && figLoop) {

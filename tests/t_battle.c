@@ -1068,6 +1068,42 @@ TEST(minimap_season_stamps_the_ground)
 	t_ms_done();
 }
 
+/* #32: a cell's frame changes (a winter moat's water starting to move) but the game doesn't redraw its minimap cell.
+ * Its pixels still show the old frame, so they keep the old frame's seasonal colours, not the game's summer ones;
+ * once the game draws the new frame there, the new frame's colours. */
+TEST(minimap_season_cell_not_redrawn_keeps_its_old_frame)
+{
+	t_ms_setup();
+	BYTE *set = t_ms_set(3);
+	t_ms_stamp(set);
+	CHECK_EQ(g_msN, 64); CHECK_EQ(g_msStale, 0);
+	t_mmCells[0 * 8 + 3] = 0;                  // cell 0,0: now frame 0, its pixels still frame 1's
+	t_ms_stamp(set);
+	CHECK_EQ(g_msN, 64);                       // still stamped ...
+	CHECK_EQ(g_msStale, 1);
+	CHECK_EQ(g_btLayer[T_MS_AT(0, 0) * 4], 0x00a0b0c1u);     // ... in frame 1's colours
+	CHECK_EQ(g_btLayer[T_MS_AT(1, 1) * 4 + 3], 0x00102031u);
+	t_mmBack.bits[T_MS_AT(1, 1)] = 0x41;       // a troop's dot over it: that pixel is the game's
+	t_ms_stamp(set);
+	CHECK(!g_btValid[T_MS_AT(1, 1)]); CHECK(g_btValid[T_MS_AT(0, 0)]);
+	CHECK_EQ(g_msN, 63);
+	for (int k = 0; k < 4; k++) t_mmBack.bits[T_MS_AT(k % 2, k / 2)] = (BYTE)(0x50 + k);   // the game draws frame 0 there
+	t_ms_stamp(set);
+	CHECK_EQ(g_msN, 64); CHECK_EQ(g_msStale, 0);
+	CHECK_EQ(g_btLayer[T_MS_AT(0, 0) * 4], 0x00a0b0c0u);     // frame 0's colours
+	CHECK_EQ(g_btShadow[T_MS_AT(0, 0)], 0x50);
+	t_mmCells[0 * 8 + 3] = 1;                  // and back to frame 1 without a redraw: frame 0 is the one kept now
+	t_ms_stamp(set);
+	CHECK_EQ(g_msStale, 1); CHECK_EQ(g_btLayer[T_MS_AT(0, 0) * 4], 0x00a0b0c0u);
+	t_mmCells[0 * 8 + 3] = 2;                  // a frame of no use: the game's pixels, as before
+	t_ms_stamp(set);
+	CHECK(!g_btValid[T_MS_AT(0, 0)]); CHECK_EQ(g_msN, 60);
+	ms_clear();                                // a new battle forgets the frames
+	CHECK_EQ(g_msCell[0], 0);
+	free(set);
+	t_ms_done();
+}
+
 TEST(minimap_season_frames_it_cannot_use)
 {
 	t_ms_setup();

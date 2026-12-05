@@ -114,7 +114,7 @@ Current version: **1.8.0** · [Download](https://github.com/skaldic/lords2-hd/re
 - **New widened paintings:** the armoury's side passages lit by its torches, the castle builder's
   brick wall, and seamless sides on the custom game, battle setup, greatest nobles and results
   screens. The town keeps the original's grain in its grass and dirt.
-- **Minimap outlines** (now F9 → Battles): troops on the battle minimap get a thin dark ring, so they
+- **Minimap outlines** (now F9 → Battle screen): troops on the battle minimap get a thin dark ring, so they
   stand out, the black player's especially.
 - Zoomed-out battles no longer freeze while scrolling over a forest, and clicks work across the whole
   battlefield.
@@ -271,6 +271,8 @@ Legendary plays like Hard, and also:
 - units counter each other, for both sides: pikemen hit knights twice as hard and knights hit pikemen softer,
   swordsmen are strong against pikemen and maces against knights, and knights and swordsmen cut down the
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
+- on the campaign map, a computer lord besieges a castle only with twice the men inside it (F9 → Battles →
+  Legendary sieges: 2x, 3x or Off), or a full army (1500) when that is more; too weak, its army goes for another county or back home.
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
@@ -407,21 +409,23 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
+| Battles | Legendary sieges | 2x, 3x, Off | 2x | `LegendarySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
 | Battles | Group cohesion | On, Off | On | `GroupMoveFix` |
 | Battles | Improved engagement | On, Off | On | `EngageFix` |
 | Battles | Mop-Up fix | On, Off | On | `MopUpFix` |
 | Battles | Battle zoom-out * | On, Off | On | `BattleZoom` |
 | Battles | Wheel zoom | Up to 2x (normal size), Up to 4x, Off | Up to 2x | `WheelZoom` |
-| Battles | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | Battle controls | Classic, Modern | Classic | `BattleControls` |
 | Battle screen | Army bar | On, Off | On | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
+| Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | More figures | Off, On (a prototype: from the next battle) | Off | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
+| Movement | Group lanes | On, Off | Off | `GroupLanes` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |
