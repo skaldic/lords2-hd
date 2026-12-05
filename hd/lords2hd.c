@@ -23257,7 +23257,7 @@ static void install_game_fixes(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
-	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 0, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 1, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 	if (g_fixMopUpArchers) {   // (off: no hook, the game's own Mop-Up)

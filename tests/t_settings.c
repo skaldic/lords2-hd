@@ -174,7 +174,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 		"GetPrivateProfileIntA(\"Display\", \"BattleReport\", 1,", "GetPrivateProfileIntA(\"Game\", \"BattleSpeedKeys\", 1,",
 		"GetPrivateProfileStringA(\"Game\", \"BattleControls\", \"Classic\",", "GetPrivateProfileIntA(\"Game\", \"PathAStar\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupSpeed\", 1,", "GetPrivateProfileIntA(\"Game\", \"ChokeWait\", 1,",
-		"GetPrivateProfileIntA(\"Game\", \"GroupLanes\", 0,",
+		"GetPrivateProfileIntA(\"Game\", \"GroupLanes\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"CatapultStop\", 1,", "GetPrivateProfileIntA(\"Game\", \"MopUpArchers\", 0," };
 	char *src = t_slurp("hd\\lords2hd.c");
 	for (int k = 0; k < (int)(sizeof k18 / sizeof *k18); k++) {
@@ -195,7 +195,7 @@ static void t_ini18(void)
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
-	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 0, g_iniPath) != 0;
+	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 1, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
 }

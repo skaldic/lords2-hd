@@ -25,7 +25,7 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
   from 100 to 2000, and computer lords plan for the same sizes. Original is the default.
 - **Soldiers in big battles** (F9 → Battle screen; off by default, a prototype): more soldiers on the
   field in large battles, each standing for fewer men.
-- **Group lanes** (F9 → Movement; off by default; single player): an ordered group marches in lanes
+- **Group lanes** (F9 → Movement; on by default; single player): an ordered group marches in lanes
   side by side, in single file only where the ground narrows.
 - **Numbers can be typed**: the number beside a quantity's arrows is a box; type the number and press
   Enter. Shift, Ctrl or both on an arrow count 10, 100 or 1000 clicks. By ldnunes.
@@ -462,7 +462,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
-| Movement | Group lanes | On, Off | Off | `GroupLanes` |
+| Movement | Group lanes | On, Off | On | `GroupLanes` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |

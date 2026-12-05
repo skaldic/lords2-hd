@@ -85,7 +85,7 @@ NEW IN 1.9.0
   2000, and computer lords plan for the same sizes (default: Original)
 - Soldiers in big battles (F9, Battle screen; off by default, a prototype): more soldiers on the field
   in large battles, each standing for fewer men (MoreFigures)
-- Group lanes (F9, Movement; off by default; single player): an ordered group marches in lanes side by
+- Group lanes (F9, Movement; on by default; single player): an ordered group marches in lanes side by
   side, in single file only where the ground narrows (GroupLanes)
 - Numbers can be typed into the box beside a quantity's arrows; Shift, Ctrl or both on an arrow count
   10, 100 or 1000 clicks. By ldnunes
