@@ -8287,6 +8287,159 @@ static BOOL left_button_down(void);
 static inline float tl_near(float py, float P) { float w = (P - py) / TL_NEAR; return w < 0 ? 0 : w > 1 ? 1 : w; }
 #define TL_FW 1024                           // the far atlas: 1024 x 1024
 static BOOL tl_screen(void) { BYTE s = *(BYTE *)0x004eac50; return s == 41 || s == 42 || s == 50; }
+// ---- [Debug] SceneCheck=1: Stage 1 of the scene renderer (docs/scene), the ground step. A test build only. ----
+// The scene's ground is built from the game's cells: each cell's tile is the frame (byte +3) of the sheet byte +2 & 0x1c
+// picks (0x4e5d78 at 0, 0x4e6560 at 4), its HD pixels as stamp_sprite takes them, with the season's patches as gp_ground
+// left them for that cell (read from its cache, never worked out here: that runs on the game's thread). Every second
+// the presenter compares that ground with the picture it composed (unlit, before the 2.5D shadows), on the field pixels
+// whose 1x frame still shows the tile's own colour (so troops, text and the interface drop out by themselves), and
+// writes the counts to lords2hd-scene-check.txt: equal and unequal pixels, cells not cached, and the unequal ones by
+// sheet, frame and patch state. Nothing is drawn or changed.
+// Each unequal pixel is put in a class: spill (art other than ground within 2 game pixels in the 1x frame: HD art
+// reaches a little past its 1x outline), a troop's shadow (shade_px of the ground), shown 1x today (the HD layer has
+// nothing valid there: bt_apply skips a tile's index-0 pixels as see-through), or unexplained; for the unexplained,
+// up to 8 samples with their cell's bytes. The first picture with over 100 unexplained is written once to
+// lords2hd-scene-check.ppm (unexplained magenta, spill cyan) with the 1x frame as lords2hd-scene-check-1x.pgm.
+// (Picture row y is frame row y / s - 24, as bt_row reads it.)
+static int g_scCheck;
+static FILE *g_scCk;
+typedef struct { int sheet, frame, state, n, cells; } sc_bad;
+typedef struct { int x, y, wx, wy; DWORD a, b; BYTE v; } sc_samp;
+static long long g_scEdge[4], g_scDiff[4], g_scSpill[4]; static long long g_scField, g_scState[8]; static BYTE *g_scMask; static int g_scDumped; static sc_samp g_scSamp[8]; static int g_scNs;
+static const DWORD *sc_cell_hd(const BYTE *cell, int c, int r, const BYTE **idx, int *sheetOut, int *stateOut)
+{
+	int sheet = cell[2] & 0x1c;
+	if (sheet != 0 && sheet != 4) return NULL;
+	const BYTE *buf = *(const BYTE **)(sheet ? 0x004e6560 : 0x004e5d78), *data = NULL;
+	for (int i = 0; i < MAX_SPRITE_SETS && buf; i++) if (g_spriteSets[i].buf == buf) { data = g_spriteSets[i].data; break; }
+	int f = cell[3];
+	if (!data || f >= *(const int *)data || !((const int *)data)[1 + f]) return NULL;
+	const BYTE *p = data + ((const int *)data)[1 + f];
+	if (*(const WORD *)p != 32 || *(const WORD *)(p + 2) != 32) return NULL;
+	*idx = p + 4;
+	*sheetOut = sheet;
+	const DWORD *hd = (const DWORD *)(p + 4 + 32 * 32);
+	*stateOut = GP_PLAIN;
+	const int *head = gp_head(data);
+	if (!head || f >= head[1] || ((const int *)data)[1 + f + head[1]] <= 0) return hd;   // (no patches in this sheet: the plain tile)
+	if (g_gpCell[r][c].data != data || g_gpCell[r][c].frame != f) { *stateOut = GP_NEW; return NULL; }   // not drawn yet
+	int st = *stateOut = g_gpCell[r][c].state;
+	if (st == GP_MIXED) return g_gpCell[r][c].mix;
+	if (st == GP_BARE) { const BYTE *b = data + ((const int *)data)[1 + f + head[1]]; return (const DWORD *)(b + 4 + 32 * 32); }
+	return hd;
+}
+// Field pixel x, y of the picture (s HD pixels a game pixel) -> the cell's HD pixel, given the drawn view.
+static int sc_compare(const DWORD *px, int w, int h, int s, int mapW, int dxg, int dyg, int step, long long *eq, long long *ne, int *uncached, sc_bad *bad, int *nbad)
+{
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
+	int vc = view % 256, vr = view / 256, fw = battle_map_w(), left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	int cols = min(w, mapW * s), compared = 0;
+	for (int y = 48 * s; y < h; y += step) {
+		int gy = y / s - 24 + dyg, fr = gy;   // game y, which is the frame's row (bt_row: picture row sy is frame row 24 + sy - 48)
+		int wy = vr * 32 + gy - top;   // world game y
+		if (wy < 0 || wy >= 80 * 32 || fr < 0 || fr >= g_frameH) continue;
+		for (int x = 0; x < cols; x += step) {
+			int gx = x / s + PANEL_X - fw + dxg, wx = vc * 32 + gx - left;
+			if (wx < 0 || wx >= 80 * 32) continue;
+			int c = wx / 32, r = wy / 32, sheet, state;
+			const BYTE *idx;
+			const DWORD *hd = sc_cell_hd(cells + (r * 80 + c) * 8, c, r, &idx, &sheet, &state);
+			if (!hd) { if (state == GP_NEW) (*uncached)++; continue; }
+			g_scField++;
+			BYTE v = g_bt.frame[fr * g_bt.pitch + gx];
+			if (v != idx[(wy % 32) * 32 + wx % 32]) continue;   // something else drawn here
+			compared++;
+			g_scState[state & 7]++;
+			int hx = (wx % 32) * 2 + (s == 2 ? x % 2 : 0), hy = (wy % 32) * 2 + (s == 2 ? y % 2 : 0);
+			if (((px[y * w + x] ^ hd[hy * 64 + hx]) & 0xffffff) == 0) { (*eq)++; continue; }
+			(*ne)++;
+			if (!bad) continue;
+			{	// where in the cell, and by how much (diagnostics)
+				int ex = min(wx % 32, 31 - wx % 32), ey = min(wy % 32, 31 - wy % 32), e = min(min(ex, ey), 3);
+				g_scEdge[e]++;
+				int spill = 0;   // something other than ground within 2 game pixels in the 1x frame (HD art is a little wider)
+				for (int j = -2; j <= 2 && !spill; j++) for (int i = -2; i <= 2 && !spill; i++) {
+					int nx = wx + i, ny = wy + j, nfr = fr + j, ngx = gx + i, ns2, nst;
+					if (nx < 0 || ny < 0 || nx >= 80 * 32 || ny >= 80 * 32 || nfr < 0 || nfr >= g_frameH || ngx < -g_off || ngx >= g_bt.pitch - g_off) continue;
+					const BYTE *nidx;
+					if (!sc_cell_hd(cells + ((ny / 32) * 80 + nx / 32) * 8, nx / 32, ny / 32, &nidx, &ns2, &nst)) continue;
+					if (g_bt.frame[nfr * g_bt.pitch + ngx] != nidx[(ny % 32) * 32 + nx % 32]) spill = 1;
+				}
+				if (g_scMask) g_scMask[y * w + x] = spill ? 2 : 1;
+				DWORD a = px[y * w + x], b = hd[hy * 64 + hx];
+				int d = max(max(abs((int)(a & 255) - (int)(b & 255)), abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255))), abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)));
+				g_scDiff[d < 4 ? 0 : d < 16 ? 1 : d < 64 ? 2 : 3]++;
+				if (!spill) {   // today's picture shows the 1x pixel here: the HD layer has nothing valid for it (bt_apply skips index 0 as see-through)
+					int f = fr * g_frameW + g_off + gx;
+					if (!g_bt.btOn || g_off + gx < 0 || g_off + gx >= g_frameW || !g_bt.btV[f] || g_bt.btS[f] != v) spill = 4;
+				}
+				if (!spill && ((a ^ shade_px(b)) & 0xffffff) == 0) spill = 3;   // a troop's shadow (shade_px) over ground that shows the same index
+				g_scSpill[spill == 3 ? 2 : spill == 4 ? 3 : spill]++;
+				if (!spill && g_scNs < 8 && (!g_scNs || g_scSamp[g_scNs - 1].wx / 32 != wx / 32 || g_scSamp[g_scNs - 1].wy / 32 != wy / 32)) g_scSamp[g_scNs++] = (sc_samp){ x, y, wx, wy, a, b, v };
+				if (spill) continue;   // (the groups below: only unequal pixels with ground all round)
+			}
+			int k = 0;
+			for (; k < *nbad; k++) if (bad[k].sheet == sheet && bad[k].frame == cells[(r * 80 + c) * 8 + 3] && bad[k].state == state) break;
+			if (k == *nbad && *nbad < 256) bad[(*nbad)++] = (sc_bad){ sheet, cells[(r * 80 + c) * 8 + 3], state, 0, 0 };
+			if (k < 256) bad[k].n++;
+		}
+	}
+	return compared;
+}
+static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
+{
+	static DWORD last;
+	if (!g_scCheck || !battle_zoom_on() || g_ownScroll || g_menuOpen || wz_shown() || !tl_screen() || !g_bt.frame || s != 2) return;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
+	DWORD now = GetTickCount();
+	if (view < 0 || now - last < 1000) return;
+	last = now;
+	if (!g_scCk) g_scCk = fopen("lords2hd-scene-check.txt", "w");
+	if (!g_scCk) return;
+	static sc_bad bad[256];
+	int nbad = 0, unc = 0;
+	long long eq = 0, ne = 0;
+	if (!g_scDumped && !g_scMask) g_scMask = calloc((size_t)w * h, 1);
+	memset(g_scEdge, 0, sizeof g_scEdge); memset(g_scDiff, 0, sizeof g_scDiff); memset(g_scSpill, 0, sizeof g_scSpill); g_scNs = 0;
+	g_scField = 0; memset(g_scState, 0, sizeof g_scState);
+	int n = sc_compare(px, w, h, s, mapW, 0, 0, 1, &eq, &ne, &unc, bad, &nbad);
+	fprintf(g_scCk, "%8lu view %ld,%ld light season %d, test season %d: field pixels %lld, compared %d, equal %lld, unequal %lld (%.3f%%), uncached cell pixels %d\n", now, view % 256, view / 256,
+		g_blSeason, g_testSeason, g_scField, n, eq, ne, n ? 100.0 * ne / n : 0.0, unc);
+	for (int k = 0; k < nbad; k++) for (int j = k + 1; j < nbad; j++) if (bad[j].n > bad[k].n) { sc_bad t = bad[k]; bad[k] = bad[j]; bad[j] = t; }
+	fprintf(g_scCk, "    compared by patch state (GP_ 0..4): %lld %lld %lld %lld %lld\n", g_scState[0], g_scState[1], g_scState[2], g_scState[3], g_scState[4]);
+	for (int k = 0; k < nbad && k < 12; k++) fprintf(g_scCk, "    unequal: sheet %d frame %d state %d: %d pixels\n", bad[k].sheet, bad[k].frame, bad[k].state, bad[k].n);
+	if (ne) {
+		fprintf(g_scCk, "    unequal by distance to the cell edge (game px 0,1,2,3+): %lld %lld %lld %lld; by largest channel difference (<4, <16, <64, more): %lld %lld %lld %lld\n",
+			g_scEdge[0], g_scEdge[1], g_scEdge[2], g_scEdge[3], g_scDiff[0], g_scDiff[1], g_scDiff[2], g_scDiff[3]);
+		fprintf(g_scCk, "    unequal next to troops, text or other art in the 1x frame (spill): %lld; a troop's shadow on ground of the same index: %lld; shown 1x today (no HD there): %lld; unexplained: %lld\n", g_scSpill[1], g_scSpill[2], g_scSpill[3], g_scSpill[0]);
+		for (int k = 0; k < g_scNs; k++) { const BYTE *cb = (const BYTE *)0x005440e0 + ((g_scSamp[k].wy / 32) * 80 + g_scSamp[k].wx / 32) * 8; fprintf(g_scCk, "    sample: picture %d,%d world %d,%d (cell %d,%d: %02x %02x %02x %02x %02x %02x %02x %02x) index %d: picture %06lx scene %06lx\n", g_scSamp[k].x, g_scSamp[k].y, g_scSamp[k].wx, g_scSamp[k].wy, g_scSamp[k].wx / 32, g_scSamp[k].wy / 32, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], g_scSamp[k].v, g_scSamp[k].a & 0xffffff, g_scSamp[k].b & 0xffffff); }
+	}
+	if (g_scMask && g_scSpill[0] > 100) {   // once: the picture with the clean unequal pixels magenta, the spill cyan
+		FILE *f = fopen("lords2hd-scene-check.ppm", "wb");
+		if (f) {
+			fprintf(f, "P6\n%d %d\n255\n", w, h);
+			for (int i = 0; i < w * h; i++) { DWORD c = g_scMask[i] == 1 ? 0xff00ff : g_scMask[i] == 2 ? 0x00ffff : px[i]; BYTE t[3] = { (BYTE)(c >> 16), (BYTE)(c >> 8), (BYTE)c }; fwrite(t, 1, 3, f); }
+			fclose(f);
+			FILE *g = fopen("lords2hd-scene-check-1x.pgm", "wb");
+			if (g) { fprintf(g, "P5\n%d %d\n255\n", g_bt.pitch, g_frameH); fwrite(g_bt.frame - g_off, 1, (size_t)g_bt.pitch * g_frameH, g); fclose(g); }
+			fprintf(g_scCk, "    1x frame: pitch %d, rows %d; view %ld,%ld left %d top %d map_w %d PANEL_X %d g_off %d\n", g_bt.pitch, g_frameH, (g_snapView >= 0 ? g_snapView : g_primaryView) % 256, (g_snapView >= 0 ? g_snapView : g_primaryView) / 256, *(int *)0x004e6558, *(int *)0x004e6554, battle_map_w(), PANEL_X, g_off);
+			fprintf(g_scCk, "    picture written to lords2hd-scene-check.ppm\n");
+		}
+		free(g_scMask); g_scMask = NULL; g_scDumped = 1;
+	} else if (g_scMask) memset(g_scMask, 0, (size_t)w * h);
+	if (n > 1000 && eq * 2 < n) {   // the mapping is off? the best game-pixel offset on a sample
+		long long be = -1; int bx = 0, by = 0;
+		for (int dy = -40; dy <= 40; dy++) for (int dx = -40; dx <= 40; dx++) {
+			long long e2 = 0, n2 = 0; int u2 = 0;
+			sc_compare(px, w, h, s, mapW, dx, dy, 16, &e2, &n2, &u2, NULL, NULL);
+			if (e2 > be) { be = e2; bx = dx; by = dy; }
+		}
+		fprintf(g_scCk, "    mapping check: best offset %d,%d game pixels (%lld equal on a sample)\n", bx, by, be);
+	}
+	fflush(g_scCk);
+}
+
 static void tl_apply(DWORD *px, int w, int h, int s, int mapW)
 {
 	g_tlg.pic = NULL;
@@ -8950,6 +9103,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	sc_check((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] SceneCheck: the scene's ground against this picture (test only)
 	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25D: the troops' shadows, under the light
 	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
 	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25DTilt: what the card needs to tilt it
@@ -23427,7 +23581,8 @@ static void install_game_fixes(void)
 	logf_("Mop-Up fix %s", g_fixMopUp ? "on" : "off");
 
 	g_battleLog = GetPrivateProfileIntA("Debug", "BattleLog", 0, g_iniPath);
-	g_scLog = GetPrivateProfileIntA("Debug", "SceneLog", 0, g_iniPath);   // Stage 0 of the scene renderer (sc_note)
+	g_scLog = GetPrivateProfileIntA("Debug", "SceneLog", 0, g_iniPath);
+	g_scCheck = GetPrivateProfileIntA("Debug", "SceneCheck", 0, g_iniPath);   // Stage 1: the scene's ground against the picture (sc_check)   // Stage 0 of the scene renderer (sc_note)
 	if (g_scLog) g_scEv = fopen("lords2hd-scene-events.txt", "w");
 	g_battleSpeed = max(1, min(16, (int)GetPrivateProfileIntA("Debug", "BattleSpeed", 1, g_iniPath)));
 	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
