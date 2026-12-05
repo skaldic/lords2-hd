@@ -292,6 +292,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
+	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
 	default: return g_bfSet[i - M_BF_PATH];
 	}
@@ -527,7 +528,7 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_SAVES);
 	CHECK(menu_key(VK_F9)); CHECK(g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // back where it was left
 	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                     // its own key closes it
 	CHECK(menu_key(VK_F10)); CHECK(!g_menuBattle);
@@ -630,11 +631,11 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);   // F10: the patch's 4 tabs and Debug (the battle ones: F9)
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_SAVES);   // F10: the patch's 4 tabs and Debug (the battle ones: F9)
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k != TAB_DEBUG);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k != TAB_DEBUG && k != TAB_SAVES);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_UNITS);

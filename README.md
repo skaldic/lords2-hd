@@ -279,6 +279,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
   county at once (the Bishop's royal castles everywhere)
 - **Wheat** (`WheatFix`): a wheat field lost after planting costs its grain once, not twice
 - **Besieged castles** (`SiegeGarrisonFix`): no army can enter or strengthen a castle under siege
+- **Loading a save** (`LoadFix`): the computer's armies, peasant mobs, merchants and carts move again at
+  once after a load; the game kept no map of where they may go in its saves, so they stood still until the
+  season ended. Found by the open-lords2 project (their B108). Multiplayer: the host decides
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
@@ -503,10 +506,19 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
+| Saves | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
+| Saves | Save before battles | Off, On (_BATTLE) | Off | `BattleSave` |
 
 The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
+
+**Saves** (single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
+the game and F7 pressed twice loads that save (the game's own F6 and F7 work only in its debug mode). **Save
+before battles**: a save as each campaign battle starts; load it to fight that battle again from its start.
+Both are the game's own saves, `_QUICK` and `_BATTLE` in its Load list, so they load without the patch too;
+the save box can't make a name with `_`, so they never overwrite a save of yours. The game itself already
+keeps a save of each of the last three seasons: `LASTTURN` (this season), `OLD_TURN` and `SAFETURN`.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
@@ -522,7 +534,7 @@ administrator; F10 then shows Off as "Off (can't apply here)" and says why. Othe
 Steam library, are never restarted: running them as administrator stays your choice.
 
 The four battle fixes stay off in multiplayer. The campaign fixes (the food ration fix, the wheat fix, the
-castle cap fix and the siege garrison fix) run in a multiplayer game when the host has them on and every
+castle cap fix, the siege garrison fix and the load fix) run in a multiplayer game when the host has them on and every
 player has the same version of the patch; the host's settings decide, and a joiner's don't count. If any
 player has another version, the original game or another multiplayer DLL, everyone plays the original rules.
 `HostOffersFixes=0` in the host's `lords2hd.ini` plays the original rules in its games. It replaces 1.6.0's

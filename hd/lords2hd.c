@@ -4548,7 +4548,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 17
+#define MENU_TABS 18
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5221,7 +5221,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_COUNT };   // (M_QSAVE, M_BSAVE: the Saves tab, TAB_SAVES)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -5248,6 +5248,10 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_COSTS 14
 #define TAB_FIXES 15
 #define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
+#define TAB_SAVES 17   // F10's, after Experimental: quicksave keys, the save before a battle (save_*)
+static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
+static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
+static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5256,7 +5260,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Saves" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5275,6 +5279,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
 	{ M_DBG_25D, M_DBG_HG, -1 },
+	{ M_QSAVE, M_BSAVE, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5311,7 +5316,7 @@ static const char *menu_desc(int i, int line)
 		{ "What the merchant pays for one (it asks for that plus", "a share, unless the buy price is set). Single player only" }, // UC_SELL
 		{ "What the merchant asks for one (never below its sell", "price) from you and the AI lords. Single player only" },        // UC_BUY
 	};
-	if (i >= M_JEN_SPEED && i < M_COUNT) return kDesc2[i - M_JEN_SPEED][line != 0];
+	if (i >= M_JEN_SPEED && i <= M_JEN_COST_LAST) return kDesc2[i - M_JEN_SPEED][line != 0];
 	if (menu_design(i)) return line ? "skirmish castles. From the next siege; single player only" : "The map its sieges are fought on: its own or one of the";
 	return i >= M_JEN_RATION && i < M_JEN_DESIGN ? kDesc[i - M_JEN_RATION][line != 0] : NULL;
 }
@@ -5357,7 +5362,7 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
+	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG && tab != TAB_SAVES : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_SAVES;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
@@ -5458,6 +5463,8 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		else snprintf(v, n, "Off (original: 300 and 600)%s", g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
+	case M_QSAVE: snprintf(v, n, "%s%s", g_saveKeys ? "On (F6 save, F7 load)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
+	case M_BSAVE: snprintf(v, n, "%s%s", g_saveBattle ? "On (_BATTLE)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
 	}
 }
 // An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
@@ -5492,7 +5499,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
-	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price" };
+	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -5552,6 +5559,8 @@ static void resound_sample(void)
 	case M_ARMY: g_armyPanel = !g_armyPanel; ini_set("Display", "ArmyPanel", g_armyPanel); break;
 	case M_LETTERS: g_letters = !g_letters; ini_set("Display", "Letters", g_letters); break;
 	case M_RESOUND: g_resounded = !g_resounded; ini_set("Display", "Resounded", g_resounded); resound_sample(); break;
+	case M_QSAVE: g_saveKeys = !g_saveKeys; ini_set("Game", "QuickSaveKeys", g_saveKeys); break;
+	case M_BSAVE: g_saveBattle = !g_saveBattle; ini_set("Game", "BattleSave", g_saveBattle); break;
 	case M_RUNASADMIN: g_runAsAdminSet = !g_runAsAdminSet; ini_set("Display", "RunAsAdmin", g_runAsAdminSet); break;
 	case M_RENDERER:
 		g_gpuWantedSet = !g_gpuWantedSet;
@@ -5908,7 +5917,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_SAVES || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5917,6 +5926,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
 			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
+			: g_menuTab == TAB_SAVES ? "Single player; on the county map. Files _QUICK and _BATTLE: names you can't type"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -6241,15 +6251,25 @@ static const char *bspeed_name(void) { return kBsName[bspeed_on() ? g_bsLevel : 
 static char g_bsNoteText[48];      // the note's words (the speed, or a Modern order: battle_note)
 // (the note shows on the battlefield whether or not the speed keys are on: Modern's orders use it too)
 static BOOL bnote_field(void) { BYTE s = *(BYTE *)0x004eac50; return *(int *)0x0057c8fc == 2 && *(int *)0x0052af94 == 3 && s >= 0x28 && s <= 0x2a; }
-static BOOL bspeed_note_on(void) { return g_bsNoteT && GetTickCount() - g_bsNoteT < BS_NOTE_MS && bnote_field(); }
+static BOOL g_noteAnywhere;      // the note shows on any screen (save_note), not only on the battlefield
+static DWORD g_noteMs = BS_NOTE_MS;   // how long it shows
+static BOOL bspeed_note_on(void) { return g_bsNoteT && GetTickCount() - g_bsNoteT < g_noteMs && (g_noteAnywhere || bnote_field()); }
 static void battle_note(const char *s)   // a short note at the top of the battlefield, for BS_NOTE_MS
 {
+	g_noteAnywhere = FALSE; g_noteMs = BS_NOTE_MS;
 	snprintf(g_bsNoteText, sizeof g_bsNoteText, "%s", s);
 	g_bsNoteT = GetTickCount();
 	if (!g_bsNoteT) g_bsNoteT = 1;   // (0 = no note)
 	InterlockedExchange(&g_forcePresent, 1);
 	mark_dirty();
 }
+// The same note on any screen (the county map too), for ms: a save or load said (save_*)
+static void save_note(const char *s, DWORD ms)
+{
+	battle_note(s);
+	g_noteAnywhere = TRUE; g_noteMs = ms;
+}
+static BOOL save_key(WPARAM vk, LPARAM lp);   // (below, by the saves)
 // The game's steps this frame (FUN_004bb978's count) -> the steps to run. Called every frame, paused too.
 static int bspeed_steps(int n)
 {
@@ -10845,6 +10865,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n == 4) {
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
+		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (qty_key((int)wp, FALSE, FALSE)) return 0;   // (as window_proc)
 		if (bc_key(wp, FALSE)) return 0;
@@ -11670,6 +11691,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && menu_key((int)wp)) return 0;
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
+	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
 	// A number typed into a quantity field (qty_key): the keys it takes, and their WM_CHAR, aren't the game's
 	static BOOL qtyAte;
@@ -13377,6 +13399,11 @@ static void menu_scroll_draw(void)
 		}
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
+	}
+	if (g_menuTab == TAB_SAVES) { // under its 2 rows: when, and the files (names the save box can't make)
+		ctext("Single player, on the county map: F6 saves, F7 twice loads", x0, y0 + 174, MS_W, small, ink);
+		ctext("Files _QUICK and _BATTLE, with the game's own saves: they", x0, y0 + 188, MS_W, small, ink);
+		ctext("load without the patch, and no name you type is used", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
 		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
@@ -15139,6 +15166,117 @@ static void clicklog_frame(void)
 // clock each frame), to check the frame limit leaves the game's own speed alone.
 // [Debug] BattleSpeed=2..16: battles run that many times the logic steps a frame (single player only), for test
 // battles: the same steps in the same order, so a seeded battle plays out the same, only sooner.
+// ---------------------------------------------------------------------------------------------
+// Quicksave, quickload and a save as each battle starts (single player; [Game] QuickSaveKeys and BattleSave, off by
+// default; F10, Saves). The game's own save routine writes them (FUN_004ade93: the blocks of its table at 0x004de960,
+// then castles.dat's 16 designs, after changing to the save folder DAT_0058fe30), so they load in the game with or
+// without the patch. A save is <name>.sav in that folder; the save box lists up to 100, sorted by their first letter,
+// and its name field (FUN_00402009: 8 letters) takes only space, '-', digits, letters (made capitals) and a few
+// accented ones (FUN_00401a20). A name with '_' is one no player can type, so _QUICK and _BATTLE never overwrite a
+// player's save (and list after theirs). The game already keeps a save of each of the last three seasons itself
+// (LASTTURN, OLD_TURN, SAFETURN: FUN_0049a453, at the start of each season).
+// When: on the county map (screen 0 or 16), in the player's own phase of the season (phase 4 of FUN_0049a010), with no
+// message, settings panel or typed number open, at the start of a frame (h_logic_steps), between the game's steps.
+// F6 saves; F7 asks, and F7 again within 3 s loads, as the game's in-game Load does it (FUN_004ad9f0, screen 0x35):
+// FUN_004adfe6 (the load fix's hook included), its result to DAT_00591548, and a redraw.
+// The battle save: at the first frame of a campaign battle (DAT_0057c8fc 2; not a custom battle, DAT_0057a0f0), before
+// its first step. The game takes a save made in a battle back into that battle (FUN_004976a1 -> FUN_00477c89,
+// "setup_battle reloaded"), so loading _BATTLE fights it again from its start.
+#define SAVE_QUICK "_QUICK.sav"
+#define SAVE_BATTLE "_BATTLE.sav"
+#define SAVE_KEY VK_F6   // (the game's F6 and F7 only work in its debug mode, DAT_0053f684; F8 loads OLD_TURN)
+#define LOAD_KEY VK_F7
+#define LOAD_ASK_MS 3000
+enum { SAVE_NONE, SAVE_DO_SAVE, SAVE_DO_LOAD };
+typedef int (__cdecl *save_file_t)(const char *);   // 0: done
+static save_file_t g_saveWrite = (save_file_t)0x004ade93, g_saveLoad = (save_file_t)0x004adfe6;   // (the tests' own in the tests)
+static int g_savePending;    // a key's work, done at the next frame
+static DWORD g_loadAskT;     // F7's first press (0: none)
+static BOOL g_battleSaved;   // this battle's save is made
+// A name the save box can make (its base name, before the '.'): what a player could type and so overwrite or have.
+static BOOL save_name_typeable(const char *file)
+{
+	int n = 0;
+	for (const BYTE *p = (const BYTE *)file; *p && *p != '.'; p++, n++) {
+		BYTE c = *p;
+		BOOL ok = c == ' ' || c == '-' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+			(c >= 0x80 && c <= 0x9a) || (c >= 0xa0 && c <= 0xa7) || c == 0xe1;
+		if (!ok) return FALSE;
+	}
+	return n >= 1 && n <= 8;
+}
+typedef struct { int mp, mode, battle, screen, phase, msg, panel, qty; } SaveState;
+static SaveState save_state_now(void)
+{
+	SaveState s = { *(int *)0x00553030 != 0, *(int *)0x0052af94, *(int *)0x0057c8fc, *(BYTE *)0x004eac50,
+		*(int *)0x00569584, map_message_up(), g_menuOpen, g_qty.on };
+	return s;
+}
+// The county map in the player's own phase, nothing open over it: a save or load may run.
+static BOOL save_map_ready(const SaveState *s)
+{
+	return !s->mp && s->mode == 3 && s->battle == 0 && (s->screen == 0 || s->screen == 16) && s->phase == 4 &&
+		!s->msg && !s->panel && !s->qty;
+}
+// Each frame: TRUE once a campaign battle (single player) shows its battlefield; *done is that battle's, and resets
+// when no battle is on.
+static BOOL save_battle_due(const SaveState *s, int custom, BOOL *done)
+{
+	if (s->battle != 2) { *done = FALSE; return FALSE; }
+	if (*done || s->mp || s->mode != 3 || custom || s->screen < 0x28 || s->screen > 0x2a) return FALSE;
+	*done = TRUE;
+	return TRUE;
+}
+static void save_folder_file(char *out, size_t n, const char *file)   // the save folder's file (the game's folder if it isn't known yet)
+{
+	const char *dir = *(const char *)0x0058fe30 ? (const char *)0x0058fe30 : g_gameDir;
+	snprintf(out, n, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] != '\\' ? "\\" : "", file);
+}
+// A key down (WM_KEYDOWN): TRUE when it is ours (F6, F7 with QuickSaveKeys on in single player).
+static BOOL save_key(WPARAM vk, LPARAM lp)
+{
+	if ((vk != SAVE_KEY && vk != LOAD_KEY) || !g_saveKeys || !g_saveOk || *(int *)0x00553030 || g_menuOpen) return FALSE;
+	if (lp & 0x40000000) return TRUE;   // held down: once a press
+	if (vk == SAVE_KEY) { g_savePending = SAVE_DO_SAVE; g_loadAskT = 0; return TRUE; }
+	DWORD now = GetTickCount();
+	char path[MAX_PATH];
+	save_folder_file(path, sizeof path, SAVE_QUICK);
+	if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { save_note("No quicksave yet (F6 saves)", 2500); g_loadAskT = 0; }
+	else if (g_loadAskT && now - g_loadAskT < LOAD_ASK_MS) { g_savePending = SAVE_DO_LOAD; g_loadAskT = 0; }
+	else { g_loadAskT = now ? now : 1; save_note("F7 again: load the quicksave", LOAD_ASK_MS); }
+	return TRUE;
+}
+// At the start of each frame (h_logic_steps), on the game's thread between its steps.
+static void save_frame(void)
+{
+	if (!g_saveOk) return;
+	SaveState s = save_state_now();
+	if (save_battle_due(&s, *(int *)0x0057a0f0, &g_battleSaved) && g_saveBattle) {
+		int r = g_saveWrite(SAVE_BATTLE);
+		logf_("battle save: %s %s", SAVE_BATTLE, r ? "failed" : "written");
+		if (r) save_note("The battle save failed", 2500);
+	}
+	if (!g_savePending) return;
+	int what = g_savePending;
+	g_savePending = SAVE_NONE;
+	if (!save_map_ready(&s)) {
+		save_note(what == SAVE_DO_SAVE ? "Quicksave: on the county map, in your turn" : "Quickload: on the county map, in your turn", 2500);
+		return;
+	}
+	if (what == SAVE_DO_SAVE) {
+		int r = g_saveWrite(SAVE_QUICK);
+		logf_("quicksave: %s %s", SAVE_QUICK, r ? "failed" : "written");
+		save_note(r ? "Quicksave failed" : "Quicksaved", 1500);
+	}
+	else {
+		int r = g_saveLoad(SAVE_QUICK);
+		*(char *)0x00591548 = (char)r;   // (as the game's Load: its "couldn't load" state)
+		*(int *)0x0057d340 = 2;          // the screen drawn again
+		logf_("quickload: %s %s", SAVE_QUICK, r ? "failed" : "loaded");
+		save_note(r ? "Quickload failed" : "Quickloaded", 1500);
+	}
+}
+
 typedef int (__cdecl *logic_steps_t)(void);
 static logic_steps_t o_logic_steps;
 static void mp_order_frame(void);
@@ -15146,6 +15284,7 @@ static void bc_frame(void);
 static int g_battleSpeed = 1;
 static int __cdecl h_logic_steps(void)
 {
+	save_frame();   // quicksave, quickload, the battle save: between the game's steps
 	bc_frame();   // Modern's clicks (each frame, with steps or not)
 	// Old-game habit: "Exit the game?" (screen 30) does not pause a battle (its entry in the
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
@@ -15185,13 +15324,16 @@ static int __cdecl h_logic_steps(void)
 // otherwise, or with the Windows DirectPlay or an older dplayx.dll, every player plays the original rules.
 // mp_rules_sync tells dplayx who we are; rule_on reads the game's rules. The battle fixes and Enemy tactics
 // (fix_on) keep state of their own that the sync check and the resync don't cover: single player only for now.
-enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS, RU_COUNT };
+enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS,
+	RU_LOADMAP,   // the load fix (B108): the move-cost map built again after a load (multiplayer games load too)
+	RU_COUNT };
 // (RU_ORDERS is no fix: it says every player runs this same DLL, so the new battle orders (B2) may be sent)
-static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders" };
+static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders",
+	"load fix" };
 typedef int (WINAPI *RulesGetFn)(DWORD *);
 static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx)
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
-static BOOL g_canWheat, g_canCastleCap, g_canSiege;   // their code went in (the ration fix's: g_rationHooked)
+static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canLoadMap;   // their code went in (the ration fix's: g_rationHooked)
 static BOOL rule_on(int r, BOOL local)
 {
 	if (!*(int *)0x00553030) return local;
@@ -22335,6 +22477,29 @@ static int __cdecl h_wheat_scale(int county, int grain)
 	return grain;
 }
 
+// Load fix (open-lords2's B108). Every move search (the flood fill at 0x470000) reads the move-cost map 0x004f4080
+// (64 x 64 shorts), which only FUN_0046ff43 builds from the map's cells (0x00522f90, the save's first block): at a new
+// game, at the season's end (phase 7 of FUN_0049a010), and when the player orders a move (FUN_004a98fe, FUN_0043723a).
+// The map is in none of the save's blocks (the table at 0x004de960) and the load (FUN_004adfe6) doesn't build it, so
+// a game loaded in a fresh process keeps a zeroed map (every cell closed): the computer's armies, mobs, merchants and
+// carts find no way anywhere until the season ends, unless the player orders a move first. A later load keeps the
+// last game's map. Built again after every load that worked. Multiplayer games load too (the host's network save,
+// FUN_00443143; the turn rollbacks of FUN_0049b973), so there the host decides (RU_LOADMAP).
+static BOOL g_fixLoadMap = TRUE;   // [Game] LoadFix
+typedef int (__cdecl *save_read_t)(const char *);
+static save_read_t o_save_read;
+static void (*g_buildCostMap)(void) = (void (*)(void))0x0046ff43;   // (a test's own in the tests)
+static int g_loadMapBuilt;   // loads after which the map was built (the log's)
+static int __cdecl h_save_read(const char *name)
+{
+	int r = o_save_read(name);
+	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
+		g_buildCostMap();
+		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
+	}
+	return r;
+}
+
 // Food ration fix. Bug found and fixed by Jen With a B (Lords II Mod Manager 1.4.1); rewritten here with Jen's
 // consent, following Jen's patch site and rule. A county's food for the season (FUN_0044df5f) is milk first, then the rest of the
 // ration split by the food slider (0x0053fb0f, percent from cattle): cattle at DAT_00567594 (10) food each,
@@ -22795,9 +22960,11 @@ static void mp_rules_sync(void)
 	if (set) {
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
 			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) |
+			(g_canLoadMap ? 1u << RU_LOADMAP : 0) |
 			bc_rule_can(g_bcModernCan);
 		DWORD want = (!g_mpOffer ? 0 : ((g_jenMods && g_fixRation) ? 1u << RU_RATION : 0) | (g_fixWheat ? 1u << RU_WHEAT : 0) |
-			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0)) |
+			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) |
+			(g_fixLoadMap ? 1u << RU_LOADMAP : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
 		if (can != lastCan || want != lastWant) set(id, can, want), lastCan = can, lastWant = want;
@@ -22854,8 +23021,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d RunInBackground=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_runBackground);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d RunInBackground=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_runBackground);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -23174,6 +23341,19 @@ static void install_game_fixes(void)
 	g_canWheat = hook_code((BYTE *)0x0044d281, kWheatPrologue, sizeof kWheatPrologue, h_wheat_scale, &o_wheat_scale);
 	if (!g_canWheat) g_fixWheat = FALSE;
 	logf_("wheat fix %s", g_fixWheat ? "on" : "off");
+	g_fixLoadMap = GetPrivateProfileIntA("Game", "LoadFix", 1, g_iniPath) != 0;
+	static const BYTE kLoadPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18 }; // FUN_004adfe6: push ebp; mov ebp,esp; sub esp,18h
+	g_canLoadMap = hook_code((BYTE *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue, h_save_read, &o_save_read);
+	if (!g_canLoadMap) g_fixLoadMap = FALSE;
+	logf_("load fix %s", g_fixLoadMap ? "on" : "off");
+	// quicksave and the battle save (save_*): the game's save routine as expected, and its load hooked or as expected
+	static const BYTE kSaveCode[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x53, 0x56, 0x57, 0xE8, 0x61, 0x16, 0x00, 0x00 }; // FUN_004ade93 ... call 004af502
+	g_saveOk = !memcmp((const void *)0x004ade93, kSaveCode, sizeof kSaveCode) &&
+		(g_canLoadMap || !memcmp((const void *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue)) &&
+		!save_name_typeable(SAVE_QUICK) && !save_name_typeable(SAVE_BATTLE);   // (never a name a player can give a save)
+	g_saveKeys = GetPrivateProfileIntA("Game", "QuickSaveKeys", 0, g_iniPath) != 0;
+	g_saveBattle = GetPrivateProfileIntA("Game", "BattleSave", 0, g_iniPath) != 0;
+	logf_("quicksave keys %s, battle save %s%s", g_saveKeys ? "on" : "off", g_saveBattle ? "on" : "off", g_saveOk ? "" : " (unavailable: unexpected code at 004ade93)");
 
 	// Jen With a B's Mods: their code goes in whatever the switches say (it does the game's own while off), so the
 	// F10 switches work at once.
