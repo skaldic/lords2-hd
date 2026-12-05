@@ -13692,7 +13692,7 @@ static battle_draw_t o_battle_draw;
 static int g_scLog;
 static BOOL g_scIn;
 static FILE *g_scEv;
-typedef struct { const void *ret, *buf; int frame, kind, in, n, x0, y0, x1, y1, w, h; } sc_ent;
+typedef struct { const void *ret, *buf; int frame, kind, in, n, x0, y0, x1, y1, w, h; char name[24]; } sc_ent;
 #define SC_N 16384
 static sc_ent g_scTab[SC_N];
 static int g_scUsed, g_scDropped;
@@ -13700,6 +13700,7 @@ typedef struct { const void *buf; int frame, x, y; BYTE hit; } sc_stamp;
 #define SC_UNITS 512
 static sc_stamp g_scUnit[SC_UNITS];
 static int g_scUnitN, g_scMiss, g_scCells, g_scOther;
+static DWORD g_scLastDraw;   // (stamps outside the draw count only while the battlefield is being drawn: not the set-up screen)
 static BYTE g_scCellsOld[80 * 80 * 8];
 static BOOL g_scCellsOk;
 static int g_scEvLines;
@@ -13732,7 +13733,7 @@ static void sc_dump(void)
 	for (int i = 0; i < SC_N; i++) {
 		const sc_ent *e = &g_scTab[i];
 		if (!e->n) continue;
-		fprintf(f, "%d %d %p %s %d %d %d %d %d %d %d %d\n", e->in, e->kind, e->ret, sc_name(e->buf), e->frame, e->n, e->x0, e->y0, e->x1, e->y1, e->w, e->h);
+		fprintf(f, "%d %d %p %s %d %d %d %d %d %d %d %d\n", e->in, e->kind, e->ret, e->name, e->frame, e->n, e->x0, e->y0, e->x1, e->y1, e->w, e->h);
 	}
 	fclose(f);
 	if (g_scEv) fflush(g_scEv);
@@ -13740,14 +13741,15 @@ static void sc_dump(void)
 // A blit: kind 0-7 the sprite blitters, 8 a ground cell, 9-11 the glyphs.
 static void sc_note(int kind, const void *buf, int frame, int x, int y, const void *ret)
 {
-	if (!IN_BATTLE_NOW()) return;
+	if (!IN_BATTLE_NOW() || (!g_scIn && GetTickCount() - g_scLastDraw > 300)) return;
 	int w = *(short *)0x005c9258, h = *(short *)0x005aeb70;
 	unsigned k = ((unsigned)(UINT_PTR)ret * 2654435761u) ^ ((unsigned)(UINT_PTR)buf >> 4) ^ (unsigned)(frame * 40503) ^ (unsigned)(kind << 20) ^ (unsigned)(g_scIn << 27);
 	for (int p = 0; p < 64; p++) {
 		sc_ent *e = &g_scTab[(k + p) & (SC_N - 1)];
 		if (!e->n) {
 			if (g_scUsed > SC_N * 3 / 4) { g_scDropped++; break; }
-			*e = (sc_ent){ ret, buf, frame, kind, g_scIn, 0, x, y, x, y, w, h };
+			*e = (sc_ent){ ret, buf, frame, kind, g_scIn, 0, x, y, x, y, w, h, "" };
+			lstrcpynA(e->name, sc_name(buf), sizeof e->name);
 			g_scUsed++;
 		}
 		else if (e->ret != ret || e->buf != buf || e->frame != frame || e->kind != kind || e->in != g_scIn) continue;
@@ -13768,6 +13770,7 @@ static void sc_begin(void)
 {
 	if (!g_scLog) return;
 	g_scIn = TRUE;
+	g_scLastDraw = GetTickCount();
 	g_scUnitN = g_scMiss = g_scCells = g_scOther = 0;
 	g_scSec.calls++; g_scTot.calls++;
 	if (*(int *)0x0053e9ac) { g_scSec.full++; g_scTot.full++; }
