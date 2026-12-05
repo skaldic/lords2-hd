@@ -81,6 +81,7 @@ static void t_reset(void)
 
 #include "t_core.c"
 #include "t_battle.c"
+#include "t_lanes.c"      /* (after t_battle.c: its stand-in formation step) */
 #include "t_chokequeue.c"
 #include "t_mopup.c"
 #include "t_mpcontrols.c"

@@ -421,6 +421,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
+| Movement | Group lanes | On, Off | Off | `GroupLanes` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |
 | Movement | Catapult stop | On, Off | On | `CatapultStop` |
 | Movement | Mop-Up archers | On, Off | Off | `MopUpArchers` |

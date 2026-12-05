@@ -73,6 +73,7 @@ static void t_battle_reset(void)
 	for (int f = 0; f < BF_COUNT; f++) g_bfSet[f] = g_bfOk[f] = TRUE;
 	g_aiOk = FALSE; g_aiLevelSet = 0; g_aiParts = AI_ALL;     // enemy tactics: Normal
 	g_fixGroupSpeed = g_fixChokeWait = FALSE;                 // (off as shipped: t_groupspeed.c turns them on)
+	g_fixGroupLanes = FALSE;                                  // (off as shipped: t_lanes.c turns it on)
 	g_fixMopUpArchers = FALSE; g_muaEarly = FALSE;            // (off as shipped: t_mopuparchers.c turns it on)
 	battle_reset();
 	g_rulesGet = NULL;   // (multiplayer rules: no dplayx of ours)
