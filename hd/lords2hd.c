@@ -6042,6 +6042,8 @@ static double gpu_ms(void) { return g_gpu.gpuMs; }
 static void gpu_teardown(int state);
 static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh);   // the battle light on the card (see bl_apply)
 static void bl_gpu_release(void);
+static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *lit);   // [Debug] SceneCheck=2: the scene's ground on the card, read back (test only)
+static void sc_gpu_release(void);
 static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw);   // (the zoom on the card)
 static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
 static void tl_gpu_release(void);
@@ -6057,6 +6059,7 @@ static void gpu_teardown(int state)
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
 	bl_gpu_release();
 	tl_gpu_release();
+	sc_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -6357,6 +6360,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 0, 1, &g_gpu.cb);
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
 	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
+	if (src) sc_gpu(src, sw, sh, sv);   // [Debug] SceneCheck=2 (test only): the scene's ground drawn and lit here, read back, against this
 	if (!sv) sv = g_gpu.srcV;
 	sv = tl_gpu(sv, src, sw, sh);   // [Experimental] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
 	int mode = g_upscaleCR;
@@ -8390,6 +8394,240 @@ static int sc_compare(const DWORD *px, int w, int h, int s, int mapW, int dxg, i
 	}
 	return compared;
 }
+// ---- [Debug] SceneCheck=2: step 1b, the same ground on the graphics card (a test build only) ----
+// sc_check takes a snapshot: each HD block the view's cells show (a tile, its bare half, or a copy of a mixed cell's
+// blend, so the game thread can't change it under us) gets a slot in an atlas, each cell its slot, and each field
+// pixel the ground's value there (the oracle) and what the check found (1: a cell's ground, 2: compared, 4: equal).
+// The next gpu_present with that picture draws the ground from world pixels with the shader below (integer loads, no
+// filtering), and with the light on also lights it the way kBlShader's lit does, but from world pixels: the light
+// map's step is BL_R / (32 s) * 65536 = 8192 at s 2, so the world form and the picture form give the same 16.16
+// sums. Both are read back: the flat pass against the oracle on every field pixel, the lit one against today's lit
+// picture where the check found the ground equal and the uploaded picture still holds it (no cards, no shadows).
+#define SC_SX 64                       // slots a row of the atlas (64 x 64 HD pixels each)
+#define SC_SY 40
+static struct {
+	BOOL pending; const DWORD *pic; int w, h, s, ox, oy, cols;   // ox, oy: world game x, y of picture pixel 0, 0 (x / s + ox)
+	DWORD *atlas; int used;            // SC_SX * 64 wide, the slots row by row
+	UINT cells[80 * 80];
+	const void *key[4096]; int val[4096];   // HD block -> slot
+	DWORD *oracle; BYTE *mask; int cap;
+	ID3D11Texture2D *atT, *ceT, *out, *lit, *st; ID3D11ShaderResourceView *atV, *ceV, *outV, *litV; ID3D11RenderTargetView *outR, *litR;
+	int texW, texH; ID3D11PixelShader *ps, *psL; ID3D11Buffer *cb; BOOL failed;
+	DWORD *tmp;
+} g_scg;
+static void sc_snap(const DWORD *px, int w, int h, int s, int mapW)
+{
+	g_scg.pending = FALSE;
+	if (g_scg.failed || s != 2) return;
+	if ((long long)w * h > g_scg.cap) {
+		free(g_scg.oracle); free(g_scg.mask); free(g_scg.tmp);
+		g_scg.oracle = malloc((size_t)w * h * 4); g_scg.mask = malloc((size_t)w * h); g_scg.tmp = malloc((size_t)w * h * 4);
+		g_scg.cap = g_scg.oracle && g_scg.mask && g_scg.tmp ? w * h : 0;
+		if (!g_scg.cap) return;
+	}
+	if (!g_scg.atlas && !(g_scg.atlas = malloc((size_t)SC_SX * 64 * SC_SY * 64 * 4))) return;
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
+	int vc = view % 256, vr = view / 256, fw = battle_map_w(), left = *(int *)0x004e6558, top = *(int *)0x004e6554;
+	const BYTE *cells = (const BYTE *)0x005440e0;
+	g_scg.ox = vc * 32 + PANEL_X - fw - left; g_scg.oy = vr * 32 - 24 - top;
+	g_scg.w = w; g_scg.h = h; g_scg.s = s; g_scg.cols = min(w, mapW * s); g_scg.used = 0;
+	for (int i = 0; i < 80 * 80; i++) g_scg.cells[i] = 0xfffffffe;   // (not looked at; 0xffffffff: no ground)
+	memset(g_scg.key, 0, sizeof g_scg.key);
+	memset(g_scg.mask, 0, (size_t)w * h);
+	for (int y = 48 * s; y < h; y++) {
+		int wy = y / s + g_scg.oy, fr = y / s - 24;
+		if (wy < 0 || wy >= 80 * 32 || fr < 0 || fr >= g_frameH) continue;
+		for (int x = 0; x < g_scg.cols; x++) {
+			int wx = x / s + g_scg.ox, gx = x / s + PANEL_X - fw;
+			if (wx < 0 || wx >= 80 * 32) continue;
+			int ci = (wy / 32) * 80 + wx / 32;
+			UINT sl = g_scg.cells[ci];
+			const BYTE *idx = NULL; int sheet, state;
+			if (sl == 0xfffffffe) {
+				const DWORD *hd = sc_cell_hd(cells + ci * 8, wx / 32, wy / 32, &idx, &sheet, &state);
+				sl = 0xffffffff;
+				if (hd) {
+					unsigned k = ((unsigned)(UINT_PTR)hd >> 6) & 4095;
+					while (g_scg.key[k] && g_scg.key[k] != hd) k = (k + 1) & 4095;
+					if (g_scg.key[k]) sl = g_scg.val[k];
+					else if (g_scg.used < SC_SX * SC_SY) {
+						sl = g_scg.used++;
+						g_scg.key[k] = hd; g_scg.val[k] = sl;
+						DWORD *o = g_scg.atlas + (size_t)(sl / SC_SX) * 64 * (SC_SX * 64) + (sl % SC_SX) * 64;
+						for (int r = 0; r < 64; r++) memcpy(o + (size_t)r * SC_SX * 64, hd + r * 64, 64 * 4);
+					}
+				}
+				g_scg.cells[ci] = sl;
+			}
+			if (sl == 0xffffffff) continue;
+			if (!idx) sc_cell_hd(cells + ci * 8, wx / 32, wy / 32, &idx, &sheet, &state);
+			int hx = (wx % 32) * 2 + x % 2, hy = (wy % 32) * 2 + y % 2;
+			DWORD v = g_scg.atlas[(size_t)((sl / SC_SX) * 64 + hy) * (SC_SX * 64) + (sl % SC_SX) * 64 + hx];
+			size_t i = (size_t)y * w + x;
+			g_scg.oracle[i] = v;
+			BYTE m = 1;
+			if (idx && g_bt.frame[fr * g_bt.pitch + gx] == idx[(wy % 32) * 32 + wx % 32]) { m |= 2; if (((px[i] ^ v) & 0xffffff) == 0) m |= 4; }
+			g_scg.mask[i] = m;
+		}
+	}
+	for (int i = 0; i < 80 * 80; i++) if (g_scg.cells[i] == 0xfffffffe) g_scg.cells[i] = 0xffffffff;
+	g_scg.pic = px;
+	g_scg.pending = TRUE;
+}
+static const char kScShader[] =
+"Texture2D<uint> A : register(t0);\n"     // the atlas: SC_SX slots a row, 64 x 64 each, BGRX
+"Texture2D<uint> C : register(t1);\n"     // 80 x 80: each cell's slot (0xffffffff: none)
+"Texture2D<float4> M : register(t2);\n"   // the light map (kBlShader's)
+"cbuffer S : register(b1) { int4 V; int4 F; int4 G; int4 N; };\n"   // V: s, first field row, columns; F: ox, oy; G: light 16.16 at world HD 0 (x, y), step
+"int3 ground(int2 q, out bool ok) {\n"
+"  ok = false; if (q.y < V.y || q.x >= V.z) return int3(0, 0, 0);\n"
+"  int wx = q.x / V.x + F.x, wy = q.y / V.x + F.y;\n"
+"  if (wx < 0 || wy < 0 || wx >= 2560 || wy >= 2560) return int3(0, 0, 0);\n"
+"  uint sl = C.Load(int3(wx >> 5, wy >> 5, 0)); if (sl == 0xffffffff) return int3(0, 0, 0);\n"
+"  uint v = A.Load(int3(int(sl % 64) * 64 + (wx & 31) * 2 + (q.x & 1), int(sl / 64) * 64 + (wy & 31) * 2 + (q.y & 1), 0));\n"
+"  ok = true; return int3((v >> 16) & 255, (v >> 8) & 255, v & 255); }\n"
+"float4 flat(float4 pos : SV_Position) : SV_Target { bool ok; int3 c = ground(int2(pos.xy), ok); return ok ? float4(c / 255.0, 1) : float4(0, 0, 0, 0); }\n"
+"int3 i8(float3 c) { return int3(round(c * 255)); }\n"
+"float4 flatlit(float4 pos : SV_Position) : SV_Target {\n"
+"  int2 q = int2(pos.xy); bool ok; int3 c = ground(q, ok); if (!ok) return float4(0, 0, 0, 0);\n"
+"  int u = q.x + F.x * V.x, v = q.y + F.y * V.x;\n"   // the world's HD pixel
+"  int fx = G.x + u * G.z, fy = G.y + v * G.z;\n"
+"  int wx = (fx >> 8) & 255, wy = (fy >> 8) & 255, ix = (fx >> 16) - 2, iy = (fy >> 16) - 2;\n"
+"  int ca = clamp(ix, 0, 639), cb = clamp(ix + 1, 0, 639), ra = clamp(iy, 0, 639), rb = clamp(iy + 1, 0, 639);\n"
+"  int3 aa = i8(M.Load(int3(ca, ra, 0)).rgb), ab = i8(M.Load(int3(ca, rb, 0)).rgb), ba = i8(M.Load(int3(cb, ra, 0)).rgb), bb = i8(M.Load(int3(cb, rb, 0)).rgb);\n"
+"  int3 ma = aa * 256 + (ab - aa) * wy, mb = ba * 256 + (bb - ba) * wy;\n"
+"  int3 m = ma + (((mb - ma) * wx) >> 8);\n"
+"  return float4(min((c * m) >> 15, 255) / 255.0, 1); }\n";
+static void sc_gpu_release(void)
+{
+	REL(g_scg.atV); REL(g_scg.atT); REL(g_scg.ceV); REL(g_scg.ceT); REL(g_scg.outR); REL(g_scg.outV); REL(g_scg.out);
+	REL(g_scg.litR); REL(g_scg.litV); REL(g_scg.lit); REL(g_scg.st); REL(g_scg.ps); REL(g_scg.psL); REL(g_scg.cb);
+	g_scg.texW = g_scg.texH = 0;
+}
+static void sc_gpu_fail(const char *why)
+{
+	if (g_scCk) fprintf(g_scCk, "    GPU check: %s; no more GPU checks\n", why);
+	g_scg.failed = TRUE;
+	sc_gpu_release();
+}
+static BOOL sc_utex(ID3D11Texture2D **t, ID3D11ShaderResourceView **v, int w, int h)
+{
+	D3D11_TEXTURE2D_DESC td;
+	memset(&td, 0, sizeof td);
+	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_UINT; td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	return SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, t)) && SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)*t, NULL, v));
+}
+static void sc_gpu_draw(ID3D11PixelShader *ps, ID3D11RenderTargetView *out, ID3D11ShaderResourceView *map, int w, int h)
+{
+	ID3D11ShaderResourceView *none[3] = { NULL, NULL, NULL }, *srv[3] = { g_scg.atV, g_scg.ceV, map };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &out, NULL);
+	D3D11_VIEWPORT vp = { 0, 0, (float)w, (float)h, 0, 1 };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, ps, NULL, 0);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_scg.cb);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, srv);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 3, none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+}
+// Reads texture t (sw x sh, B8G8R8A8) into out through the staging texture.
+static BOOL sc_gpu_read(ID3D11Texture2D *t, DWORD *out, int sw, int sh)
+{
+	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_scg.st, (ID3D11Resource *)t);
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_scg.st, 0, D3D11_MAP_READ, 0, &m))) return FALSE;
+	for (int y = 0; y < sh; y++) memcpy(out + (size_t)y * sw, (const BYTE *)m.pData + (size_t)y * m.RowPitch, (size_t)sw * 4);
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_scg.st, 0);
+	return TRUE;
+}
+static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *lit)
+{
+	if (!g_scg.pending || src != g_scg.pic || sw != g_scg.w || sh != g_scg.h || g_scg.failed || !g_scCk) return;
+	g_scg.pending = FALSE;
+	if (!g_scg.ps) {
+		typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+		compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+		static const char *const entry[2] = { "flat", "flatlit" };
+		ID3D11PixelShader **ps[2] = { &g_scg.ps, &g_scg.psL };
+		for (int i = 0; i < 2; i++) {
+			ID3DBlob *code = NULL, *err = NULL;
+			HRESULT hr = compile ? compile(kScShader, sizeof kScShader - 1, "lords2hd-scene", NULL, NULL, entry[i], "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+			if (FAILED(hr)) { if (err) fprintf(g_scCk, "    shader %s: %s\n", entry[i], (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); sc_gpu_fail("no shader"); return; }
+			hr = ID3D11Device_CreatePixelShader(g_gpu.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, ps[i]);
+			REL(code);
+			if (FAILED(hr)) { sc_gpu_fail("no shader"); return; }
+		}
+		D3D11_BUFFER_DESC bd = { 64, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_scg.cb))) { sc_gpu_fail("no constants"); return; }
+		if (!sc_utex(&g_scg.atT, &g_scg.atV, SC_SX * 64, SC_SY * 64) || !sc_utex(&g_scg.ceT, &g_scg.ceV, 80, 80)) { sc_gpu_fail("no texture"); return; }
+	}
+	if (sw != g_scg.texW || sh != g_scg.texH) {
+		g_scg.texW = g_scg.texH = 0;
+		REL(g_scg.st);
+		D3D11_TEXTURE2D_DESC td;
+		memset(&td, 0, sizeof td);
+		td.Width = sw; td.Height = sh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if (!gpu_tex(&g_scg.out, &g_scg.outV, &g_scg.outR, sw, sh, FALSE) || !gpu_tex(&g_scg.lit, &g_scg.litV, &g_scg.litR, sw, sh, FALSE) ||
+			FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_scg.st))) { sc_gpu_fail("no texture"); return; }
+		g_scg.texW = sw; g_scg.texH = sh;
+	}
+	int rows = (g_scg.used + SC_SX - 1) / SC_SX;
+	if (rows) { D3D11_BOX b = { 0, 0, 0, SC_SX * 64, (UINT)rows * 64, 1 }; ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_scg.atT, 0, &b, g_scg.atlas, SC_SX * 64 * 4, 0); }
+	ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_scg.ceT, 0, NULL, g_scg.cells, 80 * 4, 0);
+	int s = g_scg.s, fd = (int)(BL_R / (32.0 * s) * 65536);
+	int c0 = (int)((0.5 / (32.0 * s) * BL_R - 0.5 + 2) * 65536);   // (picture x = 0 of a view at world 0: as bl_apply's fx0 and fy0)
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_scg.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { sc_gpu_fail("no constants"); return; }
+	int *c = m.pData;
+	memset(c, 0, 64);
+	c[0] = s; c[1] = 48 * s; c[2] = g_scg.cols; c[3] = sh;
+	c[4] = g_scg.ox; c[5] = g_scg.oy;
+	c[8] = c0; c[9] = c0; c[10] = fd;
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_scg.cb, 0);
+	BOOL lighting = lit && lit == g_blg.litV && g_blg.mapV;
+	sc_gpu_draw(g_scg.ps, g_scg.outR, NULL, sw, sh);
+	if (lighting) sc_gpu_draw(g_scg.psL, g_scg.litR, g_blg.mapV, sw, sh);
+	// the flat pass against the oracle
+	DWORD *t = g_scg.tmp;
+	if (!sc_gpu_read(g_scg.out, t, sw, sh)) { sc_gpu_fail("no read-back"); return; }
+	long long n = 0, eq = 0, missing = 0, extra = 0, pic = 0, picEq = 0;
+	for (size_t i = 0; i < (size_t)sw * sh; i++) {
+		BYTE mk = g_scg.mask[i];
+		BOOL drawn = (t[i] >> 24) != 0;
+		if (!(mk & 1)) { if (drawn) extra++; continue; }
+		n++;
+		if (!drawn) { missing++; continue; }
+		if (((t[i] ^ g_scg.oracle[i]) & 0xffffff) == 0) eq++;
+		if (mk & 2) { pic++; if (mk & 4 && ((t[i] ^ g_scg.oracle[i]) & 0xffffff) == 0) picEq++; }
+	}
+	fprintf(g_scCk, "    GPU flat: %d slots; %lld ground pixels, %lld equal to the scene's ground, %lld not drawn, %lld drawn outside it; of the %lld the check compared, %lld equal to the picture as well\n",
+		g_scg.used, n, eq, missing, extra, pic, picEq);
+	if (!lighting) { fprintf(g_scCk, "    GPU light: off (Battle25D off or the CPU lights)\n"); return; }
+	// the lit pass against today's lit picture, where the picture still holds the ground at upload
+	if (!sc_gpu_read(g_scg.lit, t, sw, sh)) { sc_gpu_fail("no read-back"); return; }
+	DWORD *u = g_scg.oracle;   // (re-used: the oracle is done with once its pixels are checked below)
+	long long ln = 0, leq = 0, ld[4] = { 0, 0, 0, 0 }; int ns = 0;
+	for (size_t i = 0; i < (size_t)sw * sh; i++) {
+		BYTE mk = g_scg.mask[i];
+		g_scg.mask[i] = (BYTE)((mk & 4) && ((src[i] ^ u[i]) & 0xffffff) == 0);
+	}
+	if (!sc_gpu_read(g_blg.lit, u, sw, sh)) { sc_gpu_fail("no read-back"); return; }
+	for (size_t i = 0; i < (size_t)sw * sh; i++) {
+		if (!g_scg.mask[i]) continue;
+		ln++;
+		DWORD a = t[i], b = u[i];
+		if (((a ^ b) & 0xffffff) == 0) { leq++; continue; }
+		int d = max(max(abs((int)(a & 255) - (int)(b & 255)), abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255))), abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)));
+		ld[d <= 1 ? 0 : d < 4 ? 1 : d < 16 ? 2 : 3]++;
+		if (ns < 6) { ns++; fprintf(g_scCk, "    light sample: picture %d,%d: scene %06lx today %06lx\n", (int)(i % sw), (int)(i / sw), a & 0xffffff, b & 0xffffff); }
+	}
+	fprintf(g_scCk, "    GPU light: %lld ground pixels, %lld equal to today's lit picture; unequal by largest difference (1, <4, <16, more): %lld %lld %lld %lld\n",
+		ln, leq, ld[0], ld[1], ld[2], ld[3]);
+}
 static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
 {
 	static DWORD last;
@@ -8441,6 +8679,7 @@ static void sc_check(const DWORD *px, int w, int h, int s, int mapW)
 		}
 		fprintf(g_scCk, "    mapping check: best offset %d,%d game pixels (%lld equal on a sample)\n", bx, by, be);
 	}
+	if (g_scCheck >= 2) sc_snap(px, w, h, s, mapW);
 	fflush(g_scCk);
 }
 
