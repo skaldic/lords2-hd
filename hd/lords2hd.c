@@ -8682,7 +8682,7 @@ static BYTE *g_stTop, *g_stBase, *g_stGnd, *g_stVal, *g_stCls;
 static DWORD *g_stHd;
 static short *g_stOwn;
 static int g_stCap;
-typedef struct { char name[16]; long long ne; } sc_setn;
+typedef struct { char name[16]; long long eq, ne; } sc_setn;
 static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 {
 	AcquireSRWLockShared(&g_scPubLock);
@@ -8794,9 +8794,11 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 			}
 	}
 	// against today's picture, where the frame shows what the list puts on top
-	long long eq[STC_N] = { 0 }, ne[STC_N] = { 0 }, onex[STC_N] = { 0 }, nearOld[STC_N] = { 0 }, tile0 = 0;
-	static sc_setn sets[32];
+	long long eq[STC_N] = { 0 }, ne[STC_N] = { 0 }, onex[STC_N] = { 0 }, nearOld[STC_N] = { 0 }, tile0 = 0, cellsNe = 0;
+	static sc_setn sets[48];
+	static signed char slot[SC_JOBS];
 	int nsets = 0, ns = 0;
+	memset(slot, -1, sizeof slot);
 	static char samp[8][320];
 	for (int yy = 0; yy < H; yy++) for (int xx = 0; xx < W; xx++) {
 		int i = yy * W + xx, gx = gx0 + xx, fr = 24 + yy, cl = g_stCls[i];
@@ -8813,9 +8815,20 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 			t[q] = y < h && x < w ? px[y * w + x] : o[q];
 			if ((t[q] ^ o[q]) & 0xffffff) bad = 1;
 		}
-		if (!bad) { eq[cl]++; continue; }
+		int sl = -1;
+		if (g_stOwn[i] >= 0) {
+			int k = g_stOwn[i];
+			if (slot[k] < 0) {
+				int q = 0;
+				for (; q < nsets; q++) if (!strcmp(sets[q].name, g_scMine[k].name)) break;
+				if (q == nsets && nsets < 48) { lstrcpynA(sets[q].name, g_scMine[k].name, sizeof sets[q].name); sets[q].eq = sets[q].ne = 0; nsets++; }
+				slot[k] = (signed char)(q < nsets ? q : -2);
+			}
+			sl = slot[k];
+		}
+		if (!bad) { eq[cl]++; if (sl >= 0) sets[sl].eq++; continue; }
 		if (g_stBase[i] == 0 && (cl == STC_FULL || cl == STC_PART || cl == STC_HALO)) { tile0++; continue; }
-		{	// art within 2 px that the frame shows but the list has not (drawn by an earlier call: the cell objects and the rest, steps 3-4)
+		if (cl == STC_GROUND && g_stOwn[i] < 0) {	// the cells' ground with art within 2 px that the frame shows but the list has not
 			int besideArt = 0;
 			for (int dj = -2; dj <= 2 && !besideArt; dj++) for (int di = -2; di <= 2 && !besideArt; di++) {
 				int x2 = xx + di, y2 = yy + dj;
@@ -8825,10 +8838,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 		}
 		ne[cl]++;
 		const char *nm = g_stOwn[i] >= 0 ? g_scMine[g_stOwn[i]].name : "(cells)";
-		int k = 0;
-		for (; k < nsets; k++) if (!strcmp(sets[k].name, nm)) break;
-		if (k == nsets && nsets < 32) { lstrcpynA(sets[k].name, nm, sizeof sets[k].name); sets[k].ne = 0; nsets++; }
-		if (k < nsets) sets[k].ne++;
+		if (sl >= 0) sets[sl].ne++; else cellsNe++;
 		if (ns < 8) {
 			ns++;
 			snprintf(samp[ns - 1], sizeof samp[0], "      sample: game %d,%d %s, set %s, index %d, gnd %d: scene %06lx %06lx %06lx %06lx, today %06lx %06lx %06lx %06lx\n", gx, fr, kStcName[cl], nm, fv, g_stGnd[i],
@@ -8840,8 +8850,9 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 		n, over ? " OVERFLOWED" : "", nTroop, nOther, nGround, L, notCell, (long)g_scRecOut, differ, field);
 	for (int c = 0; c < STC_N; c++) if (eq[c] || ne[c] || onex[c] || nearOld[c]) fprintf(g_scCk, "      %-24s equal %lld, unequal %lld, shown 1x today %lld, unequal beside art not in the list %lld\n", kStcName[c], eq[c], ne[c], onex[c], nearOld[c]);
 	if (tile0) fprintf(g_scCk, "      unequal shadow over a tile's index-0 pixel (today keeps no ground mark there): %lld\n", tile0);
-	for (int k = 0; k < nsets; k++) for (int j = k + 1; j < nsets; j++) if (sets[j].ne > sets[k].ne) { sc_setn t = sets[k]; sets[k] = sets[j]; sets[j] = t; }
-	for (int k = 0; k < nsets && k < 8; k++) fprintf(g_scCk, "      unequal from set %s: %lld\n", sets[k].name, sets[k].ne);
+	for (int k = 0; k < nsets; k++) for (int j = k + 1; j < nsets; j++) if (sets[j].eq + sets[j].ne > sets[k].eq + sets[k].ne) { sc_setn t = sets[k]; sets[k] = sets[j]; sets[j] = t; }
+	if (cellsNe) fprintf(g_scCk, "      unequal from set (cells): %lld\n", cellsNe);
+	for (int k = 0; k < nsets; k++) fprintf(g_scCk, "      set %s: equal %lld, unequal %lld\n", sets[k].name, sets[k].eq, sets[k].ne);
 	for (int k = 0; k < ns; k++) fputs(samp[k], g_scCk);
 }
 
