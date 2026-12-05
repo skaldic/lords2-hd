@@ -1164,7 +1164,7 @@ TEST(high_ground_arrow_flies_with_the_damage_scaled_then_put_back)
 }
 TEST(high_ground_archers_pick_the_hill_in_reach)
 {
-	g_highGround = TRUE; g_hgValid = TRUE;
+	g_highGround = TRUE; g_hgValid = TRUE; g_aiLevel = 2;
 	memset(g_hgCell, 0, sizeof g_hgCell);
 	for (int y = 8; y <= 12; y++) for (int x = 33; x <= 35; x++) g_hgCell[y * 80 + x] = 100;   // a rise east of 30,10
 	g_hgCell[10 * 80 + 34] = 150;                              // its top
@@ -1198,13 +1198,17 @@ TEST(high_ground_archers_pick_the_hill_in_reach)
 }
 TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
 {
-	g_highGround = TRUE; g_hgValid = TRUE; g_blog = 0;
+	g_highGround = TRUE; g_hgValid = TRUE; g_aiLevel = 2; g_blog = 0;
 	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	for (int i = 1; i <= 4; i++) t_unit(i, 2, 20 + i, 40, 1);       // the computer's army about 22,40
 	for (int i = 5; i <= 8; i++) { t_unit(i, 1, 60, 36 + i, 2); FIG(i)[0x13] = 1; }   // the enemy about 60,42: the player's units
 	for (int y = 39; y <= 41; y++) for (int x = 13; x <= 15; x++) g_hgCell[y * 80 + x] = 200;   // a hill behind it
 	for (int y = 39; y <= 41; y++) for (int x = 31; x <= 33; x++) g_hgCell[y * 80 + x] = 300;   // a higher one 10 cells towards the enemy
 	int px, py, ex, ey;
+	g_aiLevel = 1;
+	CHECK(!ai_side_position(2, &px, &py, &ex, &ey));                 // Hard: no hills (Legendary's own, the user's rule)
+	CHECK_EQ(g_aiPosSet[2], 0);
+	g_aiLevel = 2;
 	REQUIRE(ai_side_position(2, &px, &py, &ex, &ey));
 	CHECK_EQ(px, 14); CHECK_EQ(py, 40);                              // not the one in front: that would be marching at the enemy
 	CHECK_EQ(ex, 60);
@@ -1214,12 +1218,12 @@ TEST(high_ground_side_picks_the_hill_behind_not_towards_the_enemy)
 	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	CHECK(!ai_side_position(2, &px, &py, &ex, &ey));                 // flat: no hill worth it
 	CHECK_EQ(g_aiPosSet[2], 2);
-	g_highGround = FALSE; g_hgValid = FALSE; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
+	g_highGround = FALSE; g_hgValid = FALSE; g_aiLevel = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
 }
 TEST(high_ground_side_takes_open_ground_not_the_wood_beside_it)
 {
-	g_highGround = TRUE; g_hgValid = TRUE; g_blog = 0;
+	g_highGround = TRUE; g_hgValid = TRUE; g_aiLevel = 2; g_blog = 0;
 	memset(g_hgCell, 0, sizeof g_hgCell); memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
 	for (int i = 1; i <= 4; i++) t_unit(i, 2, 20 + i, 40, 1);       // the computer's army about 22,40
 	for (int i = 5; i <= 8; i++) { t_unit(i, 1, 60, 36 + i, 2); FIG(i)[0x13] = 1; }   // the player's, about 60,42
@@ -1246,6 +1250,6 @@ TEST(high_ground_side_takes_open_ground_not_the_wood_beside_it)
 	CHECK_EQ(x, 32); CHECK_EQ(y, 41);                                // the line's place in the wood: its edge
 	x = 52; y = 12;
 	CHECK(!ai_reach_near(&x, &y, 1));
-	g_highGround = FALSE; g_hgValid = FALSE; memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
+	g_highGround = FALSE; g_hgValid = FALSE; g_aiLevel = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
 	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
 }

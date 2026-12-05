@@ -13603,7 +13603,7 @@ static int ai_fire_release(int g)
 	return n;
 }
 
-// High ground for the computer's archers (Hard and Legendary, with the high ground rule on and the ground built):
+// High ground for the computer's archers (Legendary only, with the high ground rule on and the ground built):
 // from the point x,y it picked, the open cell within AI_HIGH_R that stands highest (the nearer the better), keeping
 // within r of px,py (an enemy to reach, or its own melee to stay behind); it moves there only for AI_HIGH_GAIN or
 // more, and never closer to the enemy at ex,ey than x,y (the archers stay behind their melee, out of the enemy's
@@ -13613,7 +13613,7 @@ static int ai_fire_release(int g)
 #define AI_HIGH_GAIN (HG_STEP / 2)
 static int ai_high_spot(int *x, int *y, int px, int py, int r, int ex, int ey)
 {
-	if (!g_highGround || !g_hgValid) return 0;
+	if (!g_highGround || !g_hgValid || g_aiLevel < 2) return 0;   // (Legendary's own: the user's rule)
 	int cx = max(1, min(78, *x)), cy = max(1, min(78, *y)), bx = cx, by = cy;
 	float base = g_hgCell[cy * 80 + cx], best = -1e9f;
 	int far0 = cheb(cx, cy, ex, ey);
@@ -13958,7 +13958,7 @@ static void ai_rescue_wake(int a)
 	if (n && (h = ai_rescuer(a, n, ex, ey)) != 0 && GRP_S(h, 0x1c) < 199) GRP_S(h, 0x1c) = 199;
 }
 
-// The side's position in defence (Hard and Legendary, with the high ground rule on and the ground built): the open
+// The side's position in defence (Legendary only, with the high ground rule on and the ground built): the open
 // high ground near its army, taken as a proper army would, its archers on top and its melee in a line in front, between
 // them and the enemy. Picked from the army's centre: within AI_POS_R cells, no more than AI_POS_FORWARD closer to the
 // enemy's centre, the highest (over a 3 x 3 top, the nearer the better), and only if it stands AI_HIGH_GAIN above where
@@ -14039,7 +14039,7 @@ static BOOL ai_reach_near(int *x, int *y, int r)
 static BOOL ai_side_position(int side, int *px, int *py, int *ex, int *ey)
 {
 	int ax, ay;
-	if (!g_highGround || !g_hgValid || side < 1 || side >= AI_SIDES || !ai_centre(side, FALSE, &ax, &ay) || !ai_centre(side, TRUE, ex, ey)) return FALSE;
+	if (!g_highGround || !g_hgValid || g_aiLevel < 2 || side < 1 || side >= AI_SIDES || !ai_centre(side, FALSE, &ax, &ay) || !ai_centre(side, TRUE, ex, ey)) return FALSE;
 	if (g_aiPosSet[side] && (cheb(*ex, *ey, g_aiPos[side][2], g_aiPos[side][3]) <= AI_POS_KEEP || cheb(ax, ay, *ex, *ey) <= AI_POS_R + 6)) {   // (no new hill with the enemy close)
 		*px = g_aiPos[side][0]; *py = g_aiPos[side][1];
 		return g_aiPosSet[side] == 1;
@@ -14153,7 +14153,7 @@ static void ai_melee_think(int g)
 		int left = cheb(GRP_S(g, 0x1e), GRP_S(g, 0x20), GRP_S(g, 0x22), GRP_S(g, 0x24));
 		BOOL walking = left > AI_LEG_LEFT && ai_group_walking(g);
 		BOOL stuck = FALSE;
-		if (!walking && left > AI_LEG_LEFT && g_highGround && g_hgValid) {
+		if (!walking && left > AI_LEG_LEFT && g_highGround && g_hgValid && g_aiLevel >= 2) {
 			// (with the high ground rule, after holding a hill) Stuck short of its point, in a wood or across water:
 			// its units couldn't get there, and the next point, as close to it, was never sent (ai_order: already
 			// going there), so the side's whole line waited for it. It goes to the nearest cell the side can reach.
