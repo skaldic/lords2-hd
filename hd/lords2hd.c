@@ -4545,7 +4545,7 @@ static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" }
 // many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
 #define LSIEGE_FACTOR 2   // the default (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
 static int g_lsiegeSet = LSIEGE_FACTOR; static BOOL g_lsiegeOk;   // (g_lsiegeOk: its hooks went in)
-static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x, Off
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x the garrison, Any army
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -5371,7 +5371,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
-	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx", g_lsiegeSet); else snprintf(v, n, "Off"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5429,8 +5429,8 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "More figures",
-	"Legendary sieges",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
+	"Legendary sieges need",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -11606,8 +11606,8 @@ static void menu_scroll_draw(void)
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
-		ctext("Controls and More figures: next battle; rest at once", x0, y0 + 200, MS_W, small, ink);
-		ctext("Speed keys and More figures in single player only", x0, y0 + 214, MS_W, small, ink);
+		ctext("Controls and soldiers: next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
+		ctext("Speed keys and soldiers in single player only", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_MOVEMENT) {
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -18597,7 +18597,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
-	case M_MOREFIG: snprintf(v, n, "%s", menu18_onoff(g_moreFigures)); *restart = g_moreFigures && !o_mf_tiers; break;   // (from the next battle)
+	case M_MOREFIG: snprintf(v, n, "%s", g_moreFigures ? "More" : "Original"); *restart = g_moreFigures && !o_mf_tiers; break;   // (from the next battle)
 	default: if (n > 0) v[0] = 0; break;
 	}
 }
@@ -20432,7 +20432,7 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 }
 
 // Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
-// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges) times the castle's garrison in
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges need) times the castle's garrison in
 // men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
@@ -20784,7 +20784,7 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 }
 
 // ---------------------------------------------------------------------------------------------
-// More figures ([Game] MoreFigures=1, also F9 > Battle screen; 0, the default, installs nothing). A prototype, single player only.
+// More figures ([Game] MoreFigures=1, also F9 > Battle screen > Soldiers in big battles; 0, the default, installs nothing). A prototype, single player only.
 // A battle has 80 figure slots for both armies. The game picks a step from the total men and fights with 4, 8, 16,
 // 32, 64... men per figure (0x004d9658), so one man over a limit halves the figures (2432 men: about 76, 2433: about
 // 39). This picks a value between the last step's and this step's: the smallest whose figures, counted as the game

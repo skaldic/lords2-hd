@@ -272,7 +272,7 @@ Legendary plays like Hard, and also:
   swordsmen are strong against pikemen and maces against knights, and knights and swordsmen cut down the
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
 - on the campaign map, a computer lord besieges a castle only with twice the men inside it (F9 → Battles →
-  Legendary sieges: 2x, 3x or Off), or a full army (1500) when that is more; too weak, its army goes for another county or back home.
+  Legendary sieges need: 2x the garrison, 3x, or Any army), or a full army (1500) when that is more; too weak, its army goes for another county or back home.
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
@@ -409,7 +409,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
-| Battles | Legendary sieges | 2x, 3x, Off | 2x | `LegendarySieges` |
+| Battles | Legendary sieges need | 2x the garrison, 3x the garrison, Any army (original) | 2x the garrison | `LegendarySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
 | Battles | Group cohesion | On, Off | On | `GroupMoveFix` |
 | Battles | Improved engagement | On, Off | On | `EngageFix` |
@@ -422,7 +422,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
 | Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
-| Battle screen | More figures | Off, On (a prototype: from the next battle) | Off | `MoreFigures` |
+| Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
 | Movement | Group lanes | On, Off | Off | `GroupLanes` |

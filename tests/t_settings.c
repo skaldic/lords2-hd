@@ -984,16 +984,16 @@ TEST(f10_restart_marks)
 	o_mopup = NULL;                             // Mop-Up archers was off at start-up: its hook isn't in
 	menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_MUARCH); menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(!rs);   // off again: nothing to wait for
-	g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x")); CHECK(rs);   // its hooks failed
-	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(!rs);
+	g_lsiegeOk = FALSE; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "2x the garrison")); CHECK(rs);   // its hooks failed
+	g_lsiegeSet = 0; menu_value(M_LSIEGE, v, sizeof v, &rs); CHECK(!strcmp(v, "Any army (original)")); CHECK(!rs);
 	g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeOk = lsOk;
 	void (__cdecl *mfWas)(void) = o_mf_tiers;   // More figures off at start-up: its hooks aren't in, so a restart
 	o_mf_tiers = NULL;
-	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(rs);
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "More")); CHECK(rs);
 	CHECK_EQ(GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath), 1);
 	o_mf_tiers = (void (__cdecl *)(void))1;     // on at start-up: from the next battle, nothing to wait for
 	menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!rs);
-	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(!rs);
+	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "Original")); CHECK(!rs);
 	o_mf_tiers = mfWas;
 	o_route_search = NULL; menu_value(M_ASTAR, v, sizeof v, &rs); CHECK(rs);
 	o_mover = NULL; menu_value(M_CATSTOP, v, sizeof v, &rs); CHECK(rs);
