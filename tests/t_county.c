@@ -2,7 +2,7 @@
  * counties in fake game memory. Our own code. Included by tests.c (after t_settings.c: its helpers).
  *
  * County record C(c, off) = 0x53f9b0 + c * 0x300 (CO_CTY): +5 owner, +0x0c happiness, +0x24 people, +0x70 the town's
- * cell record, +0x178 grain eaten this season, +0x1bc garrison army, +0x1c0 castle, +0x1ff..+0x203 fields, +0x224 grain,
+ * cell record, +0x178 grain eaten this season, +0x22c the season's change in it, +0x1bc garrison army, +0x1c0 castle, +0x1ff..+0x203 fields, +0x224 grain,
  * +0x250 herd. The local player: 0x57c8cc. The views only read these: the tests check what they show and that other
  * lords' counties never show. */
 
@@ -86,6 +86,11 @@ TEST(county_views_read_your_own_counties_only)
 	CHECK_EQ(r.fallow, 1); CHECK_EQ(r.cattle, 2); CHECK_EQ(r.wheat, 3); CHECK_EQ(r.barren, 4); CHECK_EQ(r.fields, 10);
 	CHECK_EQ(r.garrison, 150);
 	CHECK(!strcmp(r.name, "County 1"));
+	CO_I(1, 0x22c) = -400;                     // the side panel's change loses more than they eat (sowing): it counts
+	co_read(1, &r); CHECK_EQ(r.net, -400); CHECK_EQ(r.food, 2);
+	CO_I(1, 0x22c) = 600;                      // a harvest: what they eat counts
+	co_read(1, &r); CHECK_EQ(r.food, 4);
+	CO_I(1, 0x22c) = 0;
 	co_read(2, &r); CHECK_EQ(r.garrison, -1);  // no castle
 	co_read(4, &r); CHECK_EQ(r.garrison, 0);   // the army in its castle isn't yours: none of its men counted
 	co_row rows[64];

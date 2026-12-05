@@ -22970,9 +22970,9 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 // County record C(c, off) = 0x53f9b0 + c * 0x300: +5 owner, +0x0c happiness (0..100), +0x24 people, +0x70 the town's
 // cell record, +0x178 the grain eaten this season at the ration (FUN_0044df5f; never more than the store; taken at the
 // season's end, FUN_0044c8ae), +0x1bc the garrison army, +0x1c0 the castle (0 none), +0x1ff fallow, +0x200 cattle,
-// +0x201 wheat and +0x203 barren fields (FUN_00469b8d), +0x224 grain, +0x250 the herd. An army's men: 0x52f218 + a * 0x1a4.
+// +0x201 wheat and +0x203 barren fields (FUN_00469b8d), +0x224 grain, +0x22c this season's change in it (the side panel's figure), +0x250 the herd. An army's men: 0x52f218 + a * 0x1a4.
 #define CO_CTY(c, off) (0x0053f9b0 + (c) * 0x300 + (off))
-typedef struct { int c, people, happy, grain, eat, food, herd, wheat, cattle, fallow, barren, fields, garrison; char name[32]; } co_row;
+typedef struct { int c, people, happy, grain, eat, net, food, herd, wheat, cattle, fallow, barren, fields, garrison; char name[32]; } co_row;
 static volatile LONG g_coLedgerUp;   // the ledger is open (L)
 static int g_coSort = 1, g_coSortDesc = 1;   // its column (0 name, 1 people, 2 happiness, 3 food, 4 fields, 5 herd, 6 garrison)
 static BOOL g_coEatUp, g_coEatRUp;   // (game thread) the release of a click the ledger took
@@ -23033,7 +23033,8 @@ static void co_read(int c, co_row *r)
 	r->happy = *(signed char *)CO_CTY(c, 0x0c);
 	r->grain = *(int *)CO_CTY(c, 0x224);
 	r->eat = *(int *)CO_CTY(c, 0x178);
-	r->food = co_food_seasons(r->grain, r->eat);
+	r->net = *(int *)CO_CTY(c, 0x22c);   // the side panel's figure beside the grain: this season's change, sowing and harvest in it (FUN_0044d374)
+	r->food = co_food_seasons(r->grain, r->net < -r->eat ? -r->net : r->eat);
 	r->herd = *(int *)CO_CTY(c, 0x250);
 	r->fallow = *(BYTE *)CO_CTY(c, 0x1ff);
 	r->cattle = *(BYTE *)CO_CTY(c, 0x200);
@@ -23312,7 +23313,7 @@ static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
 	snprintf(t[0], 64, "%s", r.name);
 	snprintf(t[1], 64, "People %d    Happiness %d", r.people, r.happy);
 	if (r.food < 0) snprintf(t[2], 64, "Grain %d (none eaten: the herd feeds them)", r.grain);
-	else snprintf(t[2], 64, "Grain %d: %s season%s at this ration", r.grain, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
+	else snprintf(t[2], 64, "Grain %d (%+d a season): %s season%s", r.grain, r.net, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
 	snprintf(t[3], 64, "Herd %d", r.herd);
 	snprintf(t[4], 64, "Fields %d: %d wheat, %d cattle, %d fallow, %d barren", r.fields, r.wheat, r.cattle, r.fallow, r.barren);
 	if (r.garrison < 0) snprintf(t[5], 64, "No castle");
