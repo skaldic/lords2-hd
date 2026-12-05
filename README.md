@@ -419,6 +419,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
+| Battle screen | More figures | Off, On (a prototype: from the next battle) | Off | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
 | Movement | Group speed | On, Off | On | `GroupSpeed` |
 | Movement | Waits after chokes | On, Off | On | `ChokeWait` |

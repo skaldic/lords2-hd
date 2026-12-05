@@ -5174,13 +5174,13 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
 	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
-	// and M_BSKEYS to M_MUARCH: the 1.8.0 battle settings (menu18_*); M_JEN_DESIGN + kind;
+	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
 static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LAST) || (i >= M_JEN_COST && i <= M_JEN_COST_LAST); }
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
@@ -5218,7 +5218,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
 	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
@@ -5313,7 +5313,7 @@ static BOOL menu_tab_shown(int tab) // the open panel's
 	return g_menuMods ? tab >= MODS_TAB0 : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
-static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MUARCH); }   // (1.8.0's)
+static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
@@ -5423,7 +5423,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
-	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
+	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers", "More figures",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -11597,9 +11597,9 @@ static void menu_scroll_draw(void)
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_BSCREEN) { // under its 5 rows (the last ends at y0 + 147)
-		ctext("Battle controls from the next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
-		ctext("Battle speed keys in single player only", x0, y0 + 214, MS_W, small, ink);
+	if (g_menuTab == TAB_BSCREEN) { // under its 6 rows (the last ends at y0 + 162)
+		ctext("Controls and More figures: next battle; rest at once", x0, y0 + 200, MS_W, small, ink);
+		ctext("Speed keys and More figures in single player only", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_MOVEMENT) {
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -18322,6 +18322,8 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
 // off then) says "(restart to apply)" when turned on.
+static BOOL g_moreFigures;                 // (More figures, below)
+static void (__cdecl *o_mf_tiers)(void);
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
 static void menu18_value(int i, char *v, int n, BOOL *restart)
 {
@@ -18337,6 +18339,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 	case M_CHOKE: snprintf(v, n, "%s", menu18_onoff(g_fixChokeWait)); *restart = g_fixChokeWait && !o_mover; break;
 	case M_CATSTOP: snprintf(v, n, "%s", menu18_onoff(g_fixCatStop)); *restart = g_fixCatStop && !o_mover; break;
 	case M_MUARCH: snprintf(v, n, "%s", menu18_onoff(g_fixMopUpArchers)); *restart = g_fixMopUpArchers && !o_mopup; break;
+	case M_MOREFIG: snprintf(v, n, "%s", menu18_onoff(g_moreFigures)); *restart = g_moreFigures && !o_mf_tiers; break;   // (from the next battle)
 	default: if (n > 0) v[0] = 0; break;
 	}
 }
@@ -18356,6 +18359,7 @@ static void menu18_change(int i)
 	case M_CHOKE: g_fixChokeWait = !g_fixChokeWait; ini_set("Game", "ChokeWait", g_fixChokeWait); break;
 	case M_CATSTOP: g_fixCatStop = !g_fixCatStop; ini_set("Game", "CatapultStop", g_fixCatStop); break;
 	case M_MUARCH: g_fixMopUpArchers = !g_fixMopUpArchers; ini_set("Game", "MopUpArchers", g_fixMopUpArchers); break;
+	case M_MOREFIG: g_moreFigures = !g_moreFigures; ini_set("Game", "MoreFigures", g_moreFigures); break;
 	}
 }
 
@@ -20343,7 +20347,7 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 }
 
 // ---------------------------------------------------------------------------------------------
-// More figures ([Game] MoreFigures=1; 0, the default, installs nothing). A prototype, single player only.
+// More figures ([Game] MoreFigures=1, also F9 > Battle screen; 0, the default, installs nothing). A prototype, single player only.
 // A battle has 80 figure slots for both armies. The game picks a step from the total men and fights with 4, 8, 16,
 // 32, 64... men per figure (0x004d9658), so one man over a limit halves the figures (2432 men: about 76, 2433: about
 // 39). This picks a value between the last step's and this step's: the smallest whose figures, counted as the game
@@ -20420,7 +20424,7 @@ static void mf_choose(const MfArmy a[2], int prev, int orig, MfPlan *p)   // pre
 
 #define MF_ARMY(side) (*(const int *)((side) ? 0x00568218 : 0x00568210))   // the attacker's record, the defender's
 static BYTE *mf_rec(int army) { return (BYTE *)(0x0052f0b0 + army * 0x1a4); }   // +0 owner, +0x168 men, +0x16c each type
-static BOOL mf_on(void) { return fix_on(g_moreFigures) && g_mfPlan.value < g_mfPlan.orig; }
+static BOOL mf_on(void) { return fix_on(TRUE) && g_mfPlan.value < g_mfPlan.orig; }   // (the plan is made at a battle's build, and only with the switch on: a change in F9 counts from the next battle)
 static int mf_side(int fig)   // a figure's army: 0 the attacker's, 1 the defender's, -1 neither
 {
 	for (int s = 0; s < 2; s++) if (FIG(fig)[0x2c] && FIG(fig)[0x2c] == mf_rec(MF_ARMY(s))[0]) return s;
