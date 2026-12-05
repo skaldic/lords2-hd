@@ -4541,6 +4541,11 @@ static BOOL g_bfSet[BF_COUNT], g_bfOk[BF_COUNT];
 static int g_aiLevelSet;
 static BOOL g_aiOk;
 static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" };
+// Legendary sieges ([Game] LegendarySieges, F9 Battles): on Legendary a computer army besieges a castle only with this
+// many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
+#define LSIEGE_FACTOR 2   // the default (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static int g_lsiegeSet = LSIEGE_FACTOR; static BOOL g_lsiegeOk;   // (g_lsiegeOk: its hooks went in)
+static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x, Off
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -5174,7 +5179,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, M_LSIEGE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5217,8 +5222,8 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
 	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
-	{ M_AI, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, M_MINIPOP, -1 },
-	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, -1 },
+	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
+	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, -1 },
 	{ M_ASTAR, M_GSPEED, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
@@ -5366,6 +5371,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
+	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx", g_lsiegeSet); else snprintf(v, n, "Off"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5424,6 +5430,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Waits after chokes", "Catapult stop", "Mop-Up archers",
+	"Legendary sieges",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5512,6 +5519,7 @@ static void resound_sample(void)
 		break;
 	}
 	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "LegendarySieges", g_lsiegeSet); break;
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -20167,8 +20175,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 }
 
 // Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
-// starts a siege only with at least LSIEGE_FACTOR (2) times the castle's garrison in men, or a full army (the game's
-// army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Legendary sieges) times the castle's garrison in
+// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
 // - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
@@ -20182,8 +20190,6 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 // +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
 // +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
 // building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
-#define LSIEGE_FACTOR 2   // (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
-static BOOL g_lsiegeOk;   // its hooks went in
 static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
 typedef void (__cdecl *army_county_fn)(int, unsigned);
 typedef int (__cdecl *player_county_fn)(unsigned, int);
@@ -20203,10 +20209,10 @@ static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsi
 #define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
 #define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
 static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
-static BOOL lsiege_on(void) { return g_lsiegeOk && fix_on(g_aiLevelSet == 2); }
+static BOOL lsiege_on(void) { return g_lsiegeOk && g_lsiegeSet && fix_on(g_aiLevelSet == 2); }
 static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
 {
-	long long need = (long long)LSIEGE_FACTOR * (garrisonMen > 0 ? garrisonMen : 0);
+	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
 	DWORD lim = army_limit();
 	if (lim > 0 && need > (long long)lim) need = lim;
 	return (int)need;
@@ -20544,7 +20550,10 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
 		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
 		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
-	logf_("legendary sieges (%dx the garrison) %s", LSIEGE_FACTOR, g_lsiegeOk ? "ready" : "hooks failed: off");
+	int ls = GetPrivateProfileIntA("Game", "LegendarySieges", 2, g_iniPath);   // (2 = LSIEGE_FACTOR)
+	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
+	if (g_lsiegeSet) logf_("legendary sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
+	else logf_("legendary sieges off");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;

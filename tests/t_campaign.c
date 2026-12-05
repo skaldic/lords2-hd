@@ -174,7 +174,7 @@ TEST(siege_reinforcements_turned_away)
 	CHECK_EQ(t_calls, 4);
 }
 
-/* ================================ Legendary sieges: twice the garrison (LSIEGE_FACTOR) */
+/* ================================ Legendary sieges: twice the garrison (LSIEGE_FACTOR; F9 Battles: 2x, 3x, Off) */
 
 /* 10 counties along a line (centre cell x = +0x6c). Lord 1 is human, lords 2 and 3 the computer; every lord is at war
  * with every other and borders everything. County 2 (x 10): lord 2's home. County 4 (x 12): lord 1's royal castle,
@@ -207,7 +207,7 @@ static void t_s3(void)
 	ARMY_B(9, 0x0052f0b0) = 2; T_MEN(9) = 1000; ARMY_B(9, 0x0052f0c0) = 2;
 	g_atWar = t_s3_war; g_bordersOwn = t_s3_borders; g_cellDist = t_s3_dist; g_walkCentre = t_s3_centre;
 	o_siege_start = t_s3_start; o_ai_walk = t_s3_walk; o_ai_target = t_s3_target; o_ai_roam = t_s3_roam; o_ai_campaign = t_s3_campaign;
-	g_lsiegeOk = TRUE; g_aiLevelSet = 2; g_lsiegeArmy = 0;
+	g_lsiegeOk = TRUE; g_aiLevelSet = 2; g_lsiegeSet = LSIEGE_FACTOR; g_lsiegeArmy = 0;
 	t_s3Walk[0] = t_s3Walk[1] = 0;
 }
 TEST(lsiege_men_needed)
@@ -242,10 +242,26 @@ TEST(lsiege_too_weak_only_for_the_computer_on_legendary)
 	g_aiLevelSet = 0; CHECK(!lsiege_weak(9, 4)); // Normal
 	g_aiLevelSet = 2; MP_SESSION = 1; CHECK(!lsiege_weak(9, 4)); MP_SESSION = 0;
 	g_lsiegeOk = FALSE; CHECK(!lsiege_weak(9, 4)); g_lsiegeOk = TRUE;
+	g_lsiegeSet = 0; CHECK(!lsiege_weak(9, 4)); T_MEN(9) = 10; CHECK(!lsiege_weak(9, 6)); T_MEN(9) = 1000;   // F9: Off
+	g_lsiegeSet = LSIEGE_FACTOR;
 	ARMY_B(7, 0x0052f24a) = 11; CHECK(!lsiege_weak(9, 4)); ARMY_B(7, 0x0052f24a) = 0;   // already besieged: no siege starts
 	COUNTY_B(4, 0x0053fb73) = 1; CHECK(!lsiege_weak(9, 4));                            // a new castle being built
 	COUNTY_B(4, 0x0053fb71) = 3; CHECK(lsiege_weak(9, 4));                             // (an old one stands)
 	COUNTY_GARRISON(4) = 0; CHECK(!lsiege_weak(9, 4));                                 // nobody in it
+}
+TEST(lsiege_three_times_from_f9)
+{
+	t_s3();
+	g_lsiegeSet = 3;
+	CHECK_EQ(lsiege_need(100), 300);
+	CHECK_EQ(lsiege_need(400), 1200);
+	CHECK_EQ(lsiege_need(600), 1500);   // 1800: a full army
+	T_MEN(9) = 299; CHECK(lsiege_weak(9, 6));
+	T_MEN(9) = 300; CHECK(!lsiege_weak(9, 6));
+	T_MEN(9) = 1499; CHECK(lsiege_weak(9, 4));
+	T_MEN(9) = 1500; CHECK(!lsiege_weak(9, 4));
+	CHECK_EQ(lsiege_next(2), 3); CHECK_EQ(lsiege_next(3), 0); CHECK_EQ(lsiege_next(0), 2);   // the F9 row: 2x, 3x, Off
+	g_lsiegeSet = LSIEGE_FACTOR;
 }
 TEST(lsiege_start_turns_a_weak_army_away)
 {
