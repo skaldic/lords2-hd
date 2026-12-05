@@ -20167,8 +20167,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 }
 
 // Legendary sieges: on Legendary (Enemy tactics, [Game] BattleAI=2), single player only, a computer lord's army
-// starts a siege only with at least three times the castle's garrison in men, or a full army (the game's army
-// limit, 1500) where three times is more than an army may hold. The garrison is the men of the army in the castle;
+// starts a siege only with at least LSIEGE_FACTOR (2) times the castle's garrison in men, or a full army (the game's
+// army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
 // - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
@@ -20182,8 +20182,9 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 // +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
 // +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
 // building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
-static BOOL g_siege3xOk;   // its hooks went in
-static int g_siege3xArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+#define LSIEGE_FACTOR 2   // (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
+static BOOL g_lsiegeOk;   // its hooks went in
+static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
 typedef void (__cdecl *army_county_fn)(int, unsigned);
 typedef int (__cdecl *player_county_fn)(unsigned, int);
 typedef int (__cdecl *army_fn)(int);
@@ -20202,10 +20203,10 @@ static void (__cdecl *g_walkCentre)(int, unsigned) = (void (__cdecl *)(int, unsi
 #define S3_CTY(c, off)  (*(BYTE *)(0x0053f9b0 + (c) * 0x300 + (off)))
 #define S3_GARRISON(c)  (*(int *)(0x0053fb6c + (c) * 0x300))
 static int counties_n(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
-static BOOL siege3x_on(void) { return g_siege3xOk && fix_on(g_aiLevelSet == 2); }
-static int siege3x_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
+static BOOL lsiege_on(void) { return g_lsiegeOk && fix_on(g_aiLevelSet == 2); }
+static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garrison of garrisonMen
 {
-	long long need = 3LL * (garrisonMen > 0 ? garrisonMen : 0);
+	long long need = (long long)LSIEGE_FACTOR * (garrisonMen > 0 ? garrisonMen : 0);
 	DWORD lim = army_limit();
 	if (lim > 0 && need > (long long)lim) need = lim;
 	return (int)need;
@@ -20218,7 +20219,7 @@ static BOOL computer_army(int a)
 }
 // The garrison's men if a is a computer army and a siege of county c's castle would start (as FUN_004a7ca2 decides:
 // an enemy garrison in it, the skip flag clear, not a new castle being built, nobody besieging it), else -1.
-static int siege3x_garrison(int a, int c)
+static int lsiege_garrison(int a, int c)
 {
 	if (!computer_army(a) || c <= 0 || c > counties_n()) return -1;
 	int g = S3_GARRISON(c), owner = (signed char)S3_ARMY(a, 0);
@@ -20227,19 +20228,19 @@ static int siege3x_garrison(int a, int c)
 	return S3_MEN(g);
 }
 // TRUE: on Legendary, that siege would start with fewer men than needed.
-static BOOL siege3x_weak(int a, int c)
+static BOOL lsiege_weak(int a, int c)
 {
 	int g;
-	return siege3x_on() && (g = siege3x_garrison(a, c)) >= 0 && S3_MEN(a) < siege3x_need(g);
+	return lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g);
 }
 // FUN_004a0649 (player, from county), with the army: the same scores, castles this army is too weak for left out.
-static int siege3x_pick(unsigned player, int from, int army)
+static int lsiege_pick(unsigned player, int from, int army)
 {
 	int best = 0x80, pick = 0, n = counties_n();
 	if (from < 0 || from > n) return 0;
 	for (int c = 1; c <= n; c++) {
 		unsigned own = S3_CTY(c, 5);
-		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || siege3x_weak(army, c)) continue;
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
 		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
 		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
 		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
@@ -20249,7 +20250,7 @@ static int siege3x_pick(unsigned player, int from, int army)
 	}
 	return pick;
 }
-static int siege3x_home(unsigned player, int from)   // the lord's county nearest to county from, or 0
+static int lsiege_home(unsigned player, int from)   // the lord's county nearest to county from, or 0
 {
 	int best = 1 << 30, home = 0, n = counties_n();
 	if (from <= 0 || from > n) return 0;
@@ -20260,7 +20261,7 @@ static int siege3x_home(unsigned player, int from)   // the lord's county neares
 	}
 	return home;
 }
-static void siege3x_log(int a, int c, const char *what, int to)
+static void lsiege_log(int a, int c, const char *what, int to)
 {
 	static BYTE last[0x97][2];   // (the county and what it did, last time this army was turned away: logged once)
 	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
@@ -20268,78 +20269,78 @@ static void siege3x_log(int a, int c, const char *what, int to)
 	int g = S3_GARRISON(c);
 	logf_("legendary sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
 		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
-		siege3x_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
+		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
 }
 // Another county, or home: the army's orders as FUN_004a64ca leaves them.
-static void siege3x_elsewhere(int a, int c)
+static void lsiege_elsewhere(int a, int c)
 {
 	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
 	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
-	int alt = siege3x_pick(owner, from, a);
+	int alt = lsiege_pick(owner, from, a);
 	if (alt && alt != c) {
-		siege3x_log(a, c, "goes for county", alt);
+		lsiege_log(a, c, "goes for county", alt);
 		S3_ARMY(a, 0x151) = (BYTE)alt;
 		o_ai_walk(a, (unsigned)alt);
 		return;
 	}
 	S3_ARMY(a, 0x151) = 0;
 	S3_ARMY(a, 0x150) = 0;
-	int home = siege3x_home(owner, from);
+	int home = lsiege_home(owner, from);
 	if (home) {
-		siege3x_log(a, c, "back to county", home);
+		lsiege_log(a, c, "back to county", home);
 		g_walkCentre(a, (unsigned)home);
 		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
 		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
 	} else {
-		siege3x_log(a, c, "stays, no county of its own", 0);
+		lsiege_log(a, c, "stays, no county of its own", 0);
 		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
 		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
 	}
 }
 static void __cdecl h_siege_start(int army, unsigned county)
 {
-	if (siege3x_weak(army, (int)county)) {
-		siege3x_log(army, (int)county, "no siege, drops the target", 0);
+	if (lsiege_weak(army, (int)county)) {
+		lsiege_log(army, (int)county, "no siege, drops the target", 0);
 		S3_ARMY(army, 0x151) = 0;
 		S3_ARMY(army, 0x1a) = 2;
 		S3_ARMY(army, 0x150) = 1;   // as an army the game turns away at a full castle
 		S3_ARMY(army, 0x14c) = 0;
 		return;
 	}
-	int g = siege3x_garrison(army, (int)county);
+	int g = lsiege_garrison(army, (int)county);
 	if (g >= 0) {   // (a log line only, at every level: the computer's sieges, to compare the levels)
 		static int lastArmy, lastCounty;
 		if (army != lastArmy || (int)county != lastCounty)
 			logf_("computer siege: army %d (lord %d, %d men) besieges county %d's castle (garrison %d, %s %d)", army,
-				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, siege3x_on() ? "needs" : "Legendary would need", siege3x_need(g));
+				(signed char)S3_ARMY(army, 0), S3_MEN(army), (int)county, g, lsiege_on() ? "needs" : "Legendary would need", lsiege_need(g));
 		lastArmy = army; lastCounty = (int)county;
 	}
 	o_siege_start(army, county);
 }
 static void __cdecl h_ai_walk(int army, unsigned county)
 {
-	if (siege3x_weak(army, (int)county)) { siege3x_elsewhere(army, (int)county); return; }
+	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
 	o_ai_walk(army, county);
 }
 static int __cdecl h_ai_target(unsigned player, int from)
 {
-	if (g_siege3xArmy && siege3x_on() && computer_army(g_siege3xArmy)) return siege3x_pick(player, from, g_siege3xArmy);
+	if (g_lsiegeArmy && lsiege_on() && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
 	return o_ai_target(player, from);
 }
 static int __cdecl h_ai_roam(int army)
 {
-	int was = g_siege3xArmy;
-	g_siege3xArmy = army;
+	int was = g_lsiegeArmy;
+	g_lsiegeArmy = army;
 	int r = o_ai_roam(army);
-	g_siege3xArmy = was;
+	g_lsiegeArmy = was;
 	return r;
 }
 static void __cdecl h_ai_campaign(int player, int army)
 {
 	o_ai_campaign(player, army);
-	if (army > 0 && army < 0x97 && siege3x_weak(army, S3_ARMY(army, 0x151))) {
+	if (army > 0 && army < 0x97 && lsiege_weak(army, S3_ARMY(army, 0x151))) {
 		S3_ARMY(army, 0x1a) = 2;   // (not chasing an army there either: it picks its own target)
-		siege3x_elsewhere(army, S3_ARMY(army, 0x151));
+		lsiege_elsewhere(army, S3_ARMY(army, 0x151));
 	}
 }
 
@@ -20538,12 +20539,12 @@ static void install_game_fixes(void)
 	// game's own functions.
 	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
 		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
-	g_siege3xOk = hook_code((BYTE *)0x004a7ca2, kStep08, sizeof kStep08, h_siege_start, &o_siege_start) &&
+	g_lsiegeOk = hook_code((BYTE *)0x004a7ca2, kStep08, sizeof kStep08, h_siege_start, &o_siege_start) &&
 		hook_code((BYTE *)0x004a64ca, kNoLocals, sizeof kNoLocals, h_ai_walk, &o_ai_walk) &&
 		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
 		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
 		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
-	logf_("legendary sieges (3x the garrison) %s", g_siege3xOk ? "ready" : "hooks failed: off");
+	logf_("legendary sieges (%dx the garrison) %s", LSIEGE_FACTOR, g_lsiegeOk ? "ready" : "hooks failed: off");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
