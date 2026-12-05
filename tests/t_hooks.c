@@ -105,7 +105,7 @@ TEST(hooks_all_go_in_4_3)
 	CHECK(o_qty_buttons != NULL);                           // Shift/Ctrl clicks on the quantity arrows
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);                    // Jen With a B's Mods on by default: messages kept up
 	CHECK(g_rationHooked && g_jenMods);
-	CHECK(g_lsiegeOk && g_canSiege);                       // Legendary sieges: their five hooks and the garrison fix's
+	CHECK(g_lsiegeOk && g_canSiege);                       // Enemy sieges: their five hooks and the garrison fix's
 	free(log);
 	t_unmap_game();
 }
