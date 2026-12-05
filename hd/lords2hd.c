@@ -8544,8 +8544,9 @@ static BOOL sc_gpu_read(ID3D11Texture2D *t, DWORD *out, int sw, int sh)
 }
 static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *lit)
 {
-	if (!g_scg.pending || src != g_scg.pic || sw != g_scg.w || sh != g_scg.h || g_scg.failed || !g_scCk) return;
+	if (!g_scg.pending) return;
 	g_scg.pending = FALSE;
+	if (src != g_scg.pic || sw != g_scg.w || sh != g_scg.h || g_scg.failed || !g_scCk) return;
 	if (!g_scg.ps) {
 		typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
@@ -9429,6 +9430,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	ab_draw((DWORD *)src, sw, sh, sw / lw, TRUE);
 	shot_save(src, sw, sh);
 	put_picture(dc, &v, src, sw, sh, big ? COLORONCOLOR : HALFTONE);
+	g_scg.pending = FALSE;   // (SceneCheck=2: a snapshot is for this picture only; the buffers are used again)
 	ab_undo((DWORD *)src, sw);
 	ReleaseDC(g_hwnd, dc);
 	return TRUE;
