@@ -8362,7 +8362,7 @@ static const char kTlShader[] =
 "  float2 p = flat(i.w);\n"
 "  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
 "  bool own = pic && mask(p) == 0;\n"
-"  float k = saturate((p.y - A.w) / (24 * A.z));\n"   // the frame's far edge: faded into the ground beyond it over 24 game pixels (no seam)
+"  float k = saturate((p.y - A.w) / (120 * A.z));\n"   // the frame's far edge: faded into the ground beyond it over 24 game pixels (no seam)
 "  if (own && k >= 1) return float4(T.SampleLevel(S, p / A.xy, 0).rgb, 1);\n"
 "  int2 c = int2(floor(i.w / 32)), cc = clamp(c, 0, 79);\n"
 "  float o = max(max(-i.w.x, i.w.x - 2560), max(-i.w.y, i.w.y - 2560));\n"   // past the field's edge: its edge cells carried on, into a haze
