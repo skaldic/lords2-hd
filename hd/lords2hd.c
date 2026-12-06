@@ -8794,16 +8794,23 @@ static void sc_rec_publish(void)
 // the next opcode, lands one pixel past the run. A run after it writes over it; a skip (0) leaves it as index 0, and at
 // a row's end it is the next row's first opcode byte. The strays a stamp leaves, from the frame's own run data.
 typedef struct { short r, c; BYTE v; } sc_stray;
+static long g_scStrayGone;   // stamps whose run data was no longer readable
 static int sc_strays(const sc_job *j, sc_stray *out, int cap)
 {
 	if (j->blit != 3 || !j->rle) return 0;
 	const BYTE *p = j->rle;
+	// (the game's own sprite memory: after the battle it is freed, and a check may still run on the last list;
+	// each page is checked as the decoding reaches it)
+	uintptr_t okEnd = 0;
+#define SC_RD(q, k) do { if ((uintptr_t)(q) + (k) > okEnd) { if (!mem_readable((q), (k))) { g_scStrayGone++; return 0; } okEnd = ((uintptr_t)(q) + (k) + 4095) & ~(uintptr_t)4095; } } while (0)
 	int n = 0;
 	for (int r = 0; r < j->clipT + j->rows && r < j->h; r++) {
 		int col = 0;
 		while (col < j->w) {
+			SC_RD(p, 1);
 			BYTE op = *p;
-			if (!op) { col += p[1]; p += 2; continue; }
+			if (!op) { SC_RD(p, 2); if (!p[1]) return n; col += p[1]; p += 2; continue; }   // (a skip of 0: not run data)
+			SC_RD(p, 1 + op);
 			p += 1 + op;
 			if (op == 3 && r >= j->clipT) {
 				int sc = col + 3;
@@ -8814,6 +8821,7 @@ static int sc_strays(const sc_job *j, sc_stray *out, int cap)
 		}
 	}
 	return n;
+#undef SC_RD
 }
 enum { STC_GROUND, STC_FIGURE, STC_FULL, STC_KEPT, STC_PART, STC_HALO, STC_OTHER, STC_1X, STC_N };
 static const char *const kStcName[STC_N] = { "ground", "troop figure", "shadow, darkened", "shadow, darkened before", "partly shadow", "winter halo", "other stamp", "stamp with no HD art" };
@@ -8838,6 +8846,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	static int said;
 	if (!said) { said = 1; fprintf(g_scCk, "    troops: shadow multipliers b,g,r %d %d %d, winter halo %d\n", g_shMul[0], g_shMul[1], g_shMul[2], g_shHalo); }
 	if (!n) { fprintf(g_scCk, "    troops: no draw call's list yet\n"); return; }
+	if (!IN_BATTLE_NOW()) { fprintf(g_scCk, "    troops: the battle is over: skipped\n"); return; }   // (the game frees the art the list points into)
 	if (gen != g_bindGen) { fprintf(g_scCk, "    troops: the art was loaded again since the list: skipped\n"); return; }
 	if (pv != view) { fprintf(g_scCk, "    troops: the list is of view %ld,%ld, the picture of %ld,%ld: skipped\n", pv % 256, pv / 256, view % 256, view / 256); return; }
 	if (over) { static long skipped; fprintf(g_scCk, "    troops: the list overflowed (%d stamps): skipped, not covered (%ld so far)\n", n, ++skipped); return; }   // (a cut list can't explain its frame)
@@ -8887,6 +8896,12 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	for (int k = L; k < n; k++) { int kd = g_scMine[k].kind; if (kd == BT_TROOP) nTroop++; else if (kd == BT_GROUND) nGround++; else nOther++; }
 	// what is on top at each pixel, by the list (with the blitter's strays, sc_strays)
 	static sc_stray strays[8192];
+	{   // first: is all the game's run data the lists point into still there? (at the battle's end the game frees it)
+		long g0 = g_scStrayGone;
+		for (int k = L; k < n; k++) sc_strays(&g_scMine[k], strays, 8192);
+		for (int k = 0; k < np; k++) sc_strays(&g_scMineP[k], strays, 8192);
+		if (g_scStrayGone != g0) { fprintf(g_scCk, "    troops: the game freed the art the list points into (%ld stamps): skipped, not covered\n", g_scStrayGone - g0); return; }
+	}
 	long long nStray = 0;
 	memset(g_stStray, 0, (size_t)W * H);
 	for (int k = L; k < n; k++) {
@@ -9150,7 +9165,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	if (cellsNe) fprintf(g_scCk, "      unequal from set (cells): %lld\n", cellsNe);
 	for (int k = 0; k < nsets; k++) fprintf(g_scCk, "      set %s: equal %lld, unequal %lld\n", sets[k].name, sets[k].eq, sets[k].ne);
 	for (int k = 0; k < ns; k++) fputs(samp[k], g_scCk);
-	fprintf(g_scCk, "    blitter strays (opcode 3): %lld in the field, %lld shown by the frame (1x today %lld, HD today %lld)\n", nStray, stray1x + strayHd, stray1x, strayHd);
+	fprintf(g_scCk, "    blitter strays (opcode 3): %lld in the field, %lld shown by the frame (1x today %lld, HD today %lld); stamps whose run data was gone: %ld\n", nStray, stray1x + strayHd, stray1x, strayHd, g_scStrayGone);
 	fprintf(g_scCk, "    residual: previous call %lld, text %lld, outside-call stamp %lld (HD equal %lld, unequal %lld, 1x today %lld), unexplained %lld; stale cells: %lld pixels drawn from the earlier tile (compared: equal %lld, unequal %lld), %lld pixels with no record, %lld with the same tile but other HD, %lld of cells the scene cannot draw yet (drawn from the record, not covered); cell blits off the grid %ld\n",
 		rPrev, rText, rOut, oEq, oNe, o1x, rUnex, stalePx, staleEq, staleNe, noRec, hdOther, noCellHd, (long)g_scCellOdd);
 	for (int k = 0; k < nOutSets; k++) fprintf(g_scCk, "      outside-call stamp set %s: %lld pixels\n", outSets[k].name, outSets[k].eq);
@@ -23281,6 +23296,51 @@ static BOOL fig_loop_begins(BOOL opening)
 	return fresh;
 }
 
+// [Debug] SceneFollow=n (test copies only, with Remote=1): every n seconds the battle view is put on the fight, as the
+// minimap's click puts it (FUN_00432443: the view's first cell, then FUN_0047ed34), so whole-battle checks see the
+// melee and not the empty ground the armies marched out of. The fight: the standing figures within 4 cells of an
+// enemy; before anyone is, the middle between the sides' middles.
+static int g_scFollow;
+static DWORD g_scFollowT, g_scFollowStart;
+static void scene_follow(BOOL fresh)
+{
+	DWORD now = GetTickCount();
+	if (fresh) g_scFollowStart = now;
+	if (now - g_scFollowStart < 45000) return;   // (the test's own clicks first: a box drag, an order)
+	if (now - g_scFollowT < (DWORD)g_scFollow * 1000) return;
+	g_scFollowT = now;
+	int ex = 0, ey = 0, en = 0, sx[9] = { 0 }, sy[9] = { 0 }, sn[9] = { 0 };
+	for (int i = 1; i < 0x51; i++) {
+		BYTE *a = FIG(i);
+		int side = a[0x2c];
+		if (!side || side > 8 || a[0x31] == 2) continue;
+		int x = FIG_S(i, 0x20), y = FIG_S(i, 0x22);
+		sx[side] += x; sy[side] += y; sn[side]++;
+		for (int j = 1; j < 0x51; j++) {
+			BYTE *b = FIG(j);
+			if (!b[0x2c] || b[0x2c] == side || b[0x31] == 2) continue;
+			int dx = FIG_S(j, 0x20) - x, dy = FIG_S(j, 0x22) - y;
+			if (dx >= -4 && dx <= 4 && dy >= -4 && dy <= 4) { ex += x; ey += y; en++; break; }
+		}
+	}
+	int cx = 0, cy = 0;
+	if (en) { cx = ex / en; cy = ey / en; }
+	else {
+		int n = 0;
+		for (int k = 1; k < 9; k++) if (sn[k]) { cx += sx[k] / sn[k]; cy += sy[k] / sn[k]; n++; }
+		if (!n) return;
+		cx /= n; cy /= n;
+	}
+	int col = cx - *(BYTE *)0x0043ca29, row = cy - *(BYTE *)0x0043ca44;   // (the centre offsets, as ab_select)
+	if (abs(col - BATTLE_COL) < 3 && abs(row - BATTLE_ROW) < 3) return;
+	BATTLE_COL = col; BATTLE_ROW = row;
+	g_wzJump = 0;
+	((void (__cdecl *)(void))0x0047ed34)();
+	if (g_wzJump == 1) wz_centre_on(g_wzJumpCol, g_wzJumpRow);
+	g_wzJump = -1;
+	*(int *)0x0053e9ac = 2;   // (the full redraw the minimap click's caller asks for, FUN_00431xxx after FUN_004323fe)
+	logf_("scene follow: the fight at %d,%d (%d in reach of an enemy), view %d,%d", cx, cy, en, BATTLE_COL, BATTLE_ROW);
+}
 static void __cdecl h_fig_loop(void)
 {
 	DWORD ret = (DWORD)__builtin_return_address(0);
@@ -23320,6 +23380,7 @@ static void __cdecl h_fig_loop(void)
 			if (g_blog) blog("TEST: side 1's %d soldiers made group %d, ordered to %d,%d", n, g, x, y);
 		}
 	}
+	if (g_scFollow > 0 && g_remote) scene_follow(fresh);
 	LARGE_INTEGER c0, c1;
 	QueryPerformanceCounter(&c0);
 	g_dmFullThisStep = 0;
@@ -24412,6 +24473,7 @@ static void install_game_fixes(void)
 
 	g_battleLog = GetPrivateProfileIntA("Debug", "BattleLog", 0, g_iniPath);
 	g_scLog = GetPrivateProfileIntA("Debug", "SceneLog", 0, g_iniPath);
+	g_scFollow = GetPrivateProfileIntA("Debug", "SceneFollow", 0, g_iniPath);   // (scene_follow: test copies only)
 	g_scCheck = GetPrivateProfileIntA("Debug", "SceneCheck", 0, g_iniPath);   // Stage 1: the scene's ground against the picture (sc_check)   // Stage 0 of the scene renderer (sc_note)
 	if (g_scLog) g_scEv = fopen("lords2hd-scene-events.txt", "w");
 	g_battleSpeed = max(1, min(16, (int)GetPrivateProfileIntA("Debug", "BattleSpeed", 1, g_iniPath)));
