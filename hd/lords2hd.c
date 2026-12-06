@@ -6052,6 +6052,8 @@ static ID3D11ShaderResourceView *bl_gpu(const DWORD *src, int sw, int sh);   // 
 static void bl_gpu_release(void);
 static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *lit);   // [Debug] SceneCheck=2: the scene's ground on the card, read back (test only)
 static void sc_gpu_release(void);
+static void sc2_gpu(const DWORD *src, int sw, int sh);   // [Debug] SceneDraw: Stage 2, the scene on the card (sc2_snap)
+static void sc2_release(void);
 static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw);   // (the zoom on the card)
 static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
 static void tl_gpu_release(void);
@@ -6068,6 +6070,7 @@ static void gpu_teardown(int state)
 	bl_gpu_release();
 	tl_gpu_release();
 	sc_gpu_release();
+	sc2_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -6372,6 +6375,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_PSSetSamplers(g_gpu.ctx, 0, 1, &g_gpu.lin);
 	ID3D11ShaderResourceView *sv = bl_gpu(src, sw, sh);   // the battle picture lit (a source-sized texture), or as uploaded
 	if (src) sc_gpu(src, sw, sh, sv);   // [Debug] SceneCheck=2 (test only): the scene's ground drawn and lit here, read back, against this
+	if (src) sc2_gpu(src, sw, sh);      // [Debug] SceneDraw: Stage 2, the scene built on the card (not shown yet)
 	if (!sv) sv = g_gpu.srcV;
 	sv = tl_gpu(sv, src, sw, sh);   // [Experimental] Battle25DTilt: the battlefield tilted (a source-sized texture), or as it was
 	int mode = g_upscaleCR;
@@ -8653,6 +8657,159 @@ static void sc_gpu(const DWORD *src, int sw, int sh, ID3D11ShaderResourceView *l
 	fprintf(g_scCk, "    GPU light: %lld ground pixels, %lld equal to today's lit picture; unequal by largest difference (1, <4, <16, more): %lld %lld %lld %lld\n",
 		ln, leq, ld[0], ld[1], ld[2], ld[3]);
 }
+// ---- [Debug] SceneDraw: Stage 2, the scene on the card (docs/scene/stage2.md) ----
+// Step 2: the 1x picture (bt_rows_job's: the field 1:1, the bar and the side panel already doubled, the letters and
+// the panel's HD art in it) doubled on the card exactly as bt_double_job doubles it (mix4: 9:3:3:1 between a pixel
+// and its neighbours towards the 2x pixel's corner, edges clamped), into a picture-sized texture. Not shown yet: with
+// SceneCheck=3 it is read back about once a second and compared with today's doubled picture wherever the HD art does
+// not cover it (the 2x picture before the soft shadows and the light). Only with the GPU renderer and the plain
+// doubling (FSR's EASU runs only when the CPU draws).
+static struct {
+	const DWORD *src, *pic; int sw, sh, lw, lh; BOOL pending, check, failed;
+	DWORD *ref, *tmp; BYTE *mask; long long cap;   // the check: today's 2x picture, the read-back, the 1x pixels to compare
+	int texW, texH, sw2, sh2;
+	ID3D11Texture2D *pT, *out, *st; ID3D11ShaderResourceView *pV, *outV; ID3D11RenderTargetView *outR;
+	ID3D11PixelShader *ps; ID3D11Buffer *cb;
+	double tUp, tDraw; int nPic;   // Timing=1
+} g_sc2;
+static void sc2_snap(const DWORD *src, int sw, int sh, BOOL big, int mapW)
+{
+	g_sc2.pending = FALSE;
+	if (!g_scDraw || !big || g_bt.easu || !gpu_drawing() || g_sc2.failed || sw != 2 * g_bt.lw || sh != 2 * g_bt.lh) return;
+	g_sc2.src = src; g_sc2.pic = g_bt.pic; g_sc2.sw = sw; g_sc2.sh = sh; g_sc2.lw = g_bt.lw; g_sc2.lh = g_bt.lh;
+	g_sc2.pending = TRUE;
+	g_sc2.check = FALSE;
+	static DWORD last;
+	DWORD now = GetTickCount();
+	if (g_scCheck < 3 || now - last < 1000) return;
+	last = now;
+	if ((long long)sw * sh > g_sc2.cap) {
+		free(g_sc2.ref); free(g_sc2.tmp); free(g_sc2.mask);
+		g_sc2.ref = malloc((size_t)sw * sh * 4); g_sc2.tmp = malloc((size_t)sw * sh * 4); g_sc2.mask = malloc((size_t)sw * sh / 4);
+		g_sc2.cap = g_sc2.ref && g_sc2.tmp && g_sc2.mask ? (long long)sw * sh : 0;
+		if (!g_sc2.cap) return;
+	}
+	memcpy(g_sc2.ref, src, (size_t)sw * sh * 4);
+	int lw = g_bt.lw, lh = g_bt.lh;
+	memset(g_sc2.mask, 1, (size_t)lw * lh);
+	if (g_bt.btOn)   // the field pixels bt_double_job stamps with HD art: not the doubling's
+		for (int y = 48; y < lh; y++) {
+			int fy = 24 + y - 48, f0 = fy * g_frameW + g_off + PANEL_X - mapW;
+			const BYTE *row = g_bt.copy + fy * g_bt.pitch + g_off + PANEL_X - mapW;
+			for (int x = 0; x < mapW; x++) if (BT_STAMPED(f0 + x, row[x], x, y)) g_sc2.mask[y * lw + x] = 0;
+		}
+	g_sc2.check = TRUE;
+}
+static const char kSc2Shader[] =
+"Texture2D<uint> P : register(t0);\n"   // the 1x picture, 0x00RRGGBB
+"cbuffer S : register(b1) { int4 D; };\n" // D: the 1x picture's width and height
+"uint3 ch(uint v) { return uint3((v >> 16) & 255, (v >> 8) & 255, v & 255); }\n"
+"float4 dbl(float4 pos : SV_Position) : SV_Target {\n"
+"  int X = int(pos.x), Y = int(pos.y), x = X >> 1, y = Y >> 1;\n"
+"  int nx = (X & 1) ? min(x + 1, D.x - 1) : max(x - 1, 0), ny = (Y & 1) ? min(y + 1, D.y - 1) : max(y - 1, 0);\n"
+"  uint3 a = ch(P.Load(int3(x, y, 0))), b = ch(P.Load(int3(nx, y, 0))), c = ch(P.Load(int3(x, ny, 0))), d = ch(P.Load(int3(nx, ny, 0)));\n"
+"  return float4(float3((a * 9 + (b + c) * 3 + d) >> 4) / 255.0, 1); }\n";
+static void sc2_release(void)
+{
+	REL(g_sc2.pV); REL(g_sc2.pT); REL(g_sc2.outR); REL(g_sc2.outV); REL(g_sc2.out); REL(g_sc2.st); REL(g_sc2.ps); REL(g_sc2.cb);
+	g_sc2.texW = g_sc2.texH = g_sc2.sw2 = g_sc2.sh2 = 0;
+}
+static void sc2_fail(const char *why)
+{
+	logf_("scene: %s; the scene is off", why);
+	if (g_scCk) fprintf(g_scCk, "    scene 2x: %s; the scene is off\n", why);
+	g_sc2.failed = TRUE;
+	sc2_release();
+}
+static void sc2_gpu(const DWORD *src, int sw, int sh)
+{
+	if (!g_sc2.pending) return;
+	g_sc2.pending = FALSE;
+	if (src != g_sc2.src || sw != g_sc2.sw || sh != g_sc2.sh || g_sc2.failed) return;
+	double t0 = g_timing ? perf_now() : 0;
+	if (!g_sc2.ps) {
+		typedef HRESULT (WINAPI *compile_t)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
+		HMODULE dc = LoadLibraryA("d3dcompiler_47.dll");
+		compile_t compile = dc ? (compile_t)GetProcAddress(dc, "D3DCompile") : NULL;
+		ID3DBlob *code = NULL, *err = NULL;
+		HRESULT hr = compile ? compile(kSc2Shader, sizeof kSc2Shader - 1, "lords2hd-scene2", NULL, NULL, "dbl", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err) : E_FAIL;
+		if (FAILED(hr)) { if (err) logf_("scene: shader: %s", (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); sc2_fail("no shader"); return; }
+		hr = ID3D11Device_CreatePixelShader(g_gpu.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &g_sc2.ps);
+		REL(code);
+		if (FAILED(hr)) { sc2_fail("no shader"); return; }
+		D3D11_BUFFER_DESC bd = { 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_sc2.cb))) { sc2_fail("no constants"); return; }
+	}
+	int lw = g_sc2.lw, lh = g_sc2.lh;
+	if (lw != g_sc2.texW || lh != g_sc2.texH) {
+		REL(g_sc2.pV); REL(g_sc2.pT); g_sc2.texW = g_sc2.texH = 0;
+		D3D11_TEXTURE2D_DESC td;   // (written each picture: mapped and discarded, as gpu_upload does; UpdateSubresource took 1.8 ms)
+		memset(&td, 0, sizeof td);
+		td.Width = lw; td.Height = lh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_R32_UINT; td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DYNAMIC; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		if (FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_sc2.pT)) || FAILED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)g_sc2.pT, NULL, &g_sc2.pV))) { sc2_fail("no texture"); return; }
+		g_sc2.texW = lw; g_sc2.texH = lh;
+	}
+	if (sw != g_sc2.sw2 || sh != g_sc2.sh2) {
+		REL(g_sc2.outR); REL(g_sc2.outV); REL(g_sc2.out); REL(g_sc2.st); g_sc2.sw2 = g_sc2.sh2 = 0;
+		D3D11_TEXTURE2D_DESC td;
+		memset(&td, 0, sizeof td);
+		td.Width = sw; td.Height = sh; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if (!gpu_tex(&g_sc2.out, &g_sc2.outV, &g_sc2.outR, sw, sh, FALSE) || FAILED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, &g_sc2.st))) { sc2_fail("no texture"); return; }
+		g_sc2.sw2 = sw; g_sc2.sh2 = sh;
+	}
+	if (!gpu_upload(g_sc2.pT, g_sc2.pic, lw, lh, lw)) { sc2_fail("no upload"); return; }
+	double t1 = g_timing ? perf_now() : 0;
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sc2.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { sc2_fail("no constants"); return; }
+	int *c = m.pData;
+	c[0] = lw; c[1] = lh; c[2] = c[3] = 0;
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.cb, 0);
+	ID3D11ShaderResourceView *none = NULL;
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_sc2.outR, NULL);
+	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
+	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
+	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_sc2.ps, NULL, 0);
+	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_sc2.cb);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &g_sc2.pV);
+	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
+	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+	if (g_timing) {
+		double t2 = perf_now();
+		g_sc2.tUp += t1 - t0; g_sc2.tDraw += t2 - t1; g_sc2.nPic++;
+		static double tl;
+		if (!tl) tl = t2;
+		if (t2 - tl >= 5000) {
+			logf_("timing: scene 2x on the card: upload of the 1x picture %.3f ms, the doubling's set-up %.3f ms a picture (%d pictures, %dx%d)", g_sc2.tUp / g_sc2.nPic, g_sc2.tDraw / g_sc2.nPic, g_sc2.nPic, lw, lh);
+			g_sc2.tUp = g_sc2.tDraw = 0; g_sc2.nPic = 0; tl = t2;
+		}
+	}
+	if (!g_sc2.check) return;
+	g_sc2.check = FALSE;
+	if (!g_scCk) return;
+	ID3D11DeviceContext_CopyResource(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, (ID3D11Resource *)g_sc2.out);
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, 0, D3D11_MAP_READ, 0, &m))) { sc2_fail("no read-back"); return; }
+	for (int y = 0; y < sh; y++) memcpy(g_sc2.tmp + (size_t)y * sw, (const BYTE *)m.pData + (size_t)y * m.RowPitch, (size_t)sw * 4);
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, 0);
+	// bar (the first 48 1x rows), side panel (right of the field), field; the field pixels under HD art left out
+	long long n[3] = { 0, 0, 0 }, eq[3] = { 0, 0, 0 }, hd = 0; int ns = 0, worst = 0, mapW = g_bt.mapW;
+	for (int Y = 0; Y < sh; Y++) for (int X = 0; X < sw; X++) {
+		int x = X >> 1, y = Y >> 1;
+		if (!g_sc2.mask[y * lw + x]) { hd++; continue; }
+		int k = y < 48 ? 0 : x >= mapW ? 1 : 2;
+		DWORD a = g_sc2.tmp[(size_t)Y * sw + X], b = g_sc2.ref[(size_t)Y * sw + X];
+		n[k]++;
+		if (((a ^ b) & 0xffffff) == 0) { eq[k]++; continue; }
+		int d = max(max(abs((int)(a & 255) - (int)(b & 255)), abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255))), abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)));
+		if (d > worst) worst = d;
+		if (ns < 6) { ns++; fprintf(g_scCk, "      scene 2x sample: picture %d,%d (%s): card %06lx today %06lx\n", X, Y, k == 0 ? "bar" : k == 1 ? "panel" : "field", a & 0xffffff, b & 0xffffff); }
+	}
+	fprintf(g_scCk, "%8lu scene 2x (the 1x picture doubled on the card, %dx%d): bar %lld pixels, %lld equal; panel %lld, %lld equal; field %lld, %lld equal (%lld under HD art, not compared); largest difference %d\n",
+		GetTickCount(), sw, sh, n[0], eq[0], n[1], eq[1], n[2], eq[2], hd, worst);
+}
 // ---- [Debug] SceneCheck=3: step 2, the troops (a test build only; 4: the same with a deliberate fault) ----
 // Each battle draw call's stamps are recorded in order, with the kind stamp_sprite gave them (sc_rec); the list of the
 // last finished call goes out with the frame it drew (copy_rect: sc_rec_publish). The check builds the scene from
@@ -10001,6 +10158,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	sc2_snap(src, sw, sh, big, mapW);   // [Debug] SceneDraw: Stage 2, what the card builds the scene from (before the shadows and the light)
 	double tc3 = g_timing ? perf_now() : 0;
 	sc_check((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] SceneCheck: the scene's ground against this picture (test only)
 	double tc4 = g_timing ? perf_now() : 0;
