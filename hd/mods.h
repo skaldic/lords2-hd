@@ -12,6 +12,8 @@
  *     file-size function (h_file_size, FUN_004af70c: BATTLES.ENG and the TROOPS lists, which are read whole);
  *   - the HD art (afopen, aexists: lords2hd\ under the game, or the art pack), the sounds (h_mmioOpenA) and the
  *     videos (h_SmackOpen).
+ *   - the game's does-this-file-exist (h_file_exists, FUN_004af767): a file only a mod has exists too;
+ *   - campaign maps from the map editor (*.l2map, anywhere in a mod): see "Campaign maps" below.
  * Never from a mod: saves (*.sav, *.svb, *.sg2), castles.dat (read with the game's own open, and in every save),
  * score.dat, lords2.inf, the ini files and the programs (mods_reserved).
  *
@@ -268,9 +270,237 @@ static void mods_list_text(char *out, int cap)
 		snprintf(out + lstrlenA(out), cap - lstrlenA(out), "%s%s", i ? ", " : "", g_mods[i].title);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Campaign maps from the community map editor (L2EditII, 2018): a mod's *.l2map files go into the game's empty map
+// slots 24-39, in the order of their names in the mods (a/b.l2map before b.l2map), the way a "map pack" installs
+// them, without changing a file. Format (facts from open-lords2's docs/formats/l2map.md, MIT):
+//   0x00000  32961 bytes  one L2_maps.dat record (six 64x64 planes, then a 65x129 layer)
+//   0x080C1  49345 bytes  that map's quarter of a mapNN.pl8 (the map list's minimap: five frames' pixels)
+//   0x140C2  18 strings   the map's name, county 0's (the land outside the counties), counties 1-16
+// The game reads slot s from L2_maps.dat at s * 0x80C1 and its minimap from map<s/4+1>.pl8's quarter s&3, and lists a
+// slot only when that .pl8 exists (FUN_0046a101); its names are L2.eng group 101 (map s) and group 100 (s*20 + n).
+// So: the loader returns the record and a made-up map07-map10.pl8, the existence check says yes to those, the map
+// list leaves out the made-up files' empty slots, and the names go into the L2.eng the game reads.
+#define L2MAP_REC 0x80c1
+#define L2MAP_MINI 49345
+#define L2MAP_BIN (L2MAP_REC + L2MAP_MINI)
+#define L2MAP_FIRST 24
+#define L2MAP_SLOTS 16
+#define L2MAP_PL8_HEAD (8 + 20 * 16)
+#define L2MAP_PL8_SIZE (L2MAP_PL8_HEAD + 4 * L2MAP_MINI)
+#define L2MAP_NAME 24            // (the longest of the game's 44 is 11 letters; the list is narrow)
+#define L2MAP_COUNTY 32
+typedef struct { BYTE *data; char name[L2MAP_NAME], county[17][L2MAP_COUNTY], rel[MOD_REL]; } L2MAP;
+static L2MAP g_maps[L2MAP_SLOTS];   // slot 24 + i; data NULL: none
+static int g_mapN;
+
+static void maps_free(void)
+{
+	for (int i = 0; i < L2MAP_SLOTS; i++) free(g_maps[i].data);
+	memset(g_maps, 0, sizeof g_maps);
+	g_mapN = 0;
+}
+
+// One string of the file's tail into out: printable, trimmed, cut to cap; def when there is none.
+static const BYTE *l2map_string(const BYTE *p, const BYTE *end, char *out, int cap, const char *def)
+{
+	int n = 0;
+	const BYTE *q = p;
+	for (; q < end && *q; q++)
+		if (n < cap - 1 && (n || *q != ' ')) out[n++] = *q < 0x20 ? ' ' : (char)*q;
+	while (n && out[n - 1] == ' ') n--;
+	out[n] = 0;
+	if (!n) lstrcpynA(out, def, cap);
+	return q < end ? q + 1 : end;
+}
+
+// A .l2map file read whole (b, n bytes) into m; stem: its file name, for a map without a name. FALSE: not a map.
+static BOOL l2map_parse(const BYTE *b, DWORD n, const char *stem, L2MAP *m)
+{
+	memset(m, 0, sizeof *m);
+	if (n < L2MAP_BIN) return FALSE;
+	BOOL county = FALSE;
+	for (int i = 0; i < 4096; i++) {   // plane 5: each tile's county, 1-16 (0 outside them; some maps mark with 32)
+		BYTE c = b[0x5000 + i];
+		if (c > 16 && c != 32) return FALSE;
+		county |= c >= 1 && c <= 16;
+	}
+	if (!county) return FALSE;
+	const BYTE *p = b + L2MAP_BIN, *end = b + n;
+	p = l2map_string(p, end, m->name, sizeof m->name, stem);
+	for (int c = 0; c <= 16; c++) {
+		char def[8];
+		snprintf(def, sizeof def, "CTY%d", c);
+		p = l2map_string(p, end, m->county[c], sizeof m->county[c], def);
+	}
+	m->data = malloc(L2MAP_BIN);
+	if (!m->data) return FALSE;
+	memcpy(m->data, b, L2MAP_BIN);
+	return TRUE;
+}
+
+// After the mods are read: their .l2map files into the slots, by name (the same files give the same slots on every
+// PC, whatever the mods' order: the multiplayer hash goes by the files alone).
+static void maps_init(void)
+{
+	maps_free();
+	for (int i = 0; i < g_modFileN; i++) {
+		const MOD_FILE *f = &g_modFiles[i];
+		int len = lstrlenA(f->rel);
+		if (len < 7 || strcmp(f->rel + len - 6, ".l2map")) continue;
+		char path[MAX_PATH], stem[MOD_REL];
+		mods_path(f, path, sizeof path);
+		if (g_mapN >= L2MAP_SLOTS) { logf_("maps: mods\\%s\\%s - the 16 free map slots are full, skipped", g_mods[f->mod].dir, f->rel); continue; }
+		if (f->size < L2MAP_BIN || f->size > L2MAP_BIN + 4096) { logf_("maps: %s is %lu bytes, not a map from the map editor, skipped", path, (unsigned long)f->size); continue; }
+		BYTE *b = malloc(f->size);
+		DWORD got = 0;
+		HANDLE h = b ? CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+		if (h != INVALID_HANDLE_VALUE) { ReadFile(h, b, f->size, &got, NULL); CloseHandle(h); }
+		const char *slash = strrchr(f->rel, '/');
+		lstrcpynA(stem, slash ? slash + 1 : f->rel, sizeof stem);
+		stem[lstrlenA(stem) - 6] = 0;
+		L2MAP *m = &g_maps[g_mapN];
+		if (got == f->size && l2map_parse(b, got, stem, m)) {
+			lstrcpynA(m->rel, f->rel, sizeof m->rel);
+			int counties = 0;
+			for (int c = 1; c <= 16; c++) for (int t = 0; t < 4096; t++) if (m->data[0x5000 + t] == c) { counties++; break; }
+			logf_("maps: slot %d: %s (%d counties) from mods\\%s\\%s", L2MAP_FIRST + g_mapN + 1, m->name, counties, g_mods[f->mod].dir, f->rel);
+			g_mapN++;
+		}
+		else logf_("maps: %s is not a map from the map editor (its counties don't read), skipped", path);
+		free(b);
+	}
+}
+
+static BOOL maps_on(void) { return g_mapN > 0 && mods_on(); }
+// map07.pl8-map10.pl8 when a map came into one of its four slots: 0-3 (which file), else -1.
+static int maps_pl8_file(const char *name)
+{
+	const char *b = strrchr(name, '\\');
+	b = b ? b + 1 : name;
+	if (!maps_on() || _strnicmp(b, "map", 3) || lstrcmpiA(b + 5, ".pl8") || !isdigit((BYTE)b[3]) || !isdigit((BYTE)b[4])) return -1;
+	int k = (b[3] - '0') * 10 + (b[4] - '0') - 1 - L2MAP_FIRST / 4;
+	if (k < 0 || k >= L2MAP_SLOTS / 4) return -1;
+	for (int q = 0; q < 4; q++) if (g_maps[k * 4 + q].data) return k;
+	return -1;
+}
+
+// The made-up mapNN.pl8 file k (maps_pl8_file): the game's 20-frame header (each quarter: two 128x128 minimaps, two
+// 64x64 and a 65x129 frame the game doesn't read), then the four slots' quarters (an empty slot's: zeros).
+static int maps_pl8_read(int k, BYTE *buf, unsigned size, long offset)
+{
+	static const WORD kWH[5][2] = { { 128, 128 }, { 128, 128 }, { 64, 64 }, { 64, 64 }, { 65, 129 } };
+	static const WORD kXY[5][2] = { { 3, 0x01 }, { 3, 0x85 }, { 1, 0x109 }, { 0x45, 0x109 }, { 1, 0x14c } };
+	BYTE head[L2MAP_PL8_HEAD];
+	static const BYTE kTop[8] = { 0x00, 0x00, 0x14, 0x00, 0x11, 0x00, 0x00, 0x0e };
+	memset(head, 0, sizeof head);
+	memcpy(head, kTop, 8);
+	DWORD at = L2MAP_PL8_HEAD;
+	for (int f = 0; f < 20; f++) {
+		BYTE *e = head + 8 + f * 16;
+		int q = f / 5, j = f % 5;
+		*(WORD *)(e + 0) = kWH[j][0];
+		*(WORD *)(e + 2) = kWH[j][1];
+		*(DWORD *)(e + 4) = at;
+		*(WORD *)(e + 8) = (WORD)(kXY[j][0] + q * 0x88);
+		*(WORD *)(e + 10) = kXY[j][1];
+		at += kWH[j][0] * kWH[j][1];
+	}
+	if (offset < 0 || offset >= L2MAP_PL8_SIZE) return 0;
+	int n = (int)min((long)size, L2MAP_PL8_SIZE - offset);
+	for (int i = 0; i < n; i++) {
+		long o = offset + i;
+		if (o < L2MAP_PL8_HEAD) { buf[i] = head[o]; continue; }
+		long r = o - L2MAP_PL8_HEAD;
+		const L2MAP *m = &g_maps[k * 4 + r / L2MAP_MINI];
+		buf[i] = m->data ? m->data[L2MAP_REC + r % L2MAP_MINI] : 0;
+	}
+	return n;
+}
+
+// L2_maps.dat as read (n bytes at offset into buf): the imported slots' records over the empty ones.
+static void maps_dat_overlay(const char *name, BYTE *buf, int n, long offset)
+{
+	const char *b = strrchr(name, '\\');
+	b = b ? b + 1 : name;
+	if (n <= 0 || offset < 0 || lstrcmpiA(b, "l2_maps.dat") || !maps_on()) return;
+	for (int i = 0; i < g_mapN; i++) {
+		long s = (long)(L2MAP_FIRST + i) * L2MAP_REC, from = max(offset, s), to = min(offset + n, s + L2MAP_REC);
+		if (from < to) memcpy(buf + (from - offset), g_maps[i].data + (from - s), to - from);
+	}
+}
+
+// L2.eng in memory (n bytes, room for cap): string `index` of `group` becomes text, the way the game finds it
+// (FUN_004018d7: the group's offset at 8 + group*4, then index strings on, each ended by a zero). Returns the new
+// length, or n when it can't (no such string, no room).
+static int eng_set(BYTE *buf, int n, int cap, int group, int index, const char *text)
+{
+	if (n < 16 || memcmp(buf, "Textfile", 8)) return n;
+	DWORD first = (DWORD)n;
+	int groups = 0;
+	for (int g = 0; 8 + g * 4 + 4 <= (int)first; g++) {
+		DWORD o = *(DWORD *)(buf + 8 + g * 4) & 0xffffff;
+		if (o && o < first) first = o;
+		groups = g + 1;
+	}
+	if (group < 0 || group >= groups) return n;
+	int p = (int)(*(DWORD *)(buf + 8 + group * 4) & 0xffffff);
+	if (p < (int)first || p >= n) return n;
+	for (int k = index; k > 0 && p < n; p++)
+		if (!buf[p] && (buf[p - 1] > 0x1f || !buf[p - 1])) k--;
+	while (p < n && buf[p] < 0x20) p++;
+	int e = p;
+	while (e < n && buf[e]) e++;
+	if (e >= n) return n;
+	int len = lstrlenA(text), d = len - (e - p);
+	if (!len || n + d > cap) return n;
+	memmove(buf + e + d, buf + e, n - e);
+	memcpy(buf + p, text, len);
+	for (int g = 0; g < groups; g++) {
+		DWORD *o = (DWORD *)(buf + 8 + g * 4);
+		if ((int)(*o & 0xffffff) > p) *o += d;
+	}
+	return n + d;
+}
+
+// L2.eng as the game read it whole (n bytes into a buffer of cap): the imported maps' names. Returns the new length.
+static int maps_eng(const char *name, BYTE *buf, int n, int cap, long offset)
+{
+	const char *b = strrchr(name, '\\');
+	b = b ? b + 1 : name;
+	if (n <= 0 || offset || lstrcmpiA(b, "l2.eng") || !maps_on()) return n;
+	for (int i = 0; i < g_mapN; i++) {
+		int s = L2MAP_FIRST + i;
+		n = eng_set(buf, n, cap, 101, s, g_maps[i].name);
+		for (int c = 0; c <= 16; c++) n = eng_set(buf, n, cap, 100, s * 20 + c, g_maps[i].county[c]);
+	}
+	return n;
+}
+
+// After the game made its map list (FUN_0046a101: the slots whose mapNN.pl8 exists, at 0x50a460, how many at
+// 0x554018): the made-up files' empty slots out.
+static void maps_list_filter(void)
+{
+	BYTE *list = (BYTE *)0x0050a460;
+	int *count = (int *)0x00554018, n = 0;
+	if (!maps_on()) return;
+	for (int i = 0; i < *count && i < 60; i++) {
+		int s = list[i];
+		if (s >= L2MAP_FIRST && s < L2MAP_FIRST + L2MAP_SLOTS && !g_maps[s - L2MAP_FIRST].data) {
+			char f[16];
+			snprintf(f, sizeof f, "map%02d.pl8", s / 4 + 1);
+			if (maps_pl8_file(f) >= 0) continue;
+		}
+		list[n++] = (BYTE)s;
+	}
+	for (int i = n; i < *count && i < 60; i++) list[i] = 0;
+	*count = n;
+}
+
 // At the start: the list from the ini, each mod's files, the hash. ini: lords2hd.ini's path.
 static void mods_init(const char *ini)
 {
+	maps_free();
 	g_modN = g_modFileN = 0; g_modHash = 0;
 	free(g_modFiles); g_modFiles = NULL;
 	snprintf(g_modsDir, sizeof g_modsDir, "%s\\mods", g_gameDir);
@@ -317,4 +547,5 @@ static void mods_init(const char *ini)
 	g_modHash = mods_hash();
 	for (int i = 0; i < g_modN; i++) logf_("mods: %d. %s (mods\\%s): %d file%s", i + 1, g_mods[i].title, g_mods[i].dir, g_mods[i].files, g_mods[i].files == 1 ? "" : "s");
 	logf_("mods: %d on, %d files, hash %08lx (%lu ms)", g_modN, g_modFileN, (unsigned long)g_modHash, GetTickCount() - t0);
+	maps_init();
 }

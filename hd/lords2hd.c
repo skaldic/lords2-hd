@@ -12359,7 +12359,11 @@ static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, lo
 {
 	int n = castle_design_read(__builtin_return_address(0), name, buffer, size); // (a siege's map: Jen's castle design)
 	char modPath[MAX_PATH];   // (a mod's file is read in its place; everything below still goes by the game's name)
+	int mapFile = n < 0 ? maps_pl8_file(name) : -1;   // (map07-map10.pl8 for maps from mods: made up, see mods.h)
+	if (mapFile >= 0) n = maps_pl8_read(mapFile, buffer, size, offset);
 	if (n < 0) n = o_load_file(mods_game_file(name, modPath, sizeof modPath) ? modPath : name, buffer, size, offset);
+	maps_dat_overlay(name, buffer, n, offset);
+	n = maps_eng(name, buffer, n, (int)size, offset);
 	base01_note_load(name, buffer, n, offset);
 	shield_loaded(name, buffer, n, offset);
 	BOOL tiles = !_strnicmp(name, "base", 4) || !_strnicmp(name, "roads", 5) || !_strnicmp(name, "mtns", 4) ||
@@ -12394,6 +12398,29 @@ static long __cdecl h_file_size(const char *name)
 	long n = o_file_size(modPath), cap = mods_size_cap(name);
 	if (cap && n > cap) { logf_("mods: %s is %ld bytes, the game has room for %ld: cut", name, n, cap); n = cap; }
 	return n;
+}
+
+// The game's does-this-file-exist (0x004af767: bool exists(name), cdecl): yes for a mod's file and for the made-up
+// map07-map10.pl8 of maps from mods (the map list shows a slot only when its .pl8 exists).
+#define FILE_EXISTS ((BYTE *)0x004af767)
+typedef int (__cdecl *file_exists_t)(const char *);
+static file_exists_t o_file_exists;
+static int __cdecl h_file_exists(const char *name)
+{
+	char modPath[MAX_PATH];
+	if (maps_pl8_file(name) >= 0 || mods_game_file(name, modPath, sizeof modPath)) return 1;
+	return (BYTE)o_file_exists(name) != 0;   // (the game's returns its answer in AL only)
+}
+
+// The new game screen's map list (0x0046a101: void, made each time the screen opens): the made-up files' empty slots
+// out of it (maps_list_filter).
+#define MAP_LIST ((BYTE *)0x0046a101)
+typedef void (__cdecl *map_list_t)(void);
+static map_list_t o_map_list;
+static void __cdecl h_map_list(void)
+{
+	o_map_list();
+	maps_list_filter();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -23597,6 +23624,8 @@ static void install(void)
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
 	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
+	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
+	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
 }
 
 // A wide path in the ANSI code page, only if every letter has its own byte (no "?", no best fit: "Ł" as

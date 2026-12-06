@@ -18,7 +18,7 @@ static BOOL t_mods_read(const char *path, char *out, int cap)   // a whole small
 	out[n < 0 ? 0 : n] = 0;
 	return TRUE;
 }
-static void t_mods_off(void) { g_modN = g_modFileN = 0; g_modHash = 0; free(g_modFiles); g_modFiles = NULL; *(int *)0x00553030 = 0; }
+static void t_mods_off(void) { maps_free(); g_modN = g_modFileN = 0; g_modHash = 0; free(g_modFiles); g_modFiles = NULL; *(int *)0x00553030 = 0; }
 
 TEST(mods_list_keeps_the_ini_order_and_skips_off_lines_and_bad_names)
 {
@@ -258,5 +258,226 @@ TEST(mods_load_in_multiplayer_only_when_every_player_has_the_same)
 	g_rulesGet = NULL;
 	CHECK(mods_game_file("l2.eng", p, sizeof p));
 	g_rulesGet = keep;
+	t_mods_off();
+}
+
+// ---- campaign maps from the map editor (.l2map) ----
+
+// A .l2map as the editor writes it: one record whose counties are 1-3 (tag in its first byte), the minimap quarter
+// filled with tag, then the names given ("Name\0Outside\0County 1\0...").
+static void t_l2map_write(const char *rel, BYTE tag, const char *names, int namesLen)
+{
+	BYTE *b = calloc(1, L2MAP_BIN + 512);
+	b[0] = tag;
+	for (int i = 0; i < 4096; i++) b[0x5000 + i] = (BYTE)(i < 1000 ? 1 : i < 2000 ? 2 : i < 3000 ? 3 : 0);
+	b[L2MAP_REC - 1] = tag;                         // (the record's last byte, in the 65x129 layer)
+	memset(b + L2MAP_REC, tag, L2MAP_MINI);
+	memcpy(b + L2MAP_BIN, names, namesLen);
+	t_write(rel, b, L2MAP_BIN + namesLen);
+	free(b);
+}
+
+// A small L2.eng: groups 0-102, the empty map slots' names as the game's ("map no 25", "CTY0"...).
+static int t_eng_build(BYTE *buf, int cap)
+{
+	const int groups = 103;
+	int n = 8 + groups * 4;
+	memcpy(buf, "Textfile", 8);
+	for (int g = 0; g < groups; g++) {
+		*(DWORD *)(buf + 8 + g * 4) = (DWORD)n;
+		int k = g == 100 ? 60 * 20 : g == 101 ? 60 : 2;
+		for (int i = 0; i < k; i++) {
+			char s[32];
+			if (g == 100) snprintf(s, sizeof s, "CTY%d", i % 20);
+			else if (g == 101) snprintf(s, sizeof s, "map no %d", i + 1);
+			else snprintf(s, sizeof s, "\x02g%d.%d", g, i);   // (a control byte before it, as some of the game's have)
+			n += snprintf((char *)buf + n, cap - n, "%s", s) + 1;
+		}
+	}
+	return n;
+}
+// String index of group, the way the game finds it (FUN_004018d7).
+static const char *t_eng_get(const BYTE *buf, int group, int index)
+{
+	const BYTE *p = buf + (*(const DWORD *)(buf + 8 + group * 4) & 0xffffff);
+	while (index > 0) { if (!*p && (p[-1] > 0x1f || !p[-1])) index--; p++; }
+	while (*p < 0x20) p++;
+	return (const char *)p;
+}
+
+TEST(maps_eng_set_replaces_one_string_and_moves_the_groups_after_it)
+{
+	static BYTE buf[40000];
+	int n = t_eng_build(buf, sizeof buf);
+	CHECK(!strcmp(t_eng_get(buf, 101, 24), "map no 25"));
+	CHECK(!strcmp(t_eng_get(buf, 5, 1), "g5.1"));
+	int m = eng_set(buf, n, sizeof buf, 101, 24, "Austria and Hungary");
+	CHECK_EQ(m, n + 10);
+	CHECK(!strcmp(t_eng_get(buf, 101, 24), "Austria and Hungary"));
+	CHECK(!strcmp(t_eng_get(buf, 101, 23), "map no 24"));
+	CHECK(!strcmp(t_eng_get(buf, 101, 25), "map no 26"));
+	CHECK(!strcmp(t_eng_get(buf, 102, 1), "g102.1"));   // the group after it found where it went
+	m = eng_set(buf, m, sizeof buf, 100, 24 * 20 + 3, "Up");   // shorter
+	CHECK(!strcmp(t_eng_get(buf, 100, 24 * 20 + 3), "Up"));
+	CHECK(!strcmp(t_eng_get(buf, 100, 24 * 20 + 4), "CTY4"));
+	CHECK(!strcmp(t_eng_get(buf, 101, 24), "Austria and Hungary"));
+	CHECK(!strcmp(t_eng_get(buf, 5, 0), "g5.0"));     // a group before it as it was
+	CHECK_EQ(eng_set(buf, m, m + 3, 101, 30, "Much too long for the room left"), m);   // no room: unchanged
+	CHECK(!strcmp(t_eng_get(buf, 101, 30), "map no 31"));
+	CHECK_EQ(eng_set(buf, m, sizeof buf, 400, 0, "x"), m);                             // no such group
+}
+
+TEST(maps_from_mods_take_the_empty_slots_by_file_name)
+{
+	t_mods_off();
+	t_mods_ini("Pack=1\n");
+	static const char kA[] = "Austria\0Wilds\0Tyrol\0Vienna\0Styria\0";
+	t_l2map_write("mods\\Pack\\maps\\b_austria.l2map", 0xA1, kA, sizeof kA);
+	static const char kB[] = "\0";                    // no names: the file's
+	t_l2map_write("mods\\Pack\\maps\\a_first.l2map", 0xB2, kB, sizeof kB);
+	t_write("mods\\Pack\\maps\\broken.l2map", "short", 5);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);
+	CHECK(!strcmp(g_maps[0].name, "a_first"));       // slot 24 (the list's 25th)
+	CHECK(!strcmp(g_maps[1].name, "Austria"));       // slot 25
+	CHECK(!strcmp(g_maps[1].county[0], "Wilds"));
+	CHECK(!strcmp(g_maps[1].county[3], "Styria"));
+	CHECK(!strcmp(g_maps[1].county[4], "CTY4"));     // (counties the file doesn't name keep the editor's)
+	CHECK_EQ(g_maps[1].data[0], 0xA1);
+	// the record over L2_maps.dat's empty slot 25, and only there
+	static BYTE dat[L2MAP_REC + 100];
+	memset(dat, 0xEE, sizeof dat);
+	maps_dat_overlay("L2_maps.dat", dat, sizeof dat, 25L * L2MAP_REC - 50);
+	CHECK_EQ(dat[49], 0xB2);                          // the last byte of slot 24's (a_first's) record
+	CHECK_EQ(dat[50], 0xA1);                          // slot 25's first: Austria's
+	CHECK_EQ(dat[50 + 0x5000], 1);                    // its counties
+	CHECK_EQ(dat[50 + L2MAP_REC - 1], 0xA1);
+	CHECK_EQ(dat[50 + L2MAP_REC], 0xEE);              // slot 26: none came in, as the game read it
+	memset(dat, 0xEE, sizeof dat);
+	maps_dat_overlay("l2.eng", dat, sizeof dat, 25L * L2MAP_REC);   // another file: nothing
+	CHECK_EQ(dat[0], 0xEE);
+	// in a multiplayer game whose players' mods differ: none (the game's own empty slots)
+	*(int *)0x00553030 = 1;
+	maps_dat_overlay("L2_maps.dat", dat, sizeof dat, 25L * L2MAP_REC);
+	CHECK_EQ(dat[0], 0xEE);
+	CHECK_EQ(maps_pl8_file("map07.pl8"), -1);
+	t_mods_off();
+}
+
+TEST(maps_from_mods_make_up_their_minimap_file_and_show_in_the_list)
+{
+	t_mods_off();
+	t_mods_ini("Pack=1\n");
+	static const char kA[] = "One\0";
+	t_l2map_write("mods\\Pack\\one.l2map", 0x11, kA, sizeof kA);
+	t_l2map_write("mods\\Pack\\two.l2map", 0x22, kA, sizeof kA);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);                             // slots 24 and 25: both in map07.pl8
+	CHECK_EQ(maps_pl8_file("map07.pl8"), 0);
+	CHECK_EQ(maps_pl8_file("MAP07.PL8"), 0);
+	CHECK_EQ(maps_pl8_file("map08.pl8"), -1);         // (no map in slots 28-31)
+	CHECK_EQ(maps_pl8_file("map01.pl8"), -1);
+	// the header as the game's own map01.pl8 has it
+	static BYTE f[L2MAP_PL8_SIZE + 10];
+	CHECK_EQ(maps_pl8_read(0, f, sizeof f, 0), L2MAP_PL8_SIZE);
+	CHECK_EQ(*(WORD *)(f + 2), 20);
+	CHECK_EQ(*(DWORD *)(f + 8 + 0 * 16 + 4), 328u);
+	CHECK_EQ(*(DWORD *)(f + 8 + 5 * 16 + 4), 49673u);
+	CHECK_EQ(*(DWORD *)(f + 8 + 19 * 16 + 4), 189323u);
+	CHECK_EQ(*(WORD *)(f + 8 + 19 * 16), 65);
+	CHECK_EQ(*(WORD *)(f + 8 + 19 * 16 + 2), 129);
+	CHECK_EQ(*(WORD *)(f + 8 + 15 * 16 + 8), 0x19b);
+	CHECK_EQ(*(WORD *)(f + 8 + 4 * 16 + 10), 0x14c);
+	CHECK_EQ(f[328], 0x11);                            // quarter 0: one's minimap
+	CHECK_EQ(f[328 + L2MAP_MINI], 0x22);               // quarter 1: two's
+	CHECK_EQ(f[328 + 2 * L2MAP_MINI], 0);              // quarters 2 and 3: none
+	// the way the game reads a frame: its offset from the header, then its pixels
+	DWORD at = 0;
+	CHECK_EQ(maps_pl8_read(0, (BYTE *)&at, 4, (1 * 5 + 1) * 16 + 12), 4);
+	BYTE px[16];
+	CHECK_EQ(maps_pl8_read(0, px, sizeof px, at), 16);
+	CHECK_EQ(px[0], 0x22);
+	CHECK_EQ(maps_pl8_read(0, px, sizeof px, L2MAP_PL8_SIZE), 0);
+	// the map list: map07.pl8 "exists", so the game lists 24-27; the empty 26 and 27 go
+	BYTE *list = (BYTE *)0x0050a460;
+	int *count = (int *)0x00554018, k = 0;
+	for (int s = 0; s < 24; s++) list[k++] = (BYTE)s;
+	for (int s = 24; s < 28; s++) list[k++] = (BYTE)s;
+	for (int s = 40; s < 60; s++) list[k++] = (BYTE)s;
+	*count = k;
+	maps_list_filter();
+	CHECK_EQ(*count, 24 + 2 + 20);
+	CHECK_EQ(list[23], 23);
+	CHECK_EQ(list[24], 24);
+	CHECK_EQ(list[25], 25);
+	CHECK_EQ(list[26], 40);
+	CHECK_EQ(list[45], 59);
+	CHECK_EQ(list[46], 0);
+	t_mods_off();
+}
+
+static int __cdecl t_maps_exists_stub(const char *name) { lstrcpynA(t_modsLoaded, name, sizeof t_modsLoaded); return 0x12345600; }
+TEST(maps_from_mods_reach_the_game_through_the_loader_and_the_file_check)
+{
+	t_mods_off();
+	t_mods_ini("Pack=1\n");
+	static const char kA[] = "Testland\0Wilds\0North\0";
+	t_l2map_write("mods\\Pack\\t.l2map", 0x33, kA, sizeof kA);
+	t_mods_file("mods\\Pack\\extra.pl8", "a picture only the mod has");
+	static BYTE eng[40000];
+	int engN = t_eng_build(eng, sizeof eng);
+	t_write("L2.eng", eng, engN);
+	static BYTE dat[26 * L2MAP_REC];
+	t_write("L2_maps.dat", dat, sizeof dat);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 1);
+	load_file_t keepLoad = o_load_file;
+	file_exists_t keepExists = o_file_exists;
+	o_load_file = t_mods_load_stub;
+	o_file_exists = t_maps_exists_stub;
+	char p[MAX_PATH];
+	// the loader reads the game folder's files by their full path here (the stub opens what it is given)
+	t_path(p, sizeof p, "L2.eng");
+	static BYTE buf[60000];
+	int n = h_load_file(p, buf, sizeof buf, 0);
+	CHECK(n > engN);
+	CHECK(!strcmp(t_eng_get(buf, 101, 24), "Testland"));
+	CHECK(!strcmp(t_eng_get(buf, 100, 24 * 20 + 0), "Wilds"));
+	CHECK(!strcmp(t_eng_get(buf, 100, 24 * 20 + 1), "North"));
+	CHECK(!strcmp(t_eng_get(buf, 100, 24 * 20 + 2), "CTY2"));
+	CHECK(!strcmp(t_eng_get(buf, 101, 25), "map no 26"));
+	t_path(p, sizeof p, "L2_maps.dat");
+	CHECK_EQ(h_load_file(p, buf, L2MAP_REC, 24L * L2MAP_REC), L2MAP_REC);
+	CHECK_EQ(buf[0], 0x33);
+	t_modsLoaded[0] = 0;
+	CHECK_EQ(h_load_file("map07.pl8", buf, 16, L2MAP_PL8_HEAD), 16);
+	CHECK_EQ(buf[0], 0x33);
+	CHECK_EQ(t_modsLoaded[0], 0);                     // made up: the game's loader never asked
+	CHECK_EQ(h_file_exists("map07.pl8"), 1);
+	CHECK_EQ(h_file_exists("extra.pl8"), 1);          // a file only a mod has
+	CHECK_EQ(h_file_exists("map08.pl8"), 0);          // the game's answer, in AL only: 0x00 of 0x12345600
+	CHECK(!strcmp(t_modsLoaded, "map08.pl8"));
+	o_load_file = keepLoad;
+	o_file_exists = keepExists;
+	t_mods_off();
+}
+
+TEST(maps_from_mods_the_hooks_go_in)   // the file check and the map list, on the real exe
+{
+	t_mods_off();
+	t_mods_ini("Pack=1\n");
+	static const char kA[] = "One\0";
+	t_l2map_write("mods\\Pack\\one.l2map", 0x11, kA, sizeof kA);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 1);
+	BOOL on;
+	char *log = t_install(0, &on);
+	if (!log) { t_mods_off(); return; }
+	CHECK_EQ(t_count_lines(log, "not hooked"), 0);
+	CHECK_EQ(t_count_lines(log, "file checks hooked"), 1);
+	CHECK_EQ(t_count_lines(log, "map list hooked"), 1);
+	CHECK(o_file_exists != NULL && o_map_list != NULL);
+	free(log);
+	t_unmap_game();
 	t_mods_off();
 }

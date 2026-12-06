@@ -347,7 +347,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   on the [community Discord](https://discord.gg/uBzaMGjUR) or in an issue. The ten newest games are kept.
 - **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
   whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
-  original rules, as with players on different versions; F10, System, Mods then says why.
+  original rules, as with players on different versions; F10, System, Mods then says why. Maps from
+  `.l2map` files are mod files too: every player needs the same ones.
 
 ## Mods
 
@@ -379,6 +380,10 @@ A folder that isn't in the list stays off. **F10, System, Mods** lists the mods 
   `.smk` videos.
 - **Maps and battlefields:** the files the game reads them from (`L2_maps.dat`, `mapNN.pl8`, the
   battlefield pictures).
+- **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
+  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
+  names, after YinYang in the new game's map list, with their own names and county names. No game file
+  changes. Seventeen or more: the rest are left out, and the log says so.
 - **HD art only:** a mod may hold nothing but a `lords2hd\` folder with art the art pack has (the
   names are the game file's without its extension: `lords2hd\screens\title.bin` for `Title.pl8`,
   `lords2hd\sprites\misc_bat.bin` for `Misc_bat.pl8`).
