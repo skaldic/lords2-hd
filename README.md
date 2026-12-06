@@ -304,8 +304,8 @@ Legendary plays like Hard, and also:
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
 
 At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
-only with 2x or 3x the men inside it, or a full army (1500) when that is more; too weak, its army goes for
-another county or back home. It starts at Any army (original).
+only with 2x or 3x the men inside it, or 1350 men (9/10 of the army limit) when that is more; too weak, its army goes for
+another county or gathers with its lord's other armies until it is strong enough. It starts at Any army (original).
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.

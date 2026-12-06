@@ -22556,7 +22556,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 
 // Enemy sieges: at every Enemy tactics level, single player only, a computer lord's army
 // starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Enemy sieges need) times the castle's garrison in
-// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// men, or 9/10 of a full army (the game's army limit: 1350 of 1500) where that is more: merging armies (lsiege_gather)
+// can't pass the limit, so a full army's need was seldom met. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
 // - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
@@ -22597,7 +22598,7 @@ static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garr
 {
 	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
 	DWORD lim = army_limit();
-	if (lim > 0 && need > (long long)lim) need = lim;
+	if (lim > 0 && need > (long long)lim * 9 / 10) need = (long long)lim * 9 / 10;   // reachable by merging
 	return (int)need;
 }
 static BOOL computer_army(int a)

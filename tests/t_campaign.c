@@ -216,11 +216,13 @@ TEST(lsiege_men_needed)
 	CHECK_EQ(LSIEGE_FACTOR, 2);
 	CHECK_EQ(lsiege_need(200), 400);
 	CHECK_EQ(lsiege_need(600), 1200);
-	CHECK_EQ(lsiege_need(750), 1500);
-	CHECK_EQ(lsiege_need(800), 1500);           // more than an army may hold: a full army
+	CHECK_EQ(lsiege_need(675), 1350);
+	CHECK_EQ(lsiege_need(676), 1350);           // 9/10 of the army limit at most: merges can reach it
+	CHECK_EQ(lsiege_need(800), 1350);
 	CHECK_EQ(lsiege_need(0), 0);
 	*(DWORD *)0x004a97c4 = 2000;                  // a larger army limit (Jen With a B's Army Size)
 	CHECK_EQ(lsiege_need(800), 1600);
+	CHECK_EQ(lsiege_need(1000), 1800);          // (9/10 of 2000)
 }
 TEST(lsiege_too_weak_only_for_the_computer_at_every_level)
 {
@@ -230,8 +232,8 @@ TEST(lsiege_too_weak_only_for_the_computer_at_every_level)
 	T_MEN(9) = 199; CHECK(lsiege_weak(9, 6));
 	T_MEN(9) = 200; CHECK(!lsiege_weak(9, 6));
 	T_MEN(9) = 1200; CHECK(!lsiege_weak(9, 4));  // twice the royal castle's 600
-	T_MEN(7) = 800; T_MEN(9) = 1499; CHECK(lsiege_weak(9, 4));
-	T_MEN(9) = 1500; CHECK(!lsiege_weak(9, 4));  // a full army may besiege any castle
+	T_MEN(7) = 800; T_MEN(9) = 1349; CHECK(lsiege_weak(9, 4));
+	T_MEN(9) = 1350; CHECK(!lsiege_weak(9, 4));  // 9/10 of a full army may besiege any castle
 	T_MEN(7) = 600;
 	T_MEN(9) = 1000;
 	CHECK(!lsiege_weak(9, 5));                   // no castle
@@ -255,11 +257,11 @@ TEST(lsiege_three_times_from_f9)
 	g_lsiegeSet = 3;
 	CHECK_EQ(lsiege_need(100), 300);
 	CHECK_EQ(lsiege_need(400), 1200);
-	CHECK_EQ(lsiege_need(600), 1500);   // 1800: a full army
+	CHECK_EQ(lsiege_need(600), 1350);   // 1800: 9/10 of a full army (Owen's royal castle at 3x)
 	T_MEN(9) = 299; CHECK(lsiege_weak(9, 6));
 	T_MEN(9) = 300; CHECK(!lsiege_weak(9, 6));
-	T_MEN(9) = 1499; CHECK(lsiege_weak(9, 4));
-	T_MEN(9) = 1500; CHECK(!lsiege_weak(9, 4));
+	T_MEN(9) = 1349; CHECK(lsiege_weak(9, 4));
+	T_MEN(9) = 1350; CHECK(!lsiege_weak(9, 4));
 	CHECK_EQ(lsiege_next(2), 3); CHECK_EQ(lsiege_next(3), 0); CHECK_EQ(lsiege_next(0), 2);   // the F9 row: 2x, 3x, Off
 	g_lsiegeSet = LSIEGE_FACTOR;
 }
@@ -334,7 +336,7 @@ TEST(lsiege_campaign_attack_changes_target)
 
 /* 1.9.1: a lord whose armies are all too weak for the castles in reach (a player's report: at 3x and 2x the computer's
  * armies stood apart and never moved again). Lord 2's armies 9 (500 men, cell 10,11) and 11 (700, cell 20,21) roam in
- * his county 2 with no target; 3x the garrison; lord 3's castle holds 400 (needs 1200), the royal castle 600 (1500);
+ * his county 2 with no target; 3x the garrison; lord 3's castle holds 400 (needs 1200), the royal castle 600 (1350);
  * county 5 is nobody's. The stand-in roaming step does what the game's does: the target pick, walking there if found. */
 static int __cdecl t_s3_roam_pick(int a) { t_s3Pick = h_ai_target(2, ARMY_B(a, 0x0052f0c0)); return t_s3Pick != 0; }
 static int __cdecl t_s3_roam_castle(int a) { h_ai_walk(a, 4); return 1; }   // (it walks at the royal castle)
