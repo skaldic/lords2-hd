@@ -571,6 +571,11 @@ follow the season, from the next battle, where `lords2hd\sprites` or `lords2hd.p
 `SoftShadows=1` (off by default, only in `lords2hd.ini`, after a restart), also with Battle zoom-out on, makes troops'
 shadows darken the ground, tinted for the season, instead of being black.
 
+In the Town Center, the peasants stay in front of its animations (the iron mine, the woodcutters, the quarry, the
+smithy). The original game redraws each animation as a solid rectangle and so cut off the head, sack or feet of a
+peasant standing in one, such as the mine's carriers. `TownPeasantsOnTop=0` (only in `lords2hd.ini`) shows the
+original look.
+
 Everything is saved in `lords2hd.ini` next to the exe; [hd/INSTALL.txt](hd/INSTALL.txt) lists all
 its keys and is also the readme that comes with the patch.
 

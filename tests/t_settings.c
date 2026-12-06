@@ -123,6 +123,7 @@ TEST(settings_without_an_ini_are_the_documented_defaults)
 	CHECK_EQ(g_statsOn, 0);
 	CHECK(!g_miniPop);
 	CHECK(g_seasons && g_darkTown);             // the seasonal Town Center, its darker look
+	CHECK(g_tcOnTop);                           // its peasants in front of its animations
 	CHECK(g_blueShield);                        // the blue lord's battle shield is blue
 	CHECK_EQ(g_wheelZoom, 1);                   // the wheel zooms a battle's field, up to 2x
 	CHECK(g_countyZoom);                        // and the county map out
