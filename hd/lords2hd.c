@@ -5385,6 +5385,18 @@ static BOOL menu_tab_shown(int tab) // the open panel's
 		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
+// Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
+// wider line is as narrow as it can be (on a tie, the fewer on the first).
+static int menu_tab_split(const int *w, int m, int gap)
+{
+	int best = m, bestW = 0x7fffffff;
+	for (int s = 1; s < m; s++) {
+		int a = (s - 1) * gap, b = (m - s - 1) * gap;
+		for (int i = 0; i < m; i++) { if (i < s) a += w[i]; else b += w[i]; }
+		if (max(a, b) < bestW) { bestW = max(a, b); best = s; }
+	}
+	return best;
+}
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL alerts_row(int i) { return i >= M_AL_GOTO && i <= M_AL_PAUSE; }
 static BOOL menu_new(int i) { return menu18_row(i) || alerts_row(i); } // marked "new"
@@ -13937,9 +13949,11 @@ static void menu_scroll_draw(void)
 	}
 	ctext(menu_title(), x0, y0 + 18, MS_W, title, ink);
 	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
+	int sepY = y0 + 64;   // the line under the tabs
 	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
-	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used.
-		int tw[MENU_TABS], total = 0, sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
+	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
+	  // that is too wide (F10's six, with Alerts), they go on two lines, as even as their widths allow.
+		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
 		void *tf = body;
 		for (int pass = 0; pass < 2; pass++) {
 			sum = 0;
@@ -13948,19 +13962,33 @@ static void menu_scroll_draw(void)
 			if (gap >= 8) break;
 			tf = small;
 		}
-		gap = max(gap, 4);
-		total = sum + (shown - 1) * gap;
-		int tx = x0 + (MS_W - total) / 2;
-		for (int k = 0; k < MENU_TABS; k++) {
-			if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
-			int w = tw[k], cx = tx + w / 2;
-			ctext(kMenuTab[k], cx - w / 2 - 4, y0 + 44, w + 8, tf, k == g_menuTab ? red : ink);
-			if (k == g_menuTab) { line(cx - w / 2, y0 + 57, cx + w / 2, y0 + 57, red); line(cx - w / 2, y0 + 58, cx + w / 2, y0 + 58, red); }
-			SetRect(&g_menuTabRect[k], cx - w / 2 - gap / 2, y0 + 42, cx + w / 2 + gap / 2, y0 + 61);
-			tx += w + gap;
+		int ws[MENU_TABS], m = 0;   // the shown tabs' widths, in order
+		for (int k = 0; k < MENU_TABS; k++) if (menu_tab_shown(k)) ws[m++] = tw[k];
+		int first = gap >= 8 ? m : menu_tab_split(ws, m, 8);   // how many on the first line
+		int lines = first < m ? 2 : 1;
+		if (lines == 2) sepY = y0 + 69;
+		for (int L = 0; L < lines; L++) {
+			int a = L ? first : 0, b = L ? m : first, lsum = 0;
+			for (int i = a; i < b; i++) lsum += ws[i];
+			int lg = b - a > 1 ? max(4, min(18, (room - lsum) / (b - a - 1))) : 18;
+			int ty = lines == 1 ? y0 + 44 : y0 + 39 + L * 15, ul = lines == 1 ? 13 : 12;
+			int tx = x0 + (MS_W - (lsum + (b - a - 1) * lg)) / 2;
+			for (int k = 0, slot = 0; k < MENU_TABS; k++) {
+				if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
+				int i = slot++;
+				if (i < a || i >= b) continue;
+				int w = tw[k], cx = tx + w / 2;
+				ctext(kMenuTab[k], cx - w / 2 - 4, ty, w + 8, tf, k == g_menuTab ? red : ink);
+				if (k == g_menuTab) {
+					line(cx - w / 2, ty + ul, cx + w / 2, ty + ul, red);
+					if (lines == 1) line(cx - w / 2, ty + ul + 1, cx + w / 2, ty + ul + 1, red);
+				}
+				SetRect(&g_menuTabRect[k], cx - w / 2 - lg / 2, ty - 2, cx + w / 2 + lg / 2, lines == 1 ? ty + 17 : ty + 13);
+				tx += w + lg;
+			}
 		}
 	}
-	line(x0 + 24, y0 + 64, x0 + MS_W - 24, y0 + 64, ink);
+	line(x0 + 24, sepY, x0 + MS_W - 24, sepY, ink);
 	int n = menu_tab_count(g_menuTab);
 	if (g_menuSel >= n) g_menuSel = 0;
 	g_menuRows = n;

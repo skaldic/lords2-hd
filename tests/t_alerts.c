@@ -324,3 +324,15 @@ TEST(alerts_history_click_goes_there_or_closes)
 	g_msDrawn = 0;
 	g_back = back;
 }
+
+TEST(menu_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
+{
+	int six[6] = { 50, 85, 105, 45, 90, 45 };   // Display, Performance, Quality of life, System, Experimental, Alerts (about)
+	CHECK_EQ(menu_tab_split(six, 6, 8), 3);    // 240 + 16 against 180 + 16
+	int even[4] = { 40, 40, 40, 40 };
+	CHECK_EQ(menu_tab_split(even, 4, 8), 2);
+	int lop[3] = { 200, 10, 10 };              // one wide tab: alone on the first line
+	CHECK_EQ(menu_tab_split(lop, 3, 8), 1);
+	int two[2] = { 10, 300 };
+	CHECK_EQ(menu_tab_split(two, 2, 8), 1);
+}
