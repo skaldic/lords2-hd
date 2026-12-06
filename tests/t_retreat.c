@@ -76,16 +76,31 @@ TEST(retreat_fix_autocalc_writes_the_battle_back_first)
 	t_gu_end();
 }
 
-TEST(retreat_fix_surrender_is_autocalc_with_the_losses)
+TEST(retreat_fix_surrender_hands_the_castle_over)
 {
 	t_gu_start();
 	GU_ATT = 7; GU_DEF = 3;                            // the player holds the besieged castle
 	*(BYTE *)(0x0052f0b0 + 3 * 0x1a4 + 0x198) = 12;    // its garrison
 	*(int *)0x005653f4 = 2;                            // Surrender's box
+	*(int *)0x0056d5c8 = 1; *(int *)0x00553f3c = 0;
 	CHECK_EQ(gu_kind(GU_RET_RETREAT), GU_SURRENDER);
 	gu_run(GU_RET_RETREAT);
-	CHECK(!strcmp(t_gu_calls, "castle write game"));
-	CHECK_EQ(*(int *)0x0056d5c8, 0);
+	CHECK(!strcmp(t_gu_calls, "castle write outcome campaign"));   // no autocalc: the attacker wins
+	CHECK_EQ(*(int *)0x0057c924, 7);                   // the attacker
+	CHECK_EQ(*(int *)0x005440cc, 5);
+	CHECK_EQ(*(int *)0x0056d5c8, 0);                   // not a retreat
+	CHECK_EQ(*(int *)0x00553f3c, 1);                   // the castle taken, as at its flag
+	CHECK_EQ(t_gu_outcomeArg, 1);
+	CHECK_EQ(*(BYTE *)0x004eac50, 0x13);
+	t_gu_start();                                      // (Surrender's box, but the player isn't the defender: Autocalc)
+	*(int *)0x005653f4 = 2;
+	CHECK_EQ(gu_kind(GU_RET_RETREAT), GU_AUTOCALC);
+	t_gu_start();                                      // a custom siege
+	GU_ATT = 7; GU_DEF = 3; *(int *)0x005653f4 = 2; *(int *)0x0057a0f0 = 1;
+	gu_run(GU_RET_RETREAT);
+	CHECK(!strcmp(t_gu_calls, "write score"));
+	CHECK_EQ(*(int *)0x00553f3c, 1);
+	CHECK_EQ(*(int *)0x0057c924, 7);
 	t_gu_end();
 }
 

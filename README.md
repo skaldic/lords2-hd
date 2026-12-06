@@ -282,9 +282,10 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Leaving a battle early** (`RetreatFix`, off by default: it changes a battle rule): Retreat,
   Surrender and Autocalc in the middle of a battle keep what the battle did so far. The original
   autocalced from the armies as they marched in, so every man already killed stood again and the
-  castle's damage was lost. With it, Autocalc and Surrender decide the battle from the men still
-  standing (the castle still counts as whole) and the castle keeps its damage, its lord paying the
-  repairs. Retreat really withdraws: the enemy wins the field, your army keeps half of each troop
+  castle's damage was lost. With it, Autocalc decides the battle from the men still standing (the
+  castle still counts as whole) and the castle keeps its damage, its lord paying the repairs.
+  Surrender hands the castle over: the attacker takes the county and its castle and the garrison is
+  lost, as when the castle is stormed. Retreat really withdraws: the enemy wins the field, your army keeps half of each troop
   type (a type of 10 men or fewer is lost; hired troops stay whole) and lives on with 50 men or more;
   a siege is lifted. Raised peasants and castle garrisons can't withdraw: Retreat is Autocalc for
   them. Found by the open-lords2 project (B76)

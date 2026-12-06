@@ -18005,12 +18005,17 @@ static void __cdecl h_idle(void)
 // during a battle: every man killed so far stands again, a siege's wall damage is never recorded (FUN_004784ca runs only
 // at a battle's own end, FUN_004782c5), and Retreat is one more autocalc (the army can be wiped out). In multiplayer
 // Autocalc writes the battle back first (FUN_0047f474), as the battle's own end does. With the switch on:
-// - Autocalc and Surrender: the siege's damage is recorded (FUN_004784ca, campaign only), the men still standing written
-//   back (FUN_0047f474), then the game's own FUN_0043be65: the autocalc of those men.
+// - Autocalc: the siege's damage is recorded (FUN_004784ca, campaign only), the men still standing written back
+//   (FUN_0047f474), then the game's own FUN_0043be65: the autocalc of those men.
+// - Surrender (you hold the besieged castle): the same two, then the castle is handed over: the battle ends as when an
+//   attacker reaches the castle's flag (DAT_00553f3c, set by FUN_00490a44 at the flag cell; FUN_00477dfc then makes the
+//   attacker the winner): FUN_004ab383 gives the county and its castle to the attacker (FUN_004a72fe) and the garrison is
+//   lost (FUN_004aa039), as when the castle is taken by assault (the user's choice, 2026-12-06: hand it over).
 // - Retreat: the same two, then the battle ends as when a computer army retreats (DAT_0056d5c8, raised only by
 //   FUN_0048d9ce): the other side wins, FUN_004ab383 halves each of your types (FUN_004ad8cc: a type of 10 or fewer is
 //   lost, hired men stay) and keeps the army if 50 or more men are left (else message 0x120 and it is gone); a besieging
-//   army lifts its siege. That is FUN_0043be65's tail without its autocalc (which clears DAT_0056d5c8 and the loser's men).
+//   army lifts its siege (the game's rule kept: the user's choice, 2026-12-06). That is FUN_0043be65's tail without its
+//   autocalc (which clears DAT_0056d5c8 and the loser's men).
 //   A county's raised peasants (+0x167 = 1) and a castle's garrison (+0x198) don't withdraw: for them Retreat is Autocalc.
 // Its hook on FUN_0043be65 goes in only with the switch on (or [Debug] BattleLog, to log the armies); it tells the buttons apart by where it was called from
 // (FUN_0043bdcd's call returns to 0x0043be60, FUN_0043bbd7's to 0x0043bbe2). The multiplayer callers (the messages
@@ -18021,7 +18026,7 @@ static void __cdecl h_idle(void)
 #define GU_DEF          (*(int *)0x00568218)
 #define GU_REC(a, off)  ((BYTE *)0x0052f0b0 + (a) * 0x1a4 + (off))
 enum { GU_GAME, GU_AUTOCALC, GU_SURRENDER, GU_RETREAT, GU_RETREAT_AUTOCALC };
-static const char *const kGuKind[] = { "the game's own", "autocalc", "surrender", "retreat", "retreat (can't withdraw: autocalc)" };
+static const char *const kGuKind[] = { "the game's own", "autocalc", "surrender: the castle handed over", "retreat", "retreat (can't withdraw: autocalc)" };
 static BOOL g_fixRetreat;
 typedef void (__cdecl *gu_void_t)(void);
 static gu_void_t o_give_up;   // FUN_0043be65
@@ -18045,7 +18050,7 @@ static int gu_kind(const void *ret)
 	if (ret == GU_RET_AUTOCALC) return GU_AUTOCALC;
 	if (ret != GU_RET_RETREAT) return GU_GAME;
 	int flag = *(int *)0x005653f4;
-	if (flag == 2) return GU_SURRENDER;
+	if (flag == 2) return gu_mine() == GU_DEF ? GU_SURRENDER : GU_AUTOCALC;   // (the box is only offered to the castle's holder)
 	if (flag != 1) return GU_GAME;
 	int a = gu_mine();
 	if (!a || *GU_REC(a, 0x167) == 1 || *GU_REC(a, 0x198)) return GU_RETREAT_AUTOCALC;
@@ -18078,10 +18083,18 @@ static void gu_run(const void *ret)
 	if (!custom) gp_castle_damage();
 	gp_write_back();
 	gu_log_armies("written back");
-	if (kind != GU_RETREAT) { o_give_up(); gu_log_armies("after"); return; }
-	int me = gu_mine(), won = me == GU_ATT ? GU_DEF : GU_ATT;
-	*(int *)0x0056d5c8 = 1;                                  // a retreat (as FUN_0048d9ce): by the player's lord
-	*(int *)0x005656f8 = *(int *)0x0057c8cc;
+	if (kind != GU_RETREAT && kind != GU_SURRENDER) { o_give_up(); gu_log_armies("after"); return; }
+	int won;
+	if (kind == GU_RETREAT) {
+		won = gu_mine() == GU_ATT ? GU_DEF : GU_ATT;
+		*(int *)0x0056d5c8 = 1;                              // a retreat (as FUN_0048d9ce): by the player's lord
+		*(int *)0x005656f8 = *(int *)0x0057c8cc;
+	}
+	else {
+		won = GU_ATT;                                        // the castle taken (as the flag cell does)
+		*(int *)0x0056d5c8 = 0;
+		*(int *)0x00553f3c = 1;
+	}
 	*(int *)0x0057c924 = won;                                // and the winner (as FUN_00477dfc picks it then)
 	*(int *)0x005440cc = *(signed char *)GU_REC(won, 0);
 	if (!custom) {                                           // FUN_0043be65 after its autocalc

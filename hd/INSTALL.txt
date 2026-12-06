@@ -243,7 +243,7 @@ ChokeWait=0     a group's first units do not wait for the rest after a bridge or
 CatapultStop=0  catapults do not stop near a taken firing spot (single player)
 MopUpArchers=1  Mop-Up keeps your archers and crossbowmen shooting (default: off; single player)
 RetreatFix=1    Retreat, Surrender and Autocalc mid-battle keep the battle's losses; Retreat withdraws with half
-                of each troop type (default: off; single player)
+                of each troop type, Surrender hands the castle over (default: off; single player)
 BattleSpeedKeys=0  no battle speed keys (default: Numpad + / - for 0.5x-3x, Numpad * back to 1x; single player)
 CycleKeys=0     , and . (and the < > buttons) do not jump through your counties and armies
 QuantityKeys=0  no number boxes or Shift/Ctrl clicks on the game's quantity arrows
