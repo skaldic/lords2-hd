@@ -332,6 +332,84 @@ TEST(lsiege_campaign_attack_changes_target)
 	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 6); CHECK_EQ(ARMY_B(9, 0x0052f201), 4);
 }
 
+/* 1.9.1: a lord whose armies are all too weak for the castles in reach (a player's report: at 3x and 2x the computer's
+ * armies stood apart and never moved again). Lord 2's armies 9 (500 men, cell 10,11) and 11 (700, cell 20,21) roam in
+ * his county 2 with no target; 3x the garrison; lord 3's castle holds 400 (needs 1200), the royal castle 600 (1500);
+ * county 5 is nobody's. The stand-in roaming step does what the game's does: the target pick, walking there if found. */
+static int __cdecl t_s3_roam_pick(int a) { t_s3Pick = h_ai_target(2, ARMY_B(a, 0x0052f0c0)); return t_s3Pick != 0; }
+static int __cdecl t_s3_roam_castle(int a) { h_ai_walk(a, 4); return 1; }   // (it walks at the royal castle)
+static int __cdecl t_s3_none(unsigned p, int from) { (void)p; (void)from; return 0; }
+static void t_s3_wait(int a, int men, int x, int y)
+{
+	ARMY_B(a, 0x0052f0b8) = 1; ARMY_B(a, 0x0052f0b0) = 2; T_MEN(a) = men; ARMY_B(a, 0x0052f0c0) = 2;
+	ARMY_B(a, 0x0052f0ca) = 2; ARMY_B(a, 0x0052f0ba) = (BYTE)x; ARMY_B(a, 0x0052f0bb) = (BYTE)y;
+}
+static void t_s3_gather(void)
+{
+	t_s3();
+	g_lsiegeSet = 3; T_MEN(8) = 400; COUNTY_B(5, 0x0053f9b5) = 0;
+	t_s3_wait(9, 500, 10, 11); t_s3_wait(11, 700, 20, 21);
+	o_ai_roam = t_s3_roam_pick;
+}
+TEST(lsiege_weak_armies_gather_and_merge)
+{
+	t_s3_gather();
+	CHECK_EQ(h_ai_roam(9), 1);                    // nothing in reach: it walks onto the lord's bigger waiting army
+	CHECK_EQ(t_s3Pick, 0);
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 21);
+	CHECK_EQ(ARMY_B(9, 0x0052f200), 0);           // (walking, as the game's own walks leave it)
+	CHECK_EQ(ARMY_B(9, 0x0052f201), 0);
+	CHECK_EQ(h_ai_roam(11), 0);                   // the biggest waits where it stands, free for the lord's orders
+	CHECK_EQ(ARMY_B(11, 0x0052f200), 1);
+	CHECK_EQ(ARMY_B(11, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(11, 0x0052f0c7), 21);
+	T_MEN(9) = 700;                               // as big: they meet at the first of them
+	CHECK_EQ(h_ai_roam(9), 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10);
+	CHECK_EQ(h_ai_roam(11), 1); CHECK_EQ(ARMY_B(11, 0x0052f0c6), 10);
+	T_MEN(9) = 900;                               // 1600 together: more than an army may hold, so they wait apart
+	CHECK_EQ(h_ai_roam(9), 0); CHECK_EQ(ARMY_B(9, 0x0052f200), 1);
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 11);
+	CHECK_EQ(h_ai_roam(11), 0); CHECK_EQ(ARMY_B(11, 0x0052f0c6), 20);
+	T_MEN(9) = 500; ARMY_B(9, 0x0052f0c0) = 4;     // in an enemy county, nobody waiting at home: to county 2's centre
+	ARMY_B(11, 0x0052f0ca) = 3;                   // (11 is not waiting: it has the lord's orders)
+	t_calls = 0;
+	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(t_calls, 1);
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 3);
+	ARMY_B(11, 0x0052f0ca) = 2; ARMY_B(9, 0x0052f0c0) = 2;
+	T_MEN(9) = 1200;                              // strong enough for lord 3's castle: as the game, it goes there
+	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(t_s3Pick, 6);
+	T_MEN(9) = 500;
+	ARMY_B(9, 0x0052f249) = 6; ARMY_B(9, 0x0052f0c6) = 0;   // besieging: left alone
+	CHECK_EQ(h_ai_roam(9), 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 0);
+	ARMY_B(9, 0x0052f249) = 0;
+	ARMY_B(9, 0x0052f0b0) = 1;                     // the human lord's army: the game's own pick, nothing changed
+	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(t_s3Pick, 77); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 0);
+}
+TEST(lsiege_gathering_only_because_of_the_rule)
+{
+	t_s3_gather();
+	g_lsiegeSet = 0; o_ai_target = t_s3_none;    // Any army: the game's own roaming step, nothing changed
+	ARMY_B(9, 0x0052f200) = 7; ARMY_B(9, 0x0052f0c6) = 55;
+	CHECK_EQ(h_ai_roam(9), 0);
+	CHECK_EQ(ARMY_B(9, 0x0052f200), 7); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 55);
+	g_lsiegeSet = 3;
+	COUNTY_B(4, 0x0053f9b5) = 0; COUNTY_B(6, 0x0053f9b5) = 0;   // no enemy county at all: nothing left out, the game's own
+	CHECK_EQ(h_ai_roam(9), 0);
+	CHECK_EQ(ARMY_B(9, 0x0052f200), 7); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 55);
+}
+TEST(lsiege_turned_away_army_waits_without_walking)
+{
+	t_s3_gather();
+	o_ai_roam = t_s3_roam_castle;
+	CHECK_EQ(h_ai_roam(11), 0);                   // its own roaming step marched it at the royal castle: it waits instead
+	CHECK_EQ(ARMY_B(11, 0x0052f200), 1);
+	CHECK_EQ(ARMY_B(11, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(11, 0x0052f0c7), 21);
+	CHECK_EQ(h_ai_roam(9), 1);                    // the smaller one joins it
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20);
+	h_ai_campaign(2, 9);                          // the lord sends it at the royal castle: it joins army 11 (no walk yet)
+	CHECK_EQ(ARMY_B(9, 0x0052f0ca), 2); CHECK_EQ(ARMY_B(9, 0x0052f201), 0);
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(9, 0x0052f200), 0);
+}
+
 /* ================================ the county minimap: a custom map under a stock map's file name */
 
 #define T_MINI_PIC ((BYTE *)0x00569590)
