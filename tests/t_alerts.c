@@ -325,7 +325,7 @@ TEST(alerts_history_click_goes_there_or_closes)
 	g_back = back;
 }
 
-TEST(menu_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
+TEST(alerts_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
 {
 	int six[6] = { 50, 85, 105, 45, 90, 45 };   // Display, Performance, Quality of life, System, Experimental, Alerts (about)
 	CHECK_EQ(menu_tab_split(six, 6, 8), 3);    // 240 + 16 against 180 + 16
