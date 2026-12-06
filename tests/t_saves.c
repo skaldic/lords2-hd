@@ -216,18 +216,23 @@ TEST(battle_save_written_once_when_on)
 	t_saves_done();
 }
 
-TEST(saves_tab_shows_its_rows_on_f10s_panel)
+// On F10's Experimental tab, after the 2.5D rows: a sixth F10 tab doesn't fit the scroll (five fill it), and the
+// menu bar's HD list has a line for each of the five.
+TEST(saves_rows_are_on_f10s_experimental_tab)
 {
 	BOOL mods = g_menuMods, battle = g_menuBattle;
 	g_menuMods = g_menuBattle = FALSE;
-	CHECK(menu_tab_shown(TAB_SAVES));
-	CHECK_EQ(menu_tab_count(TAB_SAVES), 2);
-	CHECK_EQ(kMenuTabItems[TAB_SAVES][0], M_QSAVE);
+	CHECK_EQ(MENU_TABS, 17);
+	CHECK_EQ(menu_tabs_shown(), HD_LINES);
+	CHECK(menu_tab_shown(TAB_DEBUG));
+	CHECK_EQ(menu_tab_count(TAB_DEBUG), 4);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][0], M_DBG_25D);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][2], M_QSAVE);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][3], M_BSAVE);
 	CHECK(!strcmp(kMenuLabel[M_QSAVE], "Quicksave keys"));
 	CHECK(!strcmp(kMenuLabel[M_BSAVE], "Save before battles"));
-	CHECK(!strcmp(kMenuTab[TAB_SAVES], "Saves"));
-	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_SAVES));
-	g_menuMods = FALSE; g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_SAVES));
+	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
+	g_menuMods = FALSE; g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
 	g_menuMods = mods; g_menuBattle = battle;
 	char v[64]; BOOL r;
 	g_saveOk = TRUE; g_saveKeys = FALSE;

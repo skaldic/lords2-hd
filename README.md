@@ -506,14 +506,14 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
-| Saves | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
-| Saves | Save before battles | Off, On (_BATTLE) | Off | `BattleSave` |
+| Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
+| Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
 
-The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
+The Experimental tab's 2.5D rows are work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
 
-**Saves** (single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
+**Saves** (F10, Experimental tab; single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
 the game and F7 pressed twice (within 3 seconds) loads that save (the game's own F6 and F7 work only in its
 debug mode). **Save before battles**: a save as each campaign battle starts; load it to fight that battle again
 from its start. Both are the game's own saves, files `_QUICK.sav` and `_BATTLE.sav` (its Load list shows them as

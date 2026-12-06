@@ -4548,7 +4548,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 18
+#define MENU_TABS 17
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5221,7 +5221,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_COUNT };   // (M_QSAVE, M_BSAVE: the Saves tab, TAB_SAVES)
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -5247,8 +5247,7 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 13
 #define TAB_COSTS 14
 #define TAB_FIXES 15
-#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
-#define TAB_SAVES 17   // F10's, after Experimental: quicksave keys, the save before a battle (save_*)
+#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress) and the saves (save_*), after the Mods panel's in the list. (No sixth F10 tab: five fill the scroll.)
 static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
 static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
 static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
@@ -5260,7 +5259,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Saves" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5278,8 +5277,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, -1 },
-	{ M_QSAVE, M_BSAVE, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_QSAVE, M_BSAVE, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5362,7 +5360,7 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG && tab != TAB_SAVES : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_SAVES;
+	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
@@ -5464,7 +5462,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
 	case M_QSAVE: snprintf(v, n, "%s%s", g_saveKeys ? "On (F6 save, F7 load)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
-	case M_BSAVE: snprintf(v, n, "%s%s", g_saveBattle ? "On (_BATTLE)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
+	case M_BSAVE: snprintf(v, n, "%s%s", g_saveBattle ? "On (battle)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
 	}
 }
 // An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
@@ -5917,7 +5915,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_SAVES || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5925,8 +5923,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
-			: g_menuTab == TAB_SAVES ? "Single player; on the county map. Files _QUICK and _BATTLE: names you can't type"
+			: g_menuTab == TAB_DEBUG ? "2.5D: next battle, field battles only. Saves: single player (quick, battle)"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -13400,14 +13397,11 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_SAVES) { // under its 2 rows: when, and the files (names the save box can't make)
-		ctext("Single player, on the county map: F6 saves, F7 twice loads", x0, y0 + 174, MS_W, small, ink);
-		ctext("Files _QUICK and _BATTLE, with the game's own saves: they", x0, y0 + 188, MS_W, small, ink);
-		ctext("load without the patch, and no name you type is used", x0, y0 + 202, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
-		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
-		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
+	if (g_menuTab == TAB_DEBUG) { // under its 4 rows (the last ends near y0 + 134): the 2.5D two, then the saves
+		ctext("2.5D (work in progress): from the next battle", x0, y0 + 160, MS_W, small, ink);
+		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 174, MS_W, small, ink);
+		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 188, MS_W, small, ink);
+		ctext("Load list: quick and battle, never one of your saves", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
@@ -15182,6 +15176,8 @@ static void clicklog_frame(void)
 // The battle save: at the first frame of a campaign battle (DAT_0057c8fc 2; not a custom battle, DAT_0057a0f0), before
 // its first step. The game takes a save made in a battle back into that battle (FUN_004976a1 -> FUN_00477c89,
 // "setup_battle reloaded"), so loading _BATTLE fights it again from its start.
+// The game's lettering draws _ as a space (00400000.c:1042) and its save box stores what is typed as it is (FUN_00401a20
+// takes no _), so its Load list shows these as "quick" and "battle": never write _ in a panel or a note.
 #define SAVE_QUICK "_QUICK.sav"
 #define SAVE_BATTLE "_BATTLE.sav"
 #define SAVE_KEY VK_F6   // (the game's F6 and F7 only work in its debug mode, DAT_0053f684; F8 loads OLD_TURN)
