@@ -88,6 +88,7 @@ static void t_reset(void)
 #include "t_ai.c"
 #include "t_orders.c"
 #include "t_campaign.c"
+#include "t_alerts.c"
 #include "t_settings.c"
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
