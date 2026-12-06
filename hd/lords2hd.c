@@ -202,6 +202,8 @@ static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing ov
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
+static int g_countyLooks;     // [Experimental] CountyLooks: 0 off, 1 light, 2 medium: ruined and thriving counties look it on the county map (cl_update)
+static BOOL g_clNoWide;       // no widened map redraw hook (Wide=0): county looks stay off, whatever the setting (set after install_wide)
 static BOOL g_softShadows;    // [Display] SoftShadows: battle troops' shadows darken the ground instead of being black (shade_px)
 static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers this season (to test seasonal art in custom battles)
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
@@ -300,6 +302,7 @@ static void read_settings(void)
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
 	g_seasons = GetPrivateProfileIntA("Display", "Seasons", 1, g_iniPath) != 0;
+	g_countyLooks = max(0, min(2, (int)GetPrivateProfileIntA("Experimental", "CountyLooks", 0, g_iniPath)));
 	g_softShadows = GetPrivateProfileIntA("Display", "SoftShadows", 0, g_iniPath) != 0;
 	g_testSeason = max(0, min(4, (int)GetPrivateProfileIntA("Debug", "TestSeason", 0, g_iniPath)));
 	g_perfLogOn = GetPrivateProfileIntA("Debug", "PerfLog", 0, g_iniPath) != 0;
@@ -1885,6 +1888,9 @@ static struct { const BYTE *buf; DWORD *px; BYTE *wave; int frames; char name[32
 static DWORD g_setSeq; // load order, for evicting the set used longest ago
 static DWORD *g_layer;
 static BYTE *g_layerShadow, *g_layerValid;
+static BYTE *g_clFx, *g_clFxS;   // county looks: the county's colour under each map pixel (see cl_overlay)
+static BOOL g_clMapDraw;         // the map itself is being drawn (h_redraw_map, h_top_layer): its sprites are marked 3 in
+                                 // g_sprValid, so county looks put smoke, light and colour on them and not on windows
 // Shore waves: each 2x ground pixel's distance to the shore (0 = not water near a shore).
 #define WAVE_BAND 14
 static BYTE *g_waveD;
@@ -2041,6 +2047,7 @@ static void tiles_forget_buffer(const void *buffer)
 	for (int i = 0; i < MAX_TILE_SETS; i++) if (g_tileSets[i].buf == buffer) { g_tileSets[i].buf = NULL; g_layerGen++; }
 }
 
+static void cl_forget(void);
 static void tiles_loaded(const char *name, void *buffer, int size)
 {
 	if (!g_hdTiles || !buffer || size < 8) return;
@@ -2065,6 +2072,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 		}
 		if (slot < 0) slot = oldestFree >= 0 ? oldestFree : oldest;
 		if (g_tileSets[slot].px) logf_("HD tiles %s let go for %s", g_tileSets[slot].name, base);
+		cl_forget();   // county looks' tinted copies of this art (a new set may come to the same address)
 		free(g_tileSets[slot].px);
 		free(g_tileSets[slot].wave);
 		g_tileSets[slot].px = NULL;
@@ -2097,6 +2105,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 		g_waveD = calloc(MAX_W * 2, GAME_H * 2);
 		g_layerShadow = calloc(MAX_W, GAME_H);
 		g_layerValid = calloc(MAX_W, GAME_H);
+		g_clFx = calloc(MAX_W, GAME_H);
 		g_sprLayer = malloc(MAX_W * 2 * GAME_H * 2 * 4);
 		g_sprShadow = calloc(MAX_W, GAME_H);
 		g_sprValid = calloc(MAX_W, GAME_H);
@@ -2106,13 +2115,666 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 	logf_("HD tiles %s: %d frames", base, g_tileSets[slot].frames);
 }
 
+// County looks ([Experimental] CountyLooks: 0 off, 1 light, 2 medium; F10 Experimental: "County looks", off by default).
+// Drawing only: a county in a bad way looks it on the county map, and one doing well too. Nothing in the game's tables
+// is written, and no random numbers are drawn (scars, fires and smoke come from hashes of map positions and the clock).
+// - Each county gets a look at every map redraw (cl_update). Your own counties (owner 0x53f9b5 = the player at
+//   0x57c8cc) by their happiness (+0x0c, signed): under 25 (the game's own revolt line, FUN_0044aa41) ruined, to 50
+//   struggling, from 76 thriving. Anyone's county is pillaged while an army of another lord stands in it (the game
+//   then wrecks a field each step, FUN_0046673c) or one of its industries burns (+0x296 + k*0x18 at 3 or more, set by
+//   FUN_0046873f, the game drawing its fire). Happiness is read only for your own counties: the side panel shows it
+//   for no one else's (FUN_0040f7d3: only when the owner is 0x57c8cc), so the look gives nothing away, in multiplayer too.
+// - The HD ground of a county's cells is tinted when stamped (cl_tile). Ruined or pillaged: burnt scars on open land
+//   (charred hearts, a straw-coloured rim, ash), which keep clear of fields, towns, mountains and the county's edge
+//   (the scar shrinks towards them instead of being cut off), barren fields scorched, fallow ones dusty and weedy; the
+//   whole county darker, greyer and warmer (half as much when only ruined), the colour easing off over the cell next
+//   to a county that isn't. Struggling: fields dusty and weedy. Thriving: richer crops. The scars follow a noise fixed
+//   to the map (cl_tex: a 1024-pixel texture that repeats), so they run across cells; which neighbours a cell has comes
+//   from the map's own table (cl_neighbours), not from what is on the screen, so nothing changes as the map scrolls.
+// - A pillaged county's town burns with the game's own fire (cl_fires), and on Medium one burnt field and one scar too
+//   (a field on Light); their light falls on the land around them and smoke rises from them (cl_overlay, each frame).
+//   A ruined county smoulders: thin smoke over one scar (Medium). Water and snow keep their colours. With the map's AI
+//   art off there are only the fires.
+enum { CL_NORMAL, CL_THRIVING, CL_STRUGGLING, CL_RUINED, CL_LEVEL = 3, CL_PILLAGED = 4 };
+// a cell's ground: open land, barren or reclaiming field, fallow, wheat or meadow, town / mountain / castle (no scars)
+enum { CK_OPEN, CK_SCORCH, CK_FALLOW, CK_CROP, CK_PLAIN };
+static BYTE g_clLook[64];       // each county's look as of this redraw
+typedef struct {
+	float cover_p, cover_r;     // share of open land scarred: pillaged, ruined
+	float dark, field, dust;    // how dark a scar's heart, a barren field's scorch, a neglected field's dust
+	float embers;               // embers per 4x4 block of a scar's heart (pillaged; ruined a third)
+	float grade;                // the county's colour (pillaged; ruined 0.4 of it)
+	float glow, glow_r;         // fire light: strength, reach (2x pixels)
+	float plume_w;              // width of a fire's smoke
+	int fires_open, fires_field, smoke_r, plumes;   // per county: scars and fields on fire, smouldering scars, smoke columns
+} cl_level;
+static const cl_level kClLevel[3] = {
+	{ 0 },
+	{ .17f, .12f, .65f, .55f, .6f, 0, .6f, .7f, 70, 1.0f, 0, 1, 0, 1 },          // light
+	{ .29f, .21f, .80f, .72f, .8f, .006f, .9f, 1.5f, 105, 1.25f, 1, 1, 1, 2 },   // medium
+};
+static const char *const kClName[3] = { "Off", "Light", "Medium" };
+#define CL_LV (&kClLevel[g_countyLooks >= 1 && g_countyLooks <= 2 ? g_countyLooks : 0])
+// The tile being stamped: its tint (0 none, else look | kind << 3 | county << 8), its place on the map (in 1x pixels)
+// and its eight neighbours (cl_neighbours: bits 0..7 a neighbour scars keep clear of, NE NW SE SW N S E W; bits 8 + 2k
+// a neighbour's colour class where it is below the cell's, 3 where not).
+static struct { int look, wx, wy, nb; } g_clTile;
+#define CL_KEY_LOOK(k)   ((k) & 7)
+#define CL_KEY_KIND(k)   (((k) >> 3) & 7)
+#define CL_KEY_COUNTY(k) ((k) >> 8)
+#define CL_NB_NONE 0xffff00     // no neighbours known: no keeping clear, no easing off
+static int g_clKeyMemo[0x8000];   // (cl_key)
+static WORD g_clKeyGen[0x8000], g_clGen = 1;
+
+static void cl_log_sets(void);
+static void cl_update(void)
+{
+	if (!++g_clGen) { memset(g_clKeyGen, 0, sizeof g_clKeyGen); g_clGen = 1; }
+	memset(g_clLook, 0, sizeof g_clLook);
+	if (!g_countyLooks || g_clNoWide) return;
+	int n = *(const int *)0x0056d5dc, me = *(const int *)0x0057c8cc;
+	if (n <= 0 || n >= 64) return;
+	for (int c = 1; c <= n; c++) {
+		const BYTE *k = (const BYTE *)0x0053f9b0 + c * 0x300;
+		int look = CL_NORMAL;
+		if (k[5] && k[5] == me) {
+			int h = (signed char)k[0x0c];
+			look = h < 25 ? CL_RUINED : h <= 50 ? CL_STRUGGLING : h >= 76 ? CL_THRIVING : CL_NORMAL;
+		}
+		for (int i = 0; i < 4; i++) if ((signed char)k[0x296 + i * 0x18] >= 3) look |= CL_PILLAGED;
+		g_clLook[c] = (BYTE)look;
+	}
+	for (int a = 1; a <= 150; a++) {   // the map's objects: type 1 an army, +0 its lord, +0x10 the county it is in, +0x168 men
+		const BYTE *o = (const BYTE *)0x0052f0b0 + a * 0x1a4;
+		int c = o[0x10];
+		if (o[8] != 1 || c < 1 || c > n || *(const int *)(o + 0x168) <= 0) continue;
+		if ((signed char)o[0] != (signed char)((const BYTE *)0x0053f9b5)[c * 0x300]) g_clLook[c] |= CL_PILLAGED;
+	}
+	cl_log_sets();
+	for (int c = 1; c <= n; c++)   // no county thrives with an enemy in it
+		if ((g_clLook[c] & CL_PILLAGED) && (g_clLook[c] & CL_LEVEL) == CL_THRIVING) g_clLook[c] &= ~CL_LEVEL;
+}
+static BOOL cl_charred(int look) { return (look & CL_LEVEL) == CL_RUINED || (look & CL_PILLAGED); }
+static int cl_gclass(int look) { return (look & CL_PILLAGED) ? 2 : (look & CL_LEVEL) == CL_RUINED ? 1 : 0; }
+static float cl_gstrength(int cls) { return cls == 2 ? CL_LV->grade : cls == 1 ? 0.4f * CL_LV->grade : 0; }
+
+// The ground file the game draws a cell with (the choice of h_cell_ground), and whether it is one scars keep off.
+static const BYTE *cl_set_buf(const BYTE *cell)
+{
+	int sel = cell[2] & 0x1c;
+	if (*(const int *)0x0053f264 == 1 && !(cell[2] & 0x20)) sel = 0;
+	switch (sel) {
+	case 0x00: return *(BYTE **)0x00568208;
+	case 0x04: return *(BYTE **)0x0053e914;
+	case 0x08: return *(BYTE **)0x0057d344;
+	case 0x0c: return *(BYTE **)0x0055409c;
+	case 0x10: return *(BYTE **)0x0056898c;
+	}
+	return NULL;
+}
+static BOOL cl_built(const BYTE *buf)   // mountains, towns, castles
+{
+	if (!buf) return FALSE;
+	for (int i = 0; i < MAX_TILE_SETS; i++)
+		if (g_tileSets[i].buf == buf)
+			return !_strnicmp(g_tileSets[i].name, "mtns", 4) || !_strnicmp(g_tileSets[i].name, "town", 4) ||
+				!_strnicmp(g_tileSets[i].name, "castle", 6);
+	return FALSE;
+}
+static void cl_log_sets(void)   // once, when the ground sets are all there: which file each selector draws
+{
+	static BOOL done;
+	if (done) return;
+	char line[256] = "";
+	int n = 0;
+	for (int sel = 0; sel <= 0x10; sel += 4) {
+		BYTE cell[3] = { 0, 0, (BYTE)sel };
+		const BYTE *buf = cl_set_buf(cell);
+		const char *name = "?";
+		for (int i = 0; i < MAX_TILE_SETS; i++) if (buf && g_tileSets[i].buf == buf) name = g_tileSets[i].name;
+		n += name[0] != '?';
+		snprintf(line + strlen(line), sizeof line - strlen(line), " %02x %s%s", sel, name, buf && cl_built(buf) ? " (no scars)" : "");
+	}
+	if (n < 5) return;
+	done = TRUE;
+	logf_("County looks: ground files by selector:%s", line);
+}
+static int cl_kind(int rec)
+{
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int st = cell[0], c = cell[7];
+	if (cell[1] & 0x20) return st == 0 || st >= 0x17 ? CK_SCORCH : st == 1 ? CK_FALLOW : CK_CROP;
+	if ((c > 0 && c < 64 && rec == *(const int *)(0x0053fa20 + c * 0x300)) || cl_built(cl_set_buf(cell))) return CK_PLAIN;
+	return CK_OPEN;
+}
+
+// The tint key of the cell of record rec, 0: none. Kept for the redraw (g_clGen, counted by cl_update): each cell is
+// asked for by its eight neighbours too.
+static int cl_key_new(int rec);
+static int cl_key(int rec)
+{
+	if (!g_countyLooks || rec <= 0 || rec >= 0x8000) return 0;
+	if (g_clKeyGen[rec] != g_clGen) { g_clKeyMemo[rec] = cl_key_new(rec); g_clKeyGen[rec] = g_clGen; }
+	return g_clKeyMemo[rec];
+}
+static int cl_key_new(int rec)
+{
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int county = cell[7], look = county > 0 && county < 64 ? g_clLook[county] : 0;
+	if (!look) return 0;
+	int kind = cl_kind(rec), lv = look & CL_LEVEL;
+	BOOL any = cl_gclass(look) || ((kind == CK_SCORCH || kind == CK_FALLOW) && lv == CL_STRUGGLING) ||
+		(kind == CK_CROP && (lv == CL_STRUGGLING || lv == CL_THRIVING));
+	return any ? look | kind << 3 | county << 8 : 0;
+}
+// Scars are drawn on it: open land of a ruined or pillaged county.
+static BOOL cl_scarred(int key) { return key && CL_KEY_KIND(key) == CK_OPEN && cl_charred(CL_KEY_LOOK(key)); }
+
+// The map's table of cells (0x55cea0: 65 columns by 129 rows of records; sea and shore 0xfff0000 and up). The game
+// draws row by row (FUN_0040526e), each row half a cell (15) below the last, every other one half a cell (30) to the
+// left: rows the first row drawn (0x5651b8) plus an odd number. -1 off the table.
+static int cl_cell_rec(int col, int row)
+{
+	return col < 0 || col > 0x40 || row < 0 || row > 0x80 ? -1 : *(const int *)(0x0055cea0 + col * 4 + row * 0x104);
+}
+static const int kClNbX[8] = { 1, -1, 1, -1, 0, 0, 2, -2 }, kClNbY[8] = { -1, -1, 1, 1, -2, 2, 0, 0 };   // half cells
+// The neighbours of the cell of record rec at column col, row row (key: its own tint key), as g_clTile.nb.
+static int cl_neighbours(int rec, int key, int col, int row)
+{
+	if (!key || cl_cell_rec(col, row) != rec) return CL_NB_NONE;
+	int left = (row - *(const int *)0x005651b8) & 1, mine = cl_gclass(CL_KEY_LOOK(key)), nb = 0;
+	for (int k = 0; k < 8; k++) {
+		int dy = kClNbY[k], c = col + (dy == 1 || dy == -1 ? (kClNbX[k] > 0 ? 1 - left : -left) : kClNbX[k] / 2);
+		int r = cl_cell_rec(c, row + dy), cls = 3;
+		if (r == -1) { nb |= 3 << (8 + 2 * k); continue; }   // off the map: as if like this cell
+		if (r >= 0xfff0000) { nb |= 1 << k; cls = 0; }      // sea, shore
+		else if (r > 0 && r < 0x8000) {
+			int nk = cl_key(r);
+			if (!cl_scarred(nk)) nb |= 1 << k;
+			cls = nk ? cl_gclass(CL_KEY_LOOK(nk)) : 0;
+		}
+		nb |= (cls < mine ? cls : 3) << (8 + 2 * k);
+	}
+	return nb;
+}
+
+static DWORD cl_hash(int x, int y, DWORD seed)
+{
+	DWORD h = (DWORD)x * 374761393u + (DWORD)y * 668265263u + seed * 2246822519u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static float cl_smooth(float e0, float e1, float x)
+{
+	float t = (x - e0) / (e1 - e0);
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return t * t * (3 - 2 * t);
+}
+static int cl_clamp(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5f); }
+
+// The noise texture: CL_NT x CL_NT map pixels (1x), repeating, made once (cl_tex_build, about 0.2 s). Each texel holds
+// four bytes: the scars' noise (warped value noise, octaves 60, 27, 12 and 5 pixels, plus grain), coal streaks, ash
+// and weed tufts.
+#define CL_NT 1024
+static DWORD *g_clTex;
+static float g_clN0 = 0, g_clNS = 1.0f / 255;   // scar byte b stands for g_clN0 + b * g_clNS
+static int g_clHist[256];                       // how many texels hold each scar byte
+typedef struct { int n; float *v; } cl_oct;
+static BOOL cl_oct_make(cl_oct *o, float cell, DWORD seed)
+{
+	o->n = max(1, (int)(CL_NT / cell + 0.5f));
+	o->v = malloc((size_t)o->n * o->n * sizeof(float));
+	if (!o->v) return FALSE;
+	for (int i = 0; i < o->n * o->n; i++) o->v[i] = (cl_hash(i % o->n, i / o->n, seed) & 0xffff) / 65535.0f;
+	return TRUE;
+}
+static float cl_oct_at(const cl_oct *o, float x, float y)   // x, y in texels; the lattice repeats with the texture
+{
+	float fx = (x + CL_NT) * o->n / CL_NT, fy = (y + CL_NT) * o->n / CL_NT;   // (x, y over -CL_NT: never below 0)
+	int ix = (int)fx, iy = (int)fy;
+	float tx = fx - ix, ty = fy - iy;
+	tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+	int x0 = ix % o->n, y0 = iy % o->n, x1 = x0 + 1 == o->n ? 0 : x0 + 1, y1 = y0 + 1 == o->n ? 0 : y0 + 1;
+	const float *r0 = o->v + y0 * o->n, *r1 = o->v + y1 * o->n;
+	return (r0[x0] + (r0[x1] - r0[x0]) * tx) * (1 - ty) + (r1[x0] + (r1[x1] - r1[x0]) * tx) * ty;
+}
+#define CL_OCTS 18
+static const float kClCell[CL_OCTS] = { 60, 27, 12, 5,  45, 17,  45, 17,  4, 2,  11, 4.5f, 2,  18, 7, 3,  6.5f, 3 };
+static const float kClWt[CL_OCTS] = { .5f, .27f, .15f, .08f,  .6f, .4f,  .6f, .4f,  .6f, .4f,  .5f, .3f, .2f,  .5f, .3f, .2f,  .6f, .4f };
+static void cl_tex_fields(const cl_oct *o, int x, int y, float f[5])   // base, grain, streak, ash, tuft at texel x, y
+{
+	float wx = 0, wy = 0, s;
+	for (int i = 4; i < 6; i++) wx += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y);
+	for (int i = 6; i < 8; i++) wy += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y);
+	float px = x + (wx - 0.5f) * 40, py = y + (wy - 0.5f) * 40;
+	s = 0; for (int i = 0; i < 4; i++) s += kClWt[i] * cl_oct_at(&o[i], px, py); f[0] = s;
+	s = 0; for (int i = 8; i < 10; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[1] = s;
+	s = 0; for (int i = 10; i < 13; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[2] = s;
+	s = 0; for (int i = 13; i < 16; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[3] = s;
+	s = 0; for (int i = 16; i < 18; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[4] = s;
+}
+static BOOL cl_tex_build(void)
+{
+	static BOOL failed;
+	if (g_clTex || failed) return g_clTex != NULL;
+	LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0); QueryPerformanceFrequency(&fq);
+	cl_oct o[CL_OCTS] = { { 0 } };
+	DWORD *tex = malloc((size_t)CL_NT * CL_NT * 4);
+	BOOL ok = tex != NULL;
+	for (int i = 0; i < CL_OCTS && ok; i++) ok = cl_oct_make(&o[i], kClCell[i], 100 + i);
+	if (ok) {
+		// each field stretched to 0..1 by its range, found on a sample of the texture (as the mock-up's fbm)
+		float lo[5], hi[5], f[5];
+		for (int k = 0; k < 5; k++) lo[k] = 1e9f, hi[k] = -1e9f;
+		for (int y = 0; y < CL_NT; y += 4)
+			for (int x = 0; x < CL_NT; x += 4) {
+				cl_tex_fields(o, x, y, f);
+				for (int k = 0; k < 5; k++) { if (f[k] < lo[k]) lo[k] = f[k]; if (f[k] > hi[k]) hi[k] = f[k]; }
+			}
+		for (int k = 0; k < 5; k++) if (hi[k] <= lo[k]) hi[k] = lo[k] + 1;
+		g_clN0 = -0.05f; g_clNS = 1.1f / 255;   // base + 0.10 * (grain - 0.5) lies in -0.05..1.05
+		memset(g_clHist, 0, sizeof g_clHist);
+		for (int y = 0; y < CL_NT; y++)
+			for (int x = 0; x < CL_NT; x++) {
+				cl_tex_fields(o, x, y, f);
+				float v[5];
+				for (int k = 0; k < 5; k++) { v[k] = (f[k] - lo[k]) / (hi[k] - lo[k]); v[k] = v[k] < 0 ? 0 : v[k] > 1 ? 1 : v[k]; }
+				int b0 = cl_clamp((v[0] + 0.10f * (v[1] - 0.5f) - g_clN0) / g_clNS);
+				g_clHist[b0]++;
+				tex[y * CL_NT + x] = (DWORD)b0 | (DWORD)cl_clamp(v[2] * 255) << 8 | (DWORD)cl_clamp(v[3] * 255) << 16 |
+					(DWORD)cl_clamp(v[4] * 255) << 24;
+			}
+	}
+	for (int i = 0; i < CL_OCTS; i++) free(o[i].v);
+	if (!ok) { free(tex); failed = TRUE; logf_("County looks: no memory for the noise texture"); return FALSE; }
+	QueryPerformanceCounter(&t1);
+	g_clTex = tex;
+	logf_("County looks: noise texture made in %.0f ms", (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
+	return TRUE;
+}
+// The scars' noise at 2x map point X, Y (bilinear between texels), and the other fields there (0..1, nearest texel;
+// ch 1 streak, 2 ash, 3 tuft; scale stretches the field, for another field from the same bytes).
+static float cl_tex_n(int X, int Y)
+{
+	int x = (X >> 1) & (CL_NT - 1), y = (Y >> 1) & (CL_NT - 1), x1 = (x + 1) & (CL_NT - 1), y1 = (y + 1) & (CL_NT - 1);
+	float tx = (X & 1) * 0.5f, ty = (Y & 1) * 0.5f;
+	float a = (float)(g_clTex[y * CL_NT + x] & 255), b = (float)(g_clTex[y * CL_NT + x1] & 255);
+	float c = (float)(g_clTex[y1 * CL_NT + x] & 255), d = (float)(g_clTex[y1 * CL_NT + x1] & 255);
+	return g_clN0 + g_clNS * ((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
+}
+static float cl_tex_f(int X, int Y, int ch, float scale)
+{
+	int x = (int)floorf(X * 0.5f * scale) & (CL_NT - 1), y = (int)floorf(Y * 0.5f * scale) & (CL_NT - 1);
+	return ((g_clTex[y * CL_NT + x] >> (8 * ch)) & 255) / 255.0f;
+}
+// The scar noise value above which this share of the map lies.
+static float cl_thr(float cover)
+{
+	static float memo[4][2];   // (cover, threshold) of the last few asked
+	static int next;
+	for (int i = 0; i < 4; i++) if (memo[i][0] == cover && cover > 0) return memo[i][1];
+	int total = CL_NT * CL_NT, want = (int)(cover * total), above = 0, b = 255;
+	for (; b > 0 && above + g_clHist[b] <= want; b--) above += g_clHist[b];
+	float t = g_clN0 + g_clNS * b;
+	memo[next][0] = cover; memo[next][1] = t; next = (next + 1) & 3;
+	return t;
+}
+// How far 2x point (u, v), taken from the cell's centre, is from neighbour k's diamond, in half cells: 0 on its edge.
+// The cells that aren't neighbours are 2 or more away, so anything that eases off by 1.6 is the same on both sides of
+// every edge.
+static float cl_delta(int k, float u, float v)
+{
+	return fabsf(u - kClNbX[k] * 60.0f) / 60 + fabsf(v - kClNbY[k] * 30.0f) / 30 - 1;
+}
+// The scar noise at 2x map point X, Y (u, v from the cell's centre), lowered near the neighbours scars keep clear of.
+static float cl_scar_n(int X, int Y, float u, float v, int nb)
+{
+	float f = 1;
+	for (int k = 0; k < 8; k++)
+		if (nb & (1 << k)) { float s = cl_smooth(0.3f, 1.6f, cl_delta(k, u, v)); if (s < f) f = s; }
+	return cl_tex_n(X, Y) - 0.32f * (1 - f);
+}
+// How much of the county's colour at (u, v): its own, easing to a lower neighbour's over the cell.
+static float cl_grade_at(int key, int nb, float u, float v)
+{
+	float g = cl_gstrength(cl_gclass(CL_KEY_LOOK(key))), out = g;
+	if (g <= 0) return 0;
+	for (int k = 0; k < 8; k++) {
+		int c = (nb >> (8 + 2 * k)) & 3;
+		if (c == 3) continue;
+		float gn = cl_gstrength(c), t = gn + (g - gn) * cl_smooth(0, 1, cl_delta(k, u, v));
+		if (t < out) out = t;
+	}
+	return out;
+}
+// The county's colour, k of it: darker, greyer, warmer.
+static void cl_grade(float *r, float *g, float *b, float k)
+{
+	float L = 0.3f * *r + 0.59f * *g + 0.11f * *b, s = 1 - 0.40f * k, d = 1 - 0.24f * k;
+	*r = (L + (*r - L) * s) * d * (1 + 0.06f * k);
+	*g = (L + (*g - L) * s) * d * (1 - 0.01f * k);
+	*b = (L + (*b - L) * s) * d * (1 - 0.12f * k);
+}
+// One 2x pixel of a tile's ground: c its colour, det its grain (its brightness less the area's), key as cl_key's,
+// X, Y its map position (2x), n the scar noise there (cl_scar_n; scarred ground only), gv the county's colour there.
+static DWORD cl_px(DWORD c, float det, int key, int X, int Y, float n, float gv)
+{
+	const cl_level *lv = CL_LV;
+	float r = (float)((c >> 16) & 255), g = (float)((c >> 8) & 255), b = (float)(c & 255), L = 0.3f * r + 0.59f * g + 0.11f * b;
+	int look = CL_KEY_LOOK(key), lvl = look & CL_LEVEL, kind = CL_KEY_KIND(key);
+	BOOL charred = cl_charred(look), pill = (look & CL_PILLAGED) != 0;
+	BOOL water = b > g && b > r, snow = min(r, min(g, b)) > 170 && max(r, max(g, b)) - min(r, min(g, b)) < 40;
+	float R = r, G = g, B = b;
+	if (kind == CK_OPEN && charred && !water && !snow) {   // burnt: a straw rim, burnt grass, coal in the heart, ash
+		float thr = cl_thr(pill ? lv->cover_p : lv->cover_r);
+		float d = cl_smooth(thr, thr + 0.16f, n), ring = cl_smooth(thr - 0.07f, thr + 0.02f, n) * 0.8f;
+		R += (L * 1.00f + 16 - R) * ring; G += (L * 0.84f + 8 - G) * ring; B += (L * 0.52f - B) * ring;
+		if (d > 0) {
+			float streak = cl_tex_f(X, Y, 1, 1), ashn = cl_smooth(0.55f, 0.78f, cl_tex_f(X, Y, 2, 1));
+			float coal = 0.7f + 0.6f * streak, cm = cl_smooth(0.25f, 0.85f, d), am = ashn * cl_smooth(0.55f, 1, d) * 0.35f;
+			float cr = L * 0.52f + 12 + det * 1.2f, cg = L * 0.38f + 8 + det * 1.2f, cb = L * 0.24f + 3 + det * 1.2f;
+			cr += ((L * 0.22f + 20) * coal + det * 1.4f - cr) * cm;
+			cg += ((L * 0.22f + 18) * coal + det * 1.4f - cg) * cm;
+			cb += ((L * 0.22f + 16) * coal + det * 1.4f - cb) * cm;
+			cr += (132 + det * 0.7f - cr) * am; cg += (128 + det * 0.7f - cg) * am; cb += (120 + det * 0.7f - cb) * am;
+			float a = d * 2.2f > lv->dark ? lv->dark : d * 2.2f;
+			R += (cr - R) * a; G += (cg - G) * a; B += (cb - B) * a;
+			float ep = lv->embers * (pill ? 1 : 0.3f);
+			if (ep > 0 && d > 0.6f && (cl_hash(X >> 2, Y >> 2, 11) % 100000) < (DWORD)(ep * 100000)) {   // an ember
+				float ex = (X & 3) - 1.5f, ey = (Y & 3) - 1.5f, e = (1 - (ex * ex + ey * ey) / 4.5f) * 0.9f;
+				if (e > 0) { R += (255 - R) * e; G += (140 - G) * e; B += (45 - B) * e; }
+			}
+		}
+	}
+	else if (kind == CK_SCORCH && charred) {   // a barren field burnt
+		float ashn = cl_smooth(0.5f, 0.78f, cl_tex_f(X + 311, Y + 97, 2, 0.8f)) * 0.5f, a = lv->field;
+		float cr = L * 0.2f + 30 + det * 1.3f, cg = L * 0.2f + 26 + det * 1.3f, cb = L * 0.2f + 22 + det * 1.3f;
+		cr += (128 + det - cr) * ashn; cg += (124 + det - cg) * ashn; cb += (116 + det - cb) * ashn;
+		R += (cr - R) * a; G += (cg - G) * a; B += (cb - B) * a;
+	}
+	else if ((kind == CK_FALLOW && (charred || lvl == CL_STRUGGLING)) || ((kind == CK_SCORCH || kind == CK_CROP) && lvl == CL_STRUGGLING)) {
+		float dust = lv->dust, a = 0.5f * dust;   // neglected: dried and dusty, weeds coming through in tufts
+		R += (L * 1.04f + 14 - R) * a; G += (L * 0.95f + 10 - G) * a; B += (L * 0.74f + 2 - B) * a;
+		float tuft = cl_smooth(0.64f, 0.74f, cl_tex_f(X, Y, 3, 1)) * cl_smooth(0.4f, 0.6f, cl_tex_f(X + 517, Y + 203, 2, 0.4f)) * 0.95f * dust;
+		float sh = (L - 100) * 0.45f;
+		R += (58 + sh - R) * tuft; G += (84 + sh - G) * tuft; B += (30 + sh - B) * tuft;
+	}
+	else if (kind == CK_CROP && lvl == CL_THRIVING) {   // richer
+		R = (L + (r - L) * 1.12f) * 1.05f; G = (L + (g - L) * 1.12f) * 1.05f; B = L + (b - L) * 1.12f;
+	}
+	if (gv > 0) cl_grade(&R, &G, &B, gv);
+	return (DWORD)(cl_clamp(R) << 16 | cl_clamp(G) << 8 | cl_clamp(B));
+}
+// Whether 2x pixel px, py of a tile is one the stamp draws (its diamond, as stamp_tile's rows).
+static BOOL cl_inside(int px, int py)
+{
+	int r = py >> 1, k = r < TILE_H / 2 ? r : TILE_H - 1 - r, w = 2 + 4 * k, x0 = (TILE_W - w) / 2, tx = px >> 1;
+	return tx >= x0 && tx < x0 + w;
+}
+// The tinted 2x pixels of frame "index" of a ground set (hd: its plain pixels) for the tile in g_clTile, from a cache
+// of recent tiles (a tile's tint depends on its place, so each cell has its own), and the county's colour over its 1x
+// pixels (g_clTileFx, for what stands on it: cl_overlay).
+#define CL_CACHE 1024
+typedef struct { const DWORD *hd; int look, wx, wy, nb; DWORD use; DWORD px[TILE_W * 2 * TILE_H * 2]; BYTE fx[TILE_W * TILE_H]; } cl_cached;
+static cl_cached *g_clCache[CL_CACHE];   // made as needed
+static DWORD g_clUse;
+static const BYTE *g_clTileFx;
+static void cl_forget(void) { for (int i = 0; i < CL_CACHE; i++) if (g_clCache[i]) g_clCache[i]->hd = NULL; }
+static const DWORD *cl_tile(const DWORD *hd)
+{
+	static BYTE none[TILE_W * TILE_H];
+	int look = g_clTile.look, wx = g_clTile.wx, wy = g_clTile.wy, nb = g_clTile.nb;
+	g_clTileFx = none;
+	if (!cl_tex_build()) return hd;
+	unsigned slot = (cl_hash(wx, wy, (DWORD)look * 31u + (DWORD)nb) ^ (DWORD)(UINT_PTR)hd) % CL_CACHE, alt = (slot + 1) % CL_CACHE;
+	for (int i = 0; i < 2; i++) {
+		cl_cached *e = g_clCache[i ? alt : slot];
+		if (e && e->hd == hd && e->look == look && e->wx == wx && e->wy == wy && e->nb == nb) {
+			e->use = ++g_clUse; g_clTileFx = e->fx; return e->px;
+		}
+	}
+	#define CL_FREE(i) (!g_clCache[i] || !g_clCache[i]->hd)
+	unsigned s = CL_FREE(slot) ? slot : CL_FREE(alt) ? alt : g_clCache[slot]->use <= g_clCache[alt]->use ? slot : alt;
+	#undef CL_FREE
+	if (!g_clCache[s] && !(g_clCache[s] = malloc(sizeof(cl_cached)))) return hd;
+	cl_cached *e = g_clCache[s];
+	e->hd = NULL;
+	// the ground's grain: brightness less its average over 5 x 5 pixels of the diamond (2x)
+	enum { TW = TILE_W * 2, TH = TILE_H * 2 };
+	static float lum[TH][TW], cnt[TH][TW], hs[TH][TW], hc[TH][TW];
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			DWORD c = hd[y * TW + x];
+			BOOL in = cl_inside(x, y);
+			lum[y][x] = in ? 0.3f * ((c >> 16) & 255) + 0.59f * ((c >> 8) & 255) + 0.11f * (c & 255) : 0;
+			cnt[y][x] = in ? 1.0f : 0;
+		}
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			float s = 0, n = 0;
+			for (int i = max(0, x - 2); i <= min(TW - 1, x + 2); i++) s += lum[y][i], n += cnt[y][i];
+			hs[y][x] = s; hc[y][x] = n;
+		}
+	BOOL scar = cl_scarred(look);
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			DWORD c = hd[y * TW + x];
+			if (!cnt[y][x]) { e->px[y * TW + x] = c; continue; }
+			float s = 0, n = 0;
+			for (int j = max(0, y - 2); j <= min(TH - 1, y + 2); j++) s += hs[j][x], n += hc[j][x];
+			float det = lum[y][x] - s / n, u = x + 0.5f - TILE_W, v = y + 0.5f - TILE_H;
+			int X = 2 * wx + x, Y = 2 * wy + y;
+			float gv = cl_grade_at(look, nb, u, v);
+			e->px[y * TW + x] = cl_px(c, det, look, X, Y, scar ? cl_scar_n(X, Y, u, v, nb) : 0, gv);
+		}
+	for (int y = 0; y < TILE_H; y++)
+		for (int x = 0; x < TILE_W; x++)
+			e->fx[y * TILE_W + x] = (BYTE)cl_clamp(cl_grade_at(look, nb, 2 * x + 1.0f - TILE_W, 2 * y + 1.0f - TILE_H) * 255);
+	e->hd = hd; e->look = look; e->wx = wx; e->wy = wy; e->nb = nb; e->use = ++g_clUse;
+	g_clTileFx = e->fx;
+	return e->px;
+}
+
+// The county's colour over the map's 1x pixels, written with the ground (stamp_tile: every pixel of a cell's diamond,
+// 0 where it has none), for the sprites standing on it (tile_overlay greys them as the ground under them); and as of
+// the frame on screen (tile_publish).
+#define CL_FX (g_clFxS ? g_clFxS : g_clFx)
+static BYTE g_clMask[MAX_W * GAME_H];   // (presenter) this frame's map pixels, from tile_overlay: smoke and light go there only
+
+// The fires and smouldering scars of this redraw (cl_fire_spot, from the ground pass), and the list as of the frame on
+// the screen (cl_publish, with the frame's rows; the presenter reads it while it builds the picture: cl_overlay).
+enum { CS_TOWN, CS_FIELD, CS_OPEN, CS_SMOKE };
+#define CL_FIRES 64
+typedef struct { int x, y, rec, kind; } cl_spot;   // x, y: the cell's top left (game x, y; published: the frame's column)
+static cl_spot g_clFire[CL_FIRES], g_clSpotPend[CL_FIRES], g_clSpotPub[CL_FIRES];
+static int g_clFireN, g_clSpotPendN, g_clSpotPubN;
+static BOOL g_clSpotNew;
+static void cl_spots_done(int org)   // (after the game's map redraw) org: the frame's column of game x 0
+{
+	int n = 0;
+	for (int pass = 0; pass < 2; pass++)   // the towns first: they get the smoke columns
+		for (int i = 0; i < g_clFireN; i++)
+			if ((g_clFire[i].kind == CS_TOWN) == !pass) { g_clSpotPend[n] = g_clFire[i]; g_clSpotPend[n].x += org; n++; }
+	g_clSpotPendN = n;
+	g_clSpotNew = TRUE;
+}
+static void cl_publish(void)   // (the frame's copy to the screen surface, g_lock and g_composeLock held)
+{
+	if (!g_clSpotNew) return;
+	memcpy(g_clSpotPub, g_clSpotPend, g_clSpotPendN * sizeof(cl_spot));
+	g_clSpotPubN = g_clSpotPendN;
+	g_clSpotNew = FALSE;
+}
+static float cl_exp(float q)   // exp(-q), 0 from 8
+{
+	static float lut[1025];
+	static BOOL made;
+	if (!made) { for (int i = 0; i <= 1024; i++) lut[i] = expf(-i * 8.0f / 1024); made = TRUE; }
+	if (q >= 8) return 0;
+	float f = q * 128; int i = (int)f;
+	return lut[i] + (lut[i + 1] - lut[i]) * (f - i);
+}
+// Smoke: 30 puffs rising from a fire across their life, growing and drifting right as they climb (the mock-up's column),
+// made into a picture every 50 ms (cl_plume_make): how thick (a) and how high up the column (h) at each 1x pixel.
+#define CL_PLUMES 6
+#define CL_PW 420
+#define CL_PH 340
+typedef struct { int x, y, kind, w, h, bx, by; DWORD bucket; BYTE a[CL_PH][CL_PW], hi[CL_PH][CL_PW]; } cl_plume;
+static cl_plume g_clPlume[CL_PLUMES];
+static void cl_plume_make(cl_plume *p, int x, int y, int kind, BOOL thick, float H, float w, DWORD now)
+{
+	static float acc[CL_PH / 2 + 2][CL_PW / 2 + 2], hgt[CL_PH / 2 + 2][CL_PW / 2 + 2];   // at half size: smoke is soft
+	float radmax = (4 + 23) * w;
+	p->bx = x - (int)(3 * radmax) - 8; p->by = y - (int)(H + 3 * radmax) - 4;
+	p->w = min(CL_PW, (int)(0.7f * H + 6 * radmax) + 24); p->h = min(CL_PH, (int)(H + 3 * radmax + 12 * w) + 12);
+	int hw = p->w / 2 + 2, hh = p->h / 2 + 2;
+	for (int j = 0; j < hh; j++) { memset(acc[j], 0, hw * sizeof(float)); memset(hgt[j], 0, hw * sizeof(float)); }
+	int seed = (int)(cl_hash(x - p->bx, kind, 21) & 7);
+	float life = thick ? 7000.0f : 9000.0f, ph = (float)(now % (DWORD)life) / life;
+	for (int i = 0; i < 30; i++) {
+		float t = i / 30.0f + ph;
+		if (t >= 1) t -= 1;
+		float cx = x - p->bx + t * t * H * 0.7f + 4 * sinf(t * 6 + seed), cy = y - p->by - t * H;
+		float rad = (4 + t * 23) * w, a = (thick ? 0.85f : 0.42f) * (1 - powf(t, 1.6f)) * min(1.0f, t / 0.05f);
+		if (a <= 0.004f) continue;
+		int x0 = max(0, (int)(cx - 3 * rad) / 2), x1 = min(hw - 1, (int)(cx + 3 * rad) / 2 + 1);
+		int y0 = max(0, (int)(cy - 3 * rad) / 2), y1 = min(hh - 1, (int)(cy + 3 * rad) / 2 + 1);
+		float inv = 1 / (2 * rad * rad);
+		for (int yy = y0; yy <= y1; yy++)
+			for (int xx = x0; xx <= x1; xx++) {
+				float q = ((2 * xx - cx) * (2 * xx - cx) + (2 * yy - cy) * (2 * yy - cy)) * inv;
+				if (q >= 4.5f) continue;
+				float v = a * cl_exp(q);
+				if (v > acc[yy][xx]) { acc[yy][xx] = v; hgt[yy][xx] = t; }
+			}
+	}
+	int ox = x - p->bx, oy = y - p->by, rise = (int)(now / 50);   // the break-up slides up with the smoke
+	for (int yy = 0; yy < p->h; yy++)
+		for (int xx = 0; xx < p->w; xx++) {
+			int jx = xx >> 1, jy = yy >> 1;
+			float fx = (xx & 1) * 0.5f, fy = (yy & 1) * 0.5f;
+			float v = (acc[jy][jx] * (1 - fx) + acc[jy][jx + 1] * fx) * (1 - fy) + (acc[jy + 1][jx] * (1 - fx) + acc[jy + 1][jx + 1] * fx) * fy;
+			float t = (hgt[jy][jx] * (1 - fx) + hgt[jy][jx + 1] * fx) * (1 - fy) + (hgt[jy + 1][jx] * (1 - fx) + hgt[jy + 1][jx + 1] * fx) * fy;
+			if (v > 0.002f) v *= 0.55f + 0.8f * cl_tex_f(2 * (xx - ox) + 64 * seed, 2 * (yy - oy) + rise, 2, 1.4f);
+			else v = 0;
+			p->a[yy][xx] = (BYTE)cl_clamp((v > 0.85f ? 0.85f : v) * 255);
+			p->hi[yy][xx] = (BYTE)cl_clamp(t * 255);
+		}
+	p->x = x; p->y = y; p->kind = kind; p->bucket = now / 50;
+}
+// A fire's light as it falls off (exp(-d^2 / 2 sigma^2), y squeezed 1.7: the ground seen at a slant), 0..255 over a
+// box of 2 rx + 1 by 2 ry + 1 1x pixels; made once for each reach.
+static BOOL cl_falloff(float sig, const BYTE **out, int *prx, int *pry)
+{
+	static struct { int key, rx, ry; BYTE *v; } t[6];
+	int key = (int)(sig * 4);
+	for (int i = 0; i < 6; i++) if (t[i].v && t[i].key == key) { *out = t[i].v; *prx = t[i].rx; *pry = t[i].ry; return TRUE; }
+	int i = 0;
+	while (i < 6 && t[i].v) i++;
+	if (i == 6) { free(t[5].v); t[5].v = NULL; i = 5; }
+	int rx = (int)(2.9f * sig), ry = (int)(2.9f * sig / 1.7f);
+	BYTE *v = malloc((size_t)(2 * rx + 1) * (2 * ry + 1));
+	if (!v) return FALSE;
+	float inv = 1 / (2 * sig * sig);
+	for (int y = -ry; y <= ry; y++)
+		for (int x = -rx; x <= rx; x++) {
+			float dy = y * 1.7f, q = (x * x + dy * dy) * inv;
+			v[(y + ry) * (2 * rx + 1) + x + rx] = (BYTE)(q >= 4.2f ? 0 : cl_clamp(255 * cl_exp(q)));
+		}
+	t[i].key = key; t[i].rx = rx; t[i].ry = ry; t[i].v = v;
+	*out = v; *prx = rx; *pry = ry;
+	return TRUE;
+}
+// (Presenter, after tile_overlay's pass.) Over the map's pixels of the doubled picture (sw wide, from frame column sx):
+// the smoke of the fires and smouldering scars, then the fires' light.
+static void cl_overlay(int sx, int sw)
+{
+	const cl_level *lv = CL_LV;
+	if (!g_countyLooks || !g_clSpotPubN || !g_clTex) return;
+	DWORD now = GetTickCount();
+	int fires = 0;
+	for (int i = 0; i < g_clSpotPubN && i < CL_PLUMES; i++) {
+		const cl_spot *s = &g_clSpotPub[i];
+		BOOL thick = s->kind != CS_SMOKE;
+		if (thick && fires++ >= lv->plumes) continue;
+		int x = s->x + 29, y = s->y + (thick ? -5 : 8), town = s->kind == CS_TOWN;
+		float H = thick ? (town ? 150.0f : 100.0f) : 95.0f, w = thick ? (town ? lv->plume_w : lv->plume_w * 0.75f) : 0.65f;
+		cl_plume *p = NULL;
+		for (int j = 0; j < CL_PLUMES && !p; j++)
+			if (g_clPlume[j].bucket == now / 50 && g_clPlume[j].x == x && g_clPlume[j].y == y && g_clPlume[j].kind == s->kind) p = &g_clPlume[j];
+		if (!p) {
+			p = &g_clPlume[i];
+			cl_plume_make(p, x, y, s->kind, thick, H, w, now);
+		}
+		int lo[3] = { 42, 39, 36 }, hi[3] = { 118, 114, 108 };
+		if (!thick) lo[0] = 150, lo[1] = 147, lo[2] = 140, hi[0] = 195, hi[1] = 193, hi[2] = 188;
+		for (int yy = 0; yy < p->h; yy++) {
+			int fy = p->by + yy;
+			if (fy < 24 || fy >= GAME_H) continue;
+			for (int xx = 0; xx < p->w; xx++) {
+				int fx = p->bx + xx - sx, a = p->a[yy][xx];
+				if (!a || fx < 0 || fx >= sw || !g_clMask[fy * sw + fx]) continue;
+				int t = p->hi[yy][xx];
+				int cr = lo[0] + ((hi[0] - lo[0]) * t >> 8), cg = lo[1] + ((hi[1] - lo[1]) * t >> 8), cb = lo[2] + ((hi[2] - lo[2]) * t >> 8);
+				DWORD *o = g_frame2x + (2 * fy) * (2 * sw) + 2 * fx;
+				for (int k = 0; k < 4; k++) {
+					DWORD *q = o + (k >> 1) * (2 * sw) + (k & 1), c = *q;
+					int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+					*q = (DWORD)((r + ((cr - r) * a >> 8)) << 16 | (g + ((cg - g) * a >> 8)) << 8 | (b + ((cb - b) * a >> 8)));
+				}
+			}
+		}
+	}
+	for (int i = 0; i < g_clSpotPubN; i++) {   // the fires' light on the land, the buildings and the smoke round them
+		const cl_spot *s = &g_clSpotPub[i];
+		float str = s->kind == CS_TOWN ? 1.0f : s->kind == CS_SMOKE ? 0.5f : 0.7f, k = lv->glow * (s->kind == CS_SMOKE ? 0.8f : 1);
+		int seed = (int)(cl_hash(s->rec, 3, 21) & 63);
+		float flick = 0.9f + 0.07f * sinf(now * 0.009f + seed) + 0.03f * sinf(now * 0.023f + 2.0f * seed);
+		const BYTE *fall;
+		int rx, ry;
+		if (!cl_falloff(lv->glow_r * 0.5f * str, &fall, &rx, &ry)) continue;
+		int cx = s->x + 29 - sx, cy = s->y + 7, Ak = (int)(k * str * flick * 256), cap = (int)(1.2f * k * 256);
+		for (int fy = max(24, cy - ry); fy <= min(GAME_H - 1, cy + ry); fy++)
+			for (int fx = max(0, cx - rx); fx <= min(sw - 1, cx + rx); fx++) {
+				int f = fall[(fy - cy + ry) * (2 * rx + 1) + fx - cx + rx];
+				if (!f || !g_clMask[fy * sw + fx]) continue;
+				int A = Ak * f >> 8;   // c (1 + a warm .6) + a warm 50, warm (1, .4, .06), a = A / 256
+				if (A > cap) A = cap;
+				DWORD *o = g_frame2x + (2 * fy) * (2 * sw) + 2 * fx;
+				for (int j = 0; j < 4; j++) {
+					DWORD *p = o + (j >> 1) * (2 * sw) + (j & 1), c = *p;
+					int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+					r += A * (154 * r + 12800) >> 16; g += A * (61 * g + 5120) >> 16; b += A * (9 * b + 768) >> 16;
+					*p = (DWORD)((r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b));
+				}
+			}
+	}
+}
+// (Presenter.) A sprite's 2x pixel over ground with the county's colour, k 0..255 of it.
+static DWORD cl_grade_px(DWORD c, int k)
+{
+	static int t[256][6];   // cl_grade as c * own + L * lum, in 1/65536: own and lum for red, green, blue
+	static BOOL made;
+	if (!made) {
+		for (int i = 0; i < 256; i++) {
+			float kk = i / 255.0f, sat = 1 - 0.40f * kk, d = 1 - 0.24f * kk, w[3] = { 1 + 0.06f * kk, 1 - 0.01f * kk, 1 - 0.12f * kk };
+			for (int j = 0; j < 3; j++) { t[i][2 * j] = (int)(sat * d * w[j] * 65536); t[i][2 * j + 1] = (int)((1 - sat) * d * w[j] * 65536); }
+		}
+		made = TRUE;
+	}
+	int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, L = (77 * r + 151 * g + 28 * b) >> 8;
+	const int *f = t[k];
+	int R = (r * f[0] + L * f[1]) >> 16, G = (g * f[2] + L * f[3]) >> 16, B = (b * f[4] + L * f[5]) >> 16;
+	return (DWORD)((R > 255 ? 255 : R) << 16 | (G > 255 ? 255 : G) << 8 | (B > 255 ? 255 : B));
+}
+
 // The game redraws the whole county map every frame, mostly the same tiles and sprites in the same
 // places. During a map redraw (h_redraw_map) the stamps are only listed; afterwards, if the list is
 // the one of the last redraw and nothing else has written the HD layers since (g_layerGen), the
 // layers already hold this picture and the stamping is skipped; otherwise the list is stamped in
 // order, which ends the same as stamping each piece as it is drawn (each stamp checks the pixels the
 // frame holds at the end). Stamping every frame took 2 ms of the redraw's 2.1.
-typedef struct { const BYTE *buf; int index, x, y, sprite; } stamp_call;
+typedef struct { const BYTE *buf; int index, x, y, sprite, look, wx, wy, nb; } stamp_call;   // look, wx, wy, nb: g_clTile's (tiles)
 #define MAX_STAMPS 16384
 static stamp_call *g_stampCur, *g_stampPrev;
 static int g_stampN, g_stampPrevN = -1;
@@ -2185,9 +2847,10 @@ static void cz_publish(int y0, int y1)
 }
 static BOOL stamp_record(const BYTE *buf, int index, int x, int y, int sprite)
 {
-	if (g_czPass) { if (g_czStampN < MAX_STAMPS) g_czStamps[g_czStampN++] = (stamp_call){ buf, index, x, y, sprite }; return TRUE; }
+	if (g_czPass) { if (g_czStampN < MAX_STAMPS) g_czStamps[g_czStampN++] = (stamp_call){ buf, index, x, y, sprite, 0, 0, 0, 0 }; return TRUE; }
 	if (!g_stampRec) { g_layerGen++; return FALSE; }
-	if (g_stampN < MAX_STAMPS) g_stampCur[g_stampN++] = (stamp_call){ buf, index, x, y, sprite };
+	if (g_stampN < MAX_STAMPS) g_stampCur[g_stampN++] = (stamp_call){ buf, index, x, y, sprite, sprite ? 0 : g_clTile.look,
+		sprite ? 0 : g_clTile.wx, sprite ? 0 : g_clTile.wy, sprite ? 0 : g_clTile.nb };
 	else g_stampOverflow = TRUE;
 	return TRUE;
 }
@@ -2212,6 +2875,8 @@ static void stamp_tile(const BYTE *buf, int index, int x, int y)
 	if (rec[0] != TILE_W || rec[1] != TILE_H) return;
 	const BYTE *src = buf + *(const int *)(rec + 2);
 	const DWORD *hd = px + index * (TILE_W * 2 * TILE_H * 2);
+	const BYTE *fxs = NULL;
+	if (g_clTile.look) { hd = cl_tile(hd); fxs = g_clTileFx; }   // county looks: this county's tint, and its colour
 	int W = g_back->w;
 	tile_dirty(y, y + TILE_H);
 	for (int r = 0; r < TILE_H; r++) {
@@ -2222,7 +2887,9 @@ static void stamp_tile(const BYTE *buf, int index, int x, int y)
 		const BYTE *row = g_back->bits + fy * g_back->pitch;
 		for (int i = 0; i < w; i++, src++) {
 			int tx = x0 + i, fx = x + g_back->org + tx;
-			if (fx < 0 || fx >= W || row[fx] != *src) continue;
+			if (fx < 0 || fx >= W) continue;
+			if (g_countyLooks && !g_clNoWide && g_clFx && fx < MAX_W) g_clFx[fy * MAX_W + fx] = fxs ? fxs[r * TILE_W + tx] : 0;   // (under what stands on it too)
+			if (row[fx] != *src) continue;
 			const DWORD *h0 = hd + (2 * r) * (2 * TILE_W) + 2 * tx, *h1 = h0 + 2 * TILE_W;
 			DWORD *o0 = g_layer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
 			o0[0] = h0[0]; o0[1] = h0[1];
@@ -2950,7 +3617,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 			o0[0] = h0[0]; o0[1] = h0[1];
 			o1[0] = h1[0]; o1[1] = h1[1];
 			g_sprShadow[fy * MAX_W + fx] = v;
-			g_sprValid[fy * MAX_W + fx] = 1;
+			g_sprValid[fy * MAX_W + fx] = g_clMapDraw ? 3 : 1;
 			g_sprDirty[fy] = 1;
 			if (gnd) {
 				DWORD *q0 = g_gndLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *q1 = q0 + 2 * MAX_W;
@@ -4170,6 +4837,8 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	g_waveActive = FALSE;
 	wave_tables();
 	if (!g_layer || !g_hdTiles || (!county_map_on() && !overview) || (zoom != 0 && !overview)) return;
+	BOOL looks = g_countyLooks && !g_clNoWide && zoom == 0 && sw <= MAX_W;   // county looks: smoke, fire light, sprites' colour
+	int mapR = sw - (GAME_W - 0x1de);                          // (the map's right edge: the side panel is the last 162 columns)
 	BYTE ok[256];
 	for (int i = 0; i < 256; i++)
 		ok[i] = pal[i].peRed >> 2 == g_tilePal[i * 3] && pal[i].peGreen >> 2 == g_tilePal[i * 3 + 1] &&
@@ -4183,6 +4852,10 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		const BYTE *gs = g_gndLayer ? g_gndShadow + y * MAX_W + sx : NULL, *gv = gs ? g_gndValid + y * MAX_W + sx : NULL;
 		const DWORD *g0 = gs ? g_gndLayer + (2 * y) * (2 * MAX_W) + 2 * sx : NULL, *g1 = g0 ? g0 + 2 * MAX_W : NULL;
 		DWORD *o0 = g_frame2x + (2 * y) * (2 * sw), *o1 = o0 + 2 * sw;
+		BYTE *mk = looks ? g_clMask + y * sw : NULL;
+		if (mk) memset(mk, 0, sw);
+		if (y < 24 || y > 0x1da) mk = NULL;   // (the map's rows and columns only: not the bars or the side panel's sprites)
+		const BYTE *cf = mk && CL_FX ? CL_FX + y * MAX_W + sx : NULL;
 		for (int x = 0; x < sw; x++) {
 			if (!ok[fr[x]]) continue;
 			BOOL spr = sv[x] && fr[x] == ss[x];
@@ -4191,6 +4864,11 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 			if (spr) {
 				o0[2 * x] = s0[2 * x]; o0[2 * x + 1] = s0[2 * x + 1];
 				o1[2 * x] = s1[2 * x]; o1[2 * x + 1] = s1[2 * x + 1];
+				if (mk && x < mapR && sv[x] == 3) mk[x] = 1;   // (one of the map's: not a window over it)
+				if (cf && cf[x] && x < mapR && sv[x] == 3) {   // county looks: as the ground under it
+					o0[2 * x] = cl_grade_px(o0[2 * x], cf[x]); o0[2 * x + 1] = cl_grade_px(o0[2 * x + 1], cf[x]);
+					o1[2 * x] = cl_grade_px(o1[2 * x], cf[x]); o1[2 * x + 1] = cl_grade_px(o1[2 * x + 1], cf[x]);
+				}
 			}
 			else if (gv && gv[x] && fr[x] == gs[x]) { // the Town Center's ground, where a peasant was rubbed out
 				o0[2 * x] = g0[2 * x]; o0[2 * x + 1] = g0[2 * x + 1];
@@ -4199,6 +4877,7 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 			else if (va[x] && fr[x] == sh[x]) {
 				o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
 				o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
+				if (mk && x < mapR) mk[x] = 1;
 				if (g_shoreWaves && zoom == 0 && g_waveD) {
 					int X = 2 * (x + sx), Y = 2 * y;
 					const BYTE *w0 = TL_W + Y * (2 * MAX_W) + X, *w1 = w0 + 2 * MAX_W;
@@ -4214,6 +4893,7 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		}
 	}
 	g_waveActive = waved;
+	if (looks) cl_overlay(sx, sw);
 }
 
 // Sharp text: each letter is enlarged by the EPX rule from its own shape into a layer of 2x palette
@@ -4274,8 +4954,9 @@ static void tile_publish(int y0, int y1)
 	if (!g_layerS) {
 		DWORD *l = malloc((size_t)MAX_W * 2 * GAME_H * 2 * 4);
 		BYTE *s = calloc(MAX_W, GAME_H), *v = calloc(MAX_W, GAME_H), *w = g_waveD ? calloc(MAX_W * 2, GAME_H * 2) : NULL;
-		if (!l || !s || !v || (g_waveD && !w)) { free(l); free(s); free(v); free(w); return; }
-		g_layerShadowS = s; g_layerValidS = v; g_waveDS = w;
+		BYTE *f = g_clFx ? calloc(MAX_W, GAME_H) : NULL;
+		if (!l || !s || !v || (g_waveD && !w) || (g_clFx && !f)) { free(l); free(s); free(v); free(w); free(f); return; }
+		g_layerShadowS = s; g_layerValidS = v; g_waveDS = w; g_clFxS = f;
 		MemoryBarrier();
 		g_layerS = l;
 		tile_dirty(0, GAME_H);
@@ -4291,6 +4972,7 @@ static void tile_publish(int y0, int y1)
 		}
 		memcpy(g_layerShadowS + (size_t)y * MAX_W, g_layerShadow + (size_t)y * MAX_W, cw);
 		memcpy(g_layerValidS + (size_t)y * MAX_W, g_layerValid + (size_t)y * MAX_W, cw);
+		if (g_clFxS) memcpy(g_clFxS + (size_t)y * MAX_W, g_clFx + (size_t)y * MAX_W, cw);
 	}
 }
 
@@ -5217,7 +5899,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5274,7 +5956,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5416,6 +6098,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
+	case M_CLOOKS: snprintf(v, n, "%s%s", kClName[g_countyLooks >= 0 && g_countyLooks <= 2 ? g_countyLooks : 0], g_countyLooks && g_clNoWide ? " (needs widescreen: Wide=1)" : g_countyLooks && !g_hdTiles ? " (fires only: AI art map off)" : ""); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5486,7 +6169,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5578,6 +6261,7 @@ static void resound_sample(void)
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
+	case M_CLOOKS: g_countyLooks = (g_countyLooks + 1) % 3; ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -5916,7 +6600,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
+			: g_menuTab == TAB_DEBUG ? "Battle rows from the next battle (field battles only); County looks at once"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -10217,6 +10901,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		tl_publish();
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
+		cl_publish();
 		cz_publish(dy, dy + h);
 	}
 }
@@ -13379,7 +14064,7 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
 	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
-		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
+		ctext("County looks at once; battles from the next battle", x0, y0 + 188, MS_W, small, ink);
 		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
@@ -13806,6 +14491,117 @@ static int __cdecl h_pick_cell(int arg)
 	return r;
 }
 
+// County looks: the fires of pillaged counties and the smoke of ruined ones (see cl_update). The ground pass notes a
+// pillaged county's town (its cell record at +0x70), a barren field (one in four, by a hash of the cell) and on Medium a
+// scar's heart (a cell whose scar noise at its centre is well over the line), up to the level's count of each, and a
+// ruined county's smouldering scar the same way, with where they are. The fires are drawn after the game's layer of
+// animated cells (FUN_00405602), as FUN_004071a0 draws one over a burnt industry: frame 0x28 + the game's fire counter
+// (0x53e9a4, 0..15; each spot at its own point of it) of the flags file (0x55ce5c), 12 right and 14 up from the cell,
+// through the game's clipping and blitters (so it is stamped in HD like the game's own fire). Not its crackle
+// (FUN_00452436). Nothing of the game's state changes but the blitter's globals, which are put back. Their smoke and
+// light: cl_overlay.
+// Which field and which scar of each county burn (or smoulder): picked from the whole map, not from what is on the
+// screen, so they stay where they are as the map scrolls. The field: a barren one, the lowest hash of those one in four
+// of all; the scar: the cell whose scar noise at its centre is highest, if well over the line. Picked again when a
+// county's look changes, and every 256 redraws (fields change with the seasons).
+static int g_clPickField[64], g_clPickOpen[64];
+static void cl_pick(void)
+{
+	static BYTE last[64];
+	static int lastLevel = -1, count;
+	if (!memcmp(last, g_clLook, sizeof last) && lastLevel == g_countyLooks && (++count & 255)) return;
+	memcpy(last, g_clLook, sizeof last); lastLevel = g_countyLooks; count = 1;
+	DWORD best[64];
+	float bestN[64];
+	memset(g_clPickField, 0, sizeof g_clPickField); memset(g_clPickOpen, 0, sizeof g_clPickOpen);
+	for (int c = 0; c < 64; c++) best[c] = 0xffffffff, bestN[c] = -1;
+	BOOL tex = g_hdTiles && cl_tex_build();
+	int first = *(const int *)0x005651b8;
+	for (int row = 0; row <= 0x80; row++)
+		for (int col = 0; col <= 0x40; col++) {
+			int rec = cl_cell_rec(col, row);
+			if (rec <= 0 || rec >= 0x8000) continue;
+			const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+			int c = cell[7];
+			if (c <= 0 || c >= 64 || !cl_charred(g_clLook[c])) continue;
+			if ((g_clLook[c] & CL_PILLAGED) && (cell[1] & 0x20) && cell[0] == 0) {
+				DWORD h = cl_hash(rec, 0, 9);
+				if (h % 4 == 0 && h < best[c]) best[c] = h, g_clPickField[c] = rec;
+				continue;
+			}
+			int key = cl_key(rec);
+			if (!tex || !cl_scarred(key)) continue;
+			int nb = cl_neighbours(rec, key, col, row), wx = col * 60 - 30 * ((row - first) & 1), wy = row * 15;
+			float n = cl_scar_n(2 * wx + TILE_W, 2 * wy + TILE_H, 0.5f, 0.5f, nb);
+			if (n > bestN[c]) bestN[c] = n, g_clPickOpen[c] = n > cl_thr((g_clLook[c] & CL_PILLAGED) ? CL_LV->cover_p : CL_LV->cover_r) + 0.05f ? rec : 0;
+		}
+	if (g_timing)
+		for (int c = 1; c < 64; c++)
+			if (cl_charred(g_clLook[c])) logf_("County looks: county %d (look %d) burns field %d, scar %d", c, g_clLook[c], g_clPickField[c], g_clPickOpen[c]);
+}
+static int cl_spots_of(int county, int kind)
+{
+	int n = 0;
+	for (int i = 0; i < g_clFireN; i++) n += g_clFire[i].kind == kind && ((const BYTE *)0x00522f97)[g_clFire[i].rec] == county;
+	return n;
+}
+static void cl_fire_spot(int rec, int x, int y)
+{
+	if (rec <= 0 || rec >= 0x8000 || g_clFireN >= CL_FIRES) return;
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int c = cell[7], kind = -1;
+	if (c <= 0 || c >= 64) return;
+	int look = g_clLook[c];
+	const cl_level *lv = CL_LV;
+	if (look & CL_PILLAGED) {
+		if (rec == *(const int *)(0x0053fa20 + c * 0x300)) kind = CS_TOWN;
+		else if (rec == g_clPickField[c] && cl_spots_of(c, CS_FIELD) < lv->fires_field) kind = CS_FIELD;
+		else if (rec == g_clPickOpen[c] && cl_spots_of(c, CS_OPEN) < lv->fires_open) kind = CS_OPEN;
+	}
+	else if ((look & CL_LEVEL) == CL_RUINED && rec == g_clPickOpen[c] && cl_spots_of(c, CS_SMOKE) < lv->smoke_r) kind = CS_SMOKE;
+	if (kind < 0) return;
+	g_clFire[g_clFireN].x = x; g_clFire[g_clFireN].y = y; g_clFire[g_clFireN].rec = rec; g_clFire[g_clFireN].kind = kind;
+	g_clFireN++;
+}
+typedef void (__cdecl *cl_clip_t)(int, int);
+typedef void (__cdecl *cl_blit_t)(const BYTE *);
+static void cl_fires(void)
+{
+	BYTE *buf = *(BYTE **)0x0055ce5c;
+	if (!g_clFireN || !buf || MAP_ZOOM != 0 || g_czPass) return;
+	int sv[9] = { *(int *)0x005c9288, *(short *)0x005c9258, *(short *)0x005aeb70, *(int *)0x0058fe04, *(BYTE *)0x00591568,
+		*(int *)0x005bb478, *(BYTE *)0x0057d3c0, BLOCK_X, BLOCK_Y };
+	for (int i = 0; i < g_clFireN; i++) {
+		if (g_clFire[i].kind == CS_SMOKE) continue;
+		int frame = 0x28 + ((*(const int *)0x0053e9a4 + (int)(cl_hash(g_clFire[i].rec, 1, 9) & 15)) & 15);
+		const BYTE *r = buf + frame * 0x10 + 8;
+		int off = *(const int *)(r + 4);
+		if (off < 1 || off >= 0x11171) continue;   // (the game's own checks on the frame)
+		*(int *)0x005c9288 = frame;
+		*(short *)0x005c9258 = *(const short *)r; *(short *)0x005aeb70 = *(const short *)(r + 2);
+		*(int *)0x0058fe04 = off; *(BYTE *)0x00591568 = r[12]; *(int *)0x005bb478 = r[13]; *(BYTE *)0x0057d3c0 = r[14];
+		BLOCK_X = g_clFire[i].x + 12; BLOCK_Y = g_clFire[i].y - 14;
+		((cl_clip_t)0x0040464c)(MAP_FIRST_X, 0x1de);
+		((cl_clip_t)0x0040477b)(0x18, 0x1da);
+		if (*(BYTE *)0x0058fe18 != 5) {
+			BYTE how = *(BYTE *)0x005cdd20;
+			((cl_blit_t)(how == 1 ? 0x004b4814 : how == 2 ? 0x004b48b8 : 0x004b4537))(buf);
+		}
+	}
+	*(int *)0x005c9288 = sv[0]; *(short *)0x005c9258 = (short)sv[1]; *(short *)0x005aeb70 = (short)sv[2]; *(int *)0x0058fe04 = sv[3];
+	*(BYTE *)0x00591568 = (BYTE)sv[4]; *(int *)0x005bb478 = sv[5]; *(BYTE *)0x0057d3c0 = (BYTE)sv[6]; BLOCK_X = sv[7]; BLOCK_Y = sv[8];
+}
+typedef void (__cdecl *top_layer_t)(void);
+static top_layer_t o_top_layer;
+static void __cdecl h_top_layer(void)   // FUN_00405602, the map's layer of animated cells and armies
+{
+	BOOL was = g_clMapDraw;
+	g_clMapDraw = TRUE;
+	o_top_layer();
+	cl_fires();
+	g_clMapDraw = was;
+}
+
 // A cell's ground: FUN_004063c1(mode) picks the file from the cell's record (the same choice as the
 // game's), and the special cells' FUN_0042a7f1 / FUN_0042a8d1 (sea, shore) always use the base file.
 typedef void (__cdecl *cell_t)(int);
@@ -13814,7 +14610,7 @@ static cell_t o_cell_ground, o_cell_special, o_cell_special2;
 static BOOL g_wideRedraw; // inside a widened map redraw (h_redraw_map)
 static void __cdecl h_cell_ground(int mode)
 {
-	int x = BLOCK_X, y = BLOCK_Y;
+	int x = BLOCK_X, y = BLOCK_Y, col = *(int *)0x0056d598 - 1, row = *(int *)0x0056d594;   // (the game's loop is one column on)
 	o_cell_ground(mode);
 	// After a redraw the game makes the county with the most cells on screen the current one
 	// (FUN_004050f6, counts in 0x52f020 added after each mode-0 cell). The spare columns are not
@@ -13837,8 +14633,17 @@ static void __cdecl h_cell_ground(int mode)
 	case 0x0c: buf = *(BYTE **)0x0055409c; break;
 	case 0x10: buf = *(BYTE **)0x0056898c; break;
 	}
-	if (overview) stamp_sprite(buf, TILE_FRAME, x, y); // 10x6 tiles, kept in the sprite format
-	else stamp_tile(buf, TILE_FRAME, x, y);
+	if (overview) { stamp_sprite(buf, TILE_FRAME, x, y); return; } // 10x6 tiles, kept in the sprite format
+	int rec = *(int *)0x00567954;
+	if (g_countyLooks && !g_clNoWide && !g_czPass) {
+		g_clTile.look = cl_key(rec);
+		g_clTile.wx = x - MAP_FIRST_X + MAP_FIRST_COL * MAP_STEP;   // the same map point at any scroll, widened or not
+		g_clTile.wy = y - *(int *)0x00553244 + *(int *)0x005651b8 * *(int *)0x0053f65c;
+		g_clTile.nb = cl_neighbours(rec, g_clTile.look, col, row);
+		cl_fire_spot(rec, x, y);
+	}
+	stamp_tile(buf, TILE_FRAME, x, y);
+	g_clTile.look = 0;
 }
 static void __cdecl h_cell_special(int mode)
 {
@@ -14339,11 +15144,17 @@ static BOOL cz_draw(void)
 
 static void __cdecl h_redraw_map(void)
 {
+	BOOL was = g_clMapDraw;   // the map itself is drawn: its sprites get county looks (restored at every return)
+	g_clMapDraw = TRUE;
 	dump_overhang();
+	cl_update(); g_clFireN = 0;   // county looks: as of this redraw
+	if (g_countyLooks) cl_pick();
 	if (GAME_MODE == 3) g_mapSticky = TRUE; // the map is the picture again
 	if (*(int *)0x0053e9ac) forget_tiles(); // a full redraw: everything is stamped again
 	if (!g_off || !g_back || !county_map_on() || MAP_STEP <= 0) {
 		o_redraw_map();
+		cl_spots_done(g_back ? g_back->org : 0);
+		g_clMapDraw = was;
 		return;
 	}
 	// Whatever is left of the map is black, not the last screen's pixels - between the top bar and
@@ -14355,7 +15166,9 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		cl_spots_done(g_back->org);
 		cz_ref_save(FALSE);
+		g_clMapDraw = was;
 		return;
 	}
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
@@ -14368,6 +15181,7 @@ static void __cdecl h_redraw_map(void)
 	g_wideRedraw = TRUE;
 	o_redraw_map();
 	g_wideRedraw = FALSE;
+	cl_spots_done(g_back->org);
 	if (rec) {
 		g_stampRec = FALSE;
 		BOOL same = !g_stampOverflow && g_stampN == g_stampPrevN && g_layerGen == g_stampPrevGen &&
@@ -14377,7 +15191,11 @@ static void __cdecl h_redraw_map(void)
 			for (int i = 0; i < g_stampN; i++) {
 				const stamp_call *s = &g_stampCur[i];
 				if (s->sprite) stamp_sprite(s->buf, s->index, s->x, s->y);
-				else stamp_tile(s->buf, s->index, s->x, s->y);
+				else {
+					g_clTile.look = s->look; g_clTile.wx = s->wx; g_clTile.wy = s->wy; g_clTile.nb = s->nb;
+					stamp_tile(s->buf, s->index, s->x, s->y);
+					g_clTile.look = 0;
+				}
 			}
 			g_stampDone++;
 			stamp_call *swap = g_stampPrev; g_stampPrev = g_stampCur; g_stampCur = swap;
@@ -14417,6 +15235,7 @@ static void __cdecl h_redraw_map(void)
 		if (window_screen(SCREEN_ID)) InterlockedExchange(&g_snapPending, 1);
 	}
 	cz_ref_save(cz_draw());
+	g_clMapDraw = was;
 }
 
 // "y * 640" compiled as LEA r,[r+r*4] ; SHL r,7 (tools\find_mul640.ps1), in the rectangle
@@ -23481,6 +24300,7 @@ static void install(void)
 	hook_code((BYTE *)0x00477249, kBlitPrologue, 6, h_tip_clamp, &o_tip_clamp);
 	hook_code((BYTE *)0x00406673, kCellPrologue, sizeof kCellPrologue, h_cell_top, &o_cell_top);
 	hook_code((BYTE *)0x004063c1, kCellPrologue, sizeof kCellPrologue, h_cell_ground, &o_cell_ground);
+	hook_code((BYTE *)0x00405602, kRedrawPrologue, sizeof kRedrawPrologue, h_top_layer, &o_top_layer);   // county looks' fires
 	hook_code((BYTE *)0x0042a7f1, kSpecialPrologue, sizeof kSpecialPrologue, h_cell_special, &o_cell_special);
 	hook_code((BYTE *)0x0042a8d1, kSpecialPrologue, sizeof kSpecialPrologue, h_cell_special2, &o_cell_special2);
 	if (memcmp(LOAD_SCREEN, kLoadScreenPrologue, sizeof kLoadScreenPrologue) == 0) {
@@ -23497,6 +24317,7 @@ static void install(void)
 	hook_code((BYTE *)0x0040da1e, kRedrawPrologue, sizeof kRedrawPrologue, h_qty_buttons, &o_qty_buttons);
 	menu_bar_install(); // (before install_wide: its title moves use the new table)
 	install_wide();
+	g_clNoWide = !o_redraw_map;   // county looks reset and pick per map redraw, in h_redraw_map
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
 }
