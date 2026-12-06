@@ -12419,8 +12419,42 @@ typedef void (__cdecl *map_list_t)(void);
 static map_list_t o_map_list;
 static void __cdecl h_map_list(void)
 {
+	if (!o_map_list) return;   // (maps_mp_sync calls it too)
 	o_map_list();
+	int before = *(int *)0x00554018;
 	maps_list_filter();
+	logf_("map list: %d maps (%d left out: empty slots of the made-up map files)%s", *(int *)0x00554018, before - *(int *)0x00554018,
+		maps_on() ? "" : g_mapN ? "; maps from mods off in this game" : "");
+}
+
+// In a multiplayer session the map list was made before the players' mods were compared (at the start, or with the
+// host alone): when maps from mods go off for the game (a player has other mods) or on again, the list is made again,
+// and a map from a mod that was picked gives way to the list's first, the way a click picks one (FUN_00433905: its
+// minimap, its map, the counties and players that go with it). The rules freeze when the game starts, so this only
+// happens on the new game screen. (The game's thread: window_proc.)
+static void maps_mp_sync(void)
+{
+	static int was = -1;
+	if (!g_mapN || !o_map_list) return;
+	int on = maps_on();
+	if (was < 0 || !*(int *)0x00553030 || on == was) { was = on; return; }
+	was = on;
+	logf_("maps from mods: %s in this multiplayer game, the map list made again", on ? "on" : "off");
+	h_map_list();
+	const BYTE *list = (const BYTE *)0x0050a460;
+	int n = *(int *)0x00554018, sel = *(int *)0x0053f034;
+	if (on || n <= 0 || sel < L2MAP_FIRST || sel >= L2MAP_FIRST + L2MAP_SLOTS || !g_maps[sel - L2MAP_FIRST].data) return;
+	for (int i = 0; i < n; i++) if (list[i] == sel) return;   // (a map the player installed in that slot: it stays)
+	*(int *)0x0053e90c = 0;   // the list's first row shown
+	*(int *)0x0057cacc = 0;   // the row picked
+	*(int *)0x0053f034 = list[0];
+	((void (__cdecl *)(unsigned))0x0046a037)(list[0]);
+	((int (__cdecl *)(int))0x00467770)(list[0]);
+	((void (__cdecl *)(int))0x004298c1)(0);
+	((void (__cdecl *)(int))0x004ae5e2)(*(int *)0x0053e8a4);
+	((void (__cdecl *)(void))0x00433cc1)();
+	*(int *)0x0057c948 = 1; *(int *)0x0055ce94 = 1; *(int *)0x0057d340 = 2;   // (redrawn, as after a click)
+	logf_("maps from mods: the picked map %d was one, now map %d", sel, list[0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -22934,6 +22968,7 @@ static void mp_rules_sync(void)
 			logf_("multiplayer battle controls: %s", bc);
 		}
 	}
+	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
 }
 
 // dir = the session's folder, no trailing backslash; "" = none (MpLogs=0, or no dplayx.dll of ours)

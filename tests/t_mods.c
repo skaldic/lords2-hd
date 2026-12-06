@@ -462,6 +462,61 @@ TEST(maps_from_mods_reach_the_game_through_the_loader_and_the_file_check)
 	t_mods_off();
 }
 
+// The game's map list maker as it works: each slot whose mapNN.pl8 exists (through the file check, hooked).
+static int __cdecl t_maps_none_exists(const char *name) { (void)name; return 0; }
+static void __cdecl t_maps_list_stub(void)
+{
+	BYTE *list = (BYTE *)0x0050a460;
+	int k = 0;
+	for (int s = 0; s < 60; s++) {
+		char f[16];
+		snprintf(f, sizeof f, "map%02d.pl8", s / 4 + 1);
+		BOOL shipped = s < 24 || s >= 40;
+		if (shipped || h_file_exists(f)) list[k++] = (BYTE)s;
+	}
+	*(int *)0x00554018 = k;
+}
+TEST(maps_from_mods_leave_the_list_when_a_multiplayer_game_turns_mods_off)
+{
+	t_mods_off();
+	t_mods_ini("Pack=1\n");
+	static const char kA[] = "One\0";
+	t_l2map_write("mods\\Pack\\one.l2map", 0x11, kA, sizeof kA);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 1);
+	map_list_t keepList = o_map_list;
+	file_exists_t keepExists = o_file_exists;
+	RulesGetFn keepRules = g_rulesGet;
+	o_map_list = t_maps_list_stub;
+	o_file_exists = t_maps_none_exists;
+	BYTE *list = (BYTE *)0x0050a460;
+	int *count = (int *)0x00554018;
+	*(int *)0x0053f034 = 3;            // the picked map: France (not one from a mod)
+	*(int *)0x00553030 = 0;
+	h_map_list();                      // made at the start, single player: 44 + 1
+	CHECK_EQ(*count, 45);
+	maps_mp_sync();                    // (single player: nothing changes)
+	*(int *)0x00553030 = 1;            // a multiplayer session, the rules not known yet: maps off
+	g_rulesGet = NULL;
+	maps_mp_sync();
+	CHECK_EQ(*count, 44);
+	BOOL has24 = FALSE;
+	for (int i = 0; i < *count; i++) has24 |= list[i] == 24;
+	CHECK(!has24);
+	CHECK_EQ(*(int *)0x0053f034, 3);   // the picked map stays
+	g_rulesGet = t_mods_rules_get;     // every player has the same mods: back in the list
+	maps_mp_sync();
+	CHECK_EQ(*count, 45);
+	CHECK_EQ(list[24], 24);
+	CHECK_EQ(list[25], 40);
+	*(int *)0x00553030 = 0;
+	maps_mp_sync();
+	o_map_list = keepList;
+	o_file_exists = keepExists;
+	g_rulesGet = keepRules;
+	t_mods_off();
+}
+
 TEST(maps_from_mods_the_hooks_go_in)   // the file check and the map list, on the real exe
 {
 	t_mods_off();

@@ -364,7 +364,7 @@ static void maps_init(void)
 			lstrcpynA(m->rel, f->rel, sizeof m->rel);
 			int counties = 0;
 			for (int c = 1; c <= 16; c++) for (int t = 0; t < 4096; t++) if (m->data[0x5000 + t] == c) { counties++; break; }
-			logf_("maps: slot %d: %s (%d counties) from mods\\%s\\%s", L2MAP_FIRST + g_mapN + 1, m->name, counties, g_mods[f->mod].dir, f->rel);
+			logf_("maps: slot %d (of 0-59): %s (%d counties) from mods\\%s\\%s", L2MAP_FIRST + g_mapN, m->name, counties, g_mods[f->mod].dir, f->rel);
 			g_mapN++;
 		}
 		else logf_("maps: %s is not a map from the map editor (its counties don't read), skipped", path);
@@ -378,7 +378,7 @@ static int maps_pl8_file(const char *name)
 {
 	const char *b = strrchr(name, '\\');
 	b = b ? b + 1 : name;
-	if (!maps_on() || _strnicmp(b, "map", 3) || lstrcmpiA(b + 5, ".pl8") || !isdigit((BYTE)b[3]) || !isdigit((BYTE)b[4])) return -1;
+	if (!maps_on() || lstrlenA(b) != 9 || _strnicmp(b, "map", 3) || !isdigit((BYTE)b[3]) || !isdigit((BYTE)b[4]) || lstrcmpiA(b + 5, ".pl8")) return -1;
 	int k = (b[3] - '0') * 10 + (b[4] - '0') - 1 - L2MAP_FIRST / 4;
 	if (k < 0 || k >= L2MAP_SLOTS / 4) return -1;
 	for (int q = 0; q < 4; q++) if (g_maps[k * 4 + q].data) return k;

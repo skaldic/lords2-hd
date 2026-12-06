@@ -383,7 +383,10 @@ A folder that isn't in the list stays off. **F10, System, Mods** lists the mods 
 - **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
   (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
   names, after YinYang in the new game's map list, with their own names and county names. No game file
-  changes. Seventeen or more: the rest are left out, and the log says so.
+  changes. Seventeen or more: the rest are left out, and the log says so. They take the place of a map
+  pack already installed in those slots while the mod is on. A save remembers the slot, not the map:
+  adding a map whose name sorts before another's moves that one, so keep the set the same while a
+  campaign on one of them goes on.
 - **HD art only:** a mod may hold nothing but a `lords2hd\` folder with art the art pack has (the
   names are the game file's without its extension: `lords2hd\screens\title.bin` for `Title.pl8`,
   `lords2hd\sprites\misc_bat.bin` for `Misc_bat.pl8`).
