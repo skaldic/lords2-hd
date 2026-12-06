@@ -2123,7 +2123,11 @@ int main(int argc, char **argv)
             _putenv("LOTR2NET_HOST=localhost");
             g_cb = 0; g_cbname[0] = 0;
             ((ENUMS)dp->vt[13])(dp, &sd, 1000, cb, NULL, 0);           /* the session list: the host's version and rules */
-            named = g_cb == 1 && strstr(g_cbname, "(HD 9.9.9, original: mixed versions)") != NULL;
+            {   /* the host's version and rules, then the list query's round trip: "(HD 9.9.9, original: mixed versions, 0 ms)" */
+                const char *p = strstr(g_cbname, "(HD 9.9.9, original: mixed versions, ");
+                char *e = NULL;
+                named = g_cb == 1 && p && (strtoul(p + 37, &e, 10), e && e > p + 37 && !strcmp(e, " ms)"));
+            }
             ty = hello_len(proto - 1, xb, sizeof xb, &xlen, &jr);       /* another PROTO: refused with the reason */
             if (jr != INVALID_SOCKET) closesocket(jr);
             rej = ty == 3 && xlen == 32 && !memcmp(xb + 4, "L2RJ", 4) && *(DWORD *)(xb + 8) == proto && !strcmp((char *)xb + 12, "9.9.9") && *(DWORD *)(xb + 28) == 1;

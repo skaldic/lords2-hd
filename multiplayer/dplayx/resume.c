@@ -155,7 +155,9 @@ static void sv_host_send(DPID to, const BYTE *buf, DWORD size)
     LeaveCriticalSection(&cs);
     SLOG("RESUME: the game loads %s (shared hash %08lx): %d joiner%s asked to check their copy%s", file, (unsigned long)h, asked, asked == 1 ? "" : "s",
          old ? ", the rest load their own unchecked (an older patch)" : "");
-    sv_note("Resuming '%s': checking every player's copy", nm);
+    if (!old) sv_note("Resuming '%s': checking every player's copy", nm);
+    else if (asked) sv_note("Resuming '%s': checking the copies of the players on this version (the others load their own unchecked)", nm);
+    else sv_note("Resuming '%s': the other players run an older patch and load their own copies unchecked", nm);
 }
 
 /* host, cs held: a joiner's T_SAVE (NEED or OK) */

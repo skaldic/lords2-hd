@@ -1,6 +1,6 @@
 # The multiplayer layer's own self-test (multiplayer\dplayx\test\selftest.c), built and run natively with the patch's
 # compiler (llvm-mingw) instead of Docker and Wine: dplayx.dll driven the way Lords2.exe drives it, host and joiners on
-# 127.0.0.1 (no firewall prompt), 34 cases, about 3 minutes. Exit code 0 when all pass.
+# 127.0.0.1 (no firewall prompt), 40 cases, about 3 minutes. Exit code 0 when all pass.
 #   tests\mp_selftest.ps1
 $ErrorActionPreference = 'Stop'
 $c = & "$PSScriptRoot\..\tools\find_cc.ps1"

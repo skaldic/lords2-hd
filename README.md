@@ -342,7 +342,7 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
 - **The lobby shows each player's version.** On the setup screen, each human player's empty portrait
   shows their patch version, your ping to them and whether they can play the host's fixes (red when a
   player makes the game fall back). The host's portrait shows the rules the game will play. The game list
-  of a typed address shows the host's version and whether its game plays the fixes.
+  of a typed address shows the host's version, whether its game plays the fixes and your ping to it.
 - **When a game falls back** to the original rules or Classic battle controls, a banner says so as it
   starts, and which player causes it (another version, or a fix their game can't run). A refused join
   says why: another version, other multiplayer settings, the game has started, or it's full.

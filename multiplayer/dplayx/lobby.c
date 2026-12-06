@@ -120,20 +120,27 @@ static void lv_join(const BYTE *f, DWORD n)
     lv_refused_t = 0;
 }
 
-/* The session list's name for a host that answered with our part: "<name>  (HD 1.9.0, fixes on)". name is the
- * host's session name; out gets at most cap bytes. A host without our part keeps its name. */
-static void lv_list_name(const char *name, const BYTE *info, DWORD n, char *out, int cap)
+/* The session list's name for a host that answered with our part: "<name>  (HD 1.9.0, fixes on, 12 ms)". name is
+ * the host's session name, rtt the list query's round trip in ms; out gets at most cap bytes, the host's name cut to
+ * leave room for the rest. A host without our part keeps its name. */
+static void lv_list_name(const char *name, const BYTE *info, DWORD n, DWORD rtt, char *out, int cap)
 {
-    char ver[LV_LEN + 1] = "";
+    char ver[LV_LEN + 1] = "", tail[80];
     DWORD want, rules, flags, fixmask;
     const char *what;
+    int room;
     if (!lv_parse_info(info, n, ver, &want, &rules, &flags, &fixmask)) { lstrcpynA(out, name, cap); return; }
     ver[LV_LEN] = 0;
     if (!fixmask) what = "";
     else if (rules & fixmask) what = ", fixes on";
     else if (!(want & fixmask)) what = ", original rules";
     else what = ", original: mixed versions";
-    snprintf(out, cap, "%.24s  (HD %s%s)", name, ver[0] ? ver : "?", what);   /* "lvtest  (HD 1.9.0, original: mixed versions)": fits the game's 63 with a 5-letter version */
+    if (rtt > 999) rtt = 999;
+    snprintf(tail, sizeof tail, "  (HD %s%s, %lu ms)", ver[0] ? ver : "?", what, (unsigned long)rtt);
+    room = cap - 1 - (int)strlen(tail);
+    if (room < 8) room = 8;
+    if (room > 24) room = 24;
+    snprintf(out, cap, "%.*s%s", room, name, tail);   /* "lvtest  (HD 1.9.0, original: mixed versions, 999 ms)" */
 }
 
 /* host, cs held: the roster now, as LvEntry rows. Returns the count. */

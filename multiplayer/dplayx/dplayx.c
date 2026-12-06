@@ -2577,7 +2577,7 @@ static DPHR WINAPI dp2_EnumSessions(Obj *t, DPSD2 *want, DWORD timeout, ENUMSESS
 #define ENUM_WAIT_MS 400
 #define ENUM_FRESH_MS 10000
 static CRITICAL_SECTION enumcs;
-static struct { int running, have, result; LONG gen; DWORD t, seq; char target[140]; BYTE info[LV_INFO]; DWORD ninfo; } EN;   /* info: up to LV_INFO bytes (lobby.c), ninfo of them sent */
+static struct { int running, have, result; LONG gen; DWORD t, seq; char target[140]; BYTE info[LV_INFO]; DWORD ninfo, rtt; } EN;   /* info: up to LV_INFO bytes (lobby.c), ninfo of them sent; rtt: HELLO to INFO, ms */
 typedef struct { char host[128]; int port; LONG gen; } EArg;
 
 static DWORD WINAPI enum_thread(LPVOID a)
@@ -2585,15 +2585,17 @@ static DWORD WINAPI enum_thread(LPVOID a)
     EArg *ea = (EArg *)a;
     SOCKET s;
     BYTE h[16], type, *f = NULL, info[LV_INFO];
-    DWORD n = 0;
+    DWORD n = 0, t0, rtt = 0;
     int res = 0;   /* 0 no answer, 1 session info, 2 refused */
     s = dial_to(ea->host, ea->port, 800);
     if (s != INVALID_SOCKET) {
         memcpy(h, MAGIC, 8);
         *(DWORD *)(h + 8) = PROTO;
         *(DWORD *)(h + 12) = MODE_ENUM;
+        t0 = GetTickCount();
         sendf(s, T_HELLO, h, 16);
         f = readf2(s, &type, &n, 256, 3000);
+        rtt = GetTickCount() - t0;   /* the list's ping: one request and its answer (the dial is not counted) */
         closesocket(s);
         if (f && type == T_INFO && n >= 92) { if (n > LV_INFO) n = LV_INFO; memset(info, 0, sizeof info); memcpy(info, f, n); res = 1; }
         else if (f) res = 2;
@@ -2605,7 +2607,7 @@ static DWORD WINAPI enum_thread(LPVOID a)
     EN.result = res;
     EN.gen = ea->gen;
     snprintf(EN.target, sizeof EN.target, "%s:%d", ea->host, ea->port);
-    if (res == 1) { memcpy(EN.info, info, LV_INFO); EN.ninfo = n; }
+    if (res == 1) { memcpy(EN.info, info, LV_INFO); EN.ninfo = n; EN.rtt = rtt; }
     EN.t = GetTickCount();
     EN.seq++;
     LeaveCriticalSection(&enumcs);
@@ -2620,7 +2622,7 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
     char host[128], target[140];
     int port, r = -1;
     LONG gen = g_enum_gen;
-    DWORD t0 = GetTickCount(), myseq = 0, ninfo = 92;
+    DWORD t0 = GetTickCount(), myseq = 0, ninfo = 92, rtt = 0;
     BYTE info[LV_INFO];
     if (name && nn) name[0] = 0;
     get_target(host, &port);
@@ -2642,7 +2644,7 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
         if (EN.have && EN.gen == gen && !strcmp(EN.target, target) && GetTickCount() - EN.t < ENUM_FRESH_MS) {
             r = EN.result == 1 ? 1 : EN.result == 2 ? -2 : 0;
             myseq = EN.seq;
-            if (r == 1) { memcpy(info, EN.info, LV_INFO); ninfo = EN.ninfo; }
+            if (r == 1) { memcpy(info, EN.info, LV_INFO); ninfo = EN.ninfo; rtt = EN.rtt; }
             if (!EN.running) break;   /* nothing newer is coming */
         }
         if (GetTickCount() - t0 >= ENUM_WAIT_MS) break;
@@ -2666,7 +2668,7 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
         if (want) d.guidApplication = want->guidApplication;
         memcpy(raw, info + 28, 64);
         raw[63] = 0;
-        lv_list_name(raw, info, ninfo, nm, sizeof nm);   /* lobby.c: + the host's version and rules, when it said */
+        lv_list_name(raw, info, ninfo, rtt, nm, sizeof nm);   /* lobby.c: + the host's version, rules and ping, when it said */
         d.lpszSessionName = nm;
         logf_("EnumSessions: callback '%s' %lu/%lu (round %lu)", nm, d.dwCurrentPlayers, d.dwMaxPlayers, myseq);
         cb(&d, &to, 0, ctx);
