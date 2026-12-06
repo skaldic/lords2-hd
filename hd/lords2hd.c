@@ -8840,6 +8840,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	if (!n) { fprintf(g_scCk, "    troops: no draw call's list yet\n"); return; }
 	if (gen != g_bindGen) { fprintf(g_scCk, "    troops: the art was loaded again since the list: skipped\n"); return; }
 	if (pv != view) { fprintf(g_scCk, "    troops: the list is of view %ld,%ld, the picture of %ld,%ld: skipped\n", pv % 256, pv / 256, view % 256, view / 256); return; }
+	if (over) { static long skipped; fprintf(g_scCk, "    troops: the list overflowed (%d stamps): skipped, not covered (%ld so far)\n", n, ++skipped); return; }   // (a cut list can't explain its frame)
 	int fw = battle_map_w(), gx0 = PANEL_X - fw, W = min(w / s, mapW), H = min(g_frameH, h / s - 24) - 24;
 	if (W <= 0 || H <= 0) return;
 	if (W * H > g_stCap) {
@@ -8931,7 +8932,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	static BYTE *rmask; static int rmaskCap; static int rdumped;
 	if (!rdumped && W * H > rmaskCap) { free(rmask); rmask = calloc((size_t)W * H, 1); rmaskCap = rmask ? W * H : 0; }
 	if (rmask && !rdumped) memset(rmask, 0, (size_t)W * H);
-	long long rMenu = 0, rMenuShut = 0, cMenu = 0, rBox = 0, boxEq = 0, boxNe = 0;
+	long long rMenu = 0, rMenuShut = 0, cMenu = 0, rBox = 0, boxEq = 0, boxNe = 0, boxRing = 0;
 	static char bsamp[4][220]; int nbs = 0;
 	int nbx = 0;
 	sc_box bx[SC_BOX];   // the boxes drawn since two publishes before this picture's
@@ -8980,6 +8981,7 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 			rBox++;
 			if (rmask && !rdumped) rmask[i] = 192;
 			int f = fr * g_frameW + g_off + gx;
+			if (g_scMkMask && g_off + gx >= 0 && g_off + gx < g_frameW && g_scMkMask[f]) { boxRing++; continue; }   // (a Modern ring drawn over the line: classed, not compared)
 			int bad = g_bt.btOn && g_off + gx >= 0 && g_off + gx < g_frameW && g_bt.btV[f] && g_bt.btS[f] == fv;   // (HD over it today: wrong; else the 1x line, upscaled)
 			if (bad) {
 				boxNe++;
@@ -9152,8 +9154,8 @@ static void sc_troops(const DWORD *px, int w, int h, int s, int mapW, LONG view)
 	fprintf(g_scCk, "    residual: previous call %lld, text %lld, outside-call stamp %lld (HD equal %lld, unequal %lld, 1x today %lld), unexplained %lld; stale cells: %lld pixels drawn from the earlier tile (compared: equal %lld, unequal %lld), %lld pixels with no record, %lld with the same tile but other HD, %lld of cells the scene cannot draw yet (drawn from the record, not covered); cell blits off the grid %ld\n",
 		rPrev, rText, rOut, oEq, oNe, o1x, rUnex, stalePx, staleEq, staleNe, noRec, hdOther, noCellHd, (long)g_scCellOdd);
 	for (int k = 0; k < nOutSets; k++) fprintf(g_scCk, "      outside-call stamp set %s: %lld pixels\n", outSets[k].name, outSets[k].eq);
-	fprintf(g_scCk, "    overlays: selection box %lld pixels (shown 1x today %lld, HD over it %lld; %d boxes recent, %ld drawn so far); Modern rings %lld pixels now, over HD equal %lld, unequal %lld, over a 1x pixel equal %lld, unequal %lld; drop-down %s: %lld residual, %lld list pixels skipped\n",
-		rBox, boxEq, boxNe, nbx, (long)boxN, mkPx, mkEq, mkNe, mk1xEq, mk1xNe, g_bt.menu ? "open" : "closed", rMenu, cMenu);
+	fprintf(g_scCk, "    overlays: selection box %lld pixels (shown 1x today %lld, HD over it %lld, a ring over it %lld; %d boxes recent, %ld drawn so far); Modern rings %lld pixels now, over HD equal %lld, unequal %lld, over a 1x pixel equal %lld, unequal %lld; drop-down %s: %lld residual, %lld list pixels skipped\n",
+		rBox, boxEq, boxNe, boxRing, nbx, (long)boxN, mkPx, mkEq, mkNe, mk1xEq, mk1xNe, g_bt.menu ? "open" : "closed", rMenu, cMenu);
 	fprintf(g_scCk, "    stamps with no HD art recorded from the game's frames: %ld so far (%ld raw, %ld not read); ground check: %lld ring pixels, %lld drop-down pixels left to this check; drop-down just closed: %lld residual (screen %d)\n",
 		(long)g_sc1xN, (long)g_sc1xRaw, (long)g_sc1xBad, g_scMkSkip, g_scMenuSkip, rMenuShut, *(BYTE *)0x004eac50);
 	for (int k = 0; k < nbs; k++) fputs(bsamp[k], g_scCk);
