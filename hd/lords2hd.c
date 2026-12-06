@@ -4566,7 +4566,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 17
+#define MENU_TABS 18
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5266,6 +5266,7 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_COSTS 14
 #define TAB_FIXES 15
 #define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
+#define TAB_COUNTY 17  // F10's County map: the overlay, the hover box and the ledger (co_*), after Experimental in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5274,7 +5275,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "County map" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5292,7 +5293,8 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },   // (and the county map views: six tabs don't fit F10's scroll)
+	{ M_DBG_25D, M_DBG_HG, -1 },
+	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5375,9 +5377,21 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
+	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_COUNTY;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
+// Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
+// wider line is as narrow as it can be (on a tie, the fewer on the first).
+static int menu_tab_split(const int *w, int m, int gap)
+{
+	int best = m, bestW = 0x7fffffff;
+	for (int s = 1; s < m; s++) {
+		int a = (s - 1) * gap, b = (m - s - 1) * gap;
+		for (int i = 0; i < m; i++) { if (i < s) a += w[i]; else b += w[i]; }
+		if (max(a, b) < bestW) { bestW = max(a, b); best = s; }
+	}
+	return best;
+}
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
@@ -5514,7 +5528,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
 	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price",
-	"County overlay", "County hover info", "County ledger" };
+	"Overlay", "Info on hover", "Ledger and keys" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -5933,7 +5947,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5941,7 +5955,8 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Battles from the next one, field battles only; county views: your own counties only"
+			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
+			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -13347,9 +13362,11 @@ static void menu_scroll_draw(void)
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, MS_W / 16, MS_H / 16);
 	ctext(menu_title(), x0, y0 + 18, MS_W, title, ink);
 	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
+	int sepY = y0 + 64;   // the line under the tabs
 	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
-	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used.
-		int tw[MENU_TABS], total = 0, sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
+	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
+	  // that is too wide (F10's six, with County map), they go on two lines, as even as their widths allow.
+		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
 		void *tf = body;
 		for (int pass = 0; pass < 2; pass++) {
 			sum = 0;
@@ -13358,19 +13375,33 @@ static void menu_scroll_draw(void)
 			if (gap >= 8) break;
 			tf = small;
 		}
-		gap = max(gap, 4);
-		total = sum + (shown - 1) * gap;
-		int tx = x0 + (MS_W - total) / 2;
-		for (int k = 0; k < MENU_TABS; k++) {
-			if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
-			int w = tw[k], cx = tx + w / 2;
-			ctext(kMenuTab[k], cx - w / 2 - 4, y0 + 44, w + 8, tf, k == g_menuTab ? red : ink);
-			if (k == g_menuTab) { line(cx - w / 2, y0 + 57, cx + w / 2, y0 + 57, red); line(cx - w / 2, y0 + 58, cx + w / 2, y0 + 58, red); }
-			SetRect(&g_menuTabRect[k], cx - w / 2 - gap / 2, y0 + 42, cx + w / 2 + gap / 2, y0 + 61);
-			tx += w + gap;
+		int ws[MENU_TABS], m = 0;   // the shown tabs' widths, in order
+		for (int k = 0; k < MENU_TABS; k++) if (menu_tab_shown(k)) ws[m++] = tw[k];
+		int first = gap >= 8 ? m : menu_tab_split(ws, m, 8);   // how many on the first line
+		int lines = first < m ? 2 : 1;
+		if (lines == 2) sepY = y0 + 69;
+		for (int L = 0; L < lines; L++) {
+			int a = L ? first : 0, b = L ? m : first, lsum = 0;
+			for (int i = a; i < b; i++) lsum += ws[i];
+			int lg = b - a > 1 ? max(4, min(18, (room - lsum) / (b - a - 1))) : 18;
+			int ty = lines == 1 ? y0 + 44 : y0 + 39 + L * 15, ul = lines == 1 ? 13 : 12;
+			int tx = x0 + (MS_W - (lsum + (b - a - 1) * lg)) / 2;
+			for (int k = 0, slot = 0; k < MENU_TABS; k++) {
+				if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
+				int i = slot++;
+				if (i < a || i >= b) continue;
+				int w = tw[k], cx = tx + w / 2;
+				ctext(kMenuTab[k], cx - w / 2 - 4, ty, w + 8, tf, k == g_menuTab ? red : ink);
+				if (k == g_menuTab) {
+					line(cx - w / 2, ty + ul, cx + w / 2, ty + ul, red);
+					if (lines == 1) line(cx - w / 2, ty + ul + 1, cx + w / 2, ty + ul + 1, red);
+				}
+				SetRect(&g_menuTabRect[k], cx - w / 2 - lg / 2, ty - 2, cx + w / 2 + lg / 2, lines == 1 ? ty + 17 : ty + 13);
+				tx += w + lg;
+			}
 		}
 	}
-	line(x0 + 24, y0 + 64, x0 + MS_W - 24, y0 + 64, ink);
+	line(x0 + 24, sepY, x0 + MS_W - 24, sepY, ink);
 	int n = menu_tab_count(g_menuTab);
 	if (g_menuSel >= n) g_menuSel = 0;
 	g_menuRows = n;
@@ -13410,11 +13441,14 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 5 rows (the last ends at y0 + 147)
-		ctext("County views: your own counties only, food at this ration", x0, y0 + 158, MS_W, small, ink);
-		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 172, MS_W, small, ink);
+	if (g_menuTab == TAB_DEBUG) { // under its rows
 		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
 		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_COUNTY) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
+		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
+		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
@@ -22947,11 +22981,11 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 }
 
 // ---------------------------------------------------------------------------------------------
-// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > Experimental, under its battle rows; all off as
+// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > County map; all off as
 // shipped). Drawing only: nothing of the game's changes, but the view a ledger click centres (as , and . do).
-// - County overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
-// - County hover info: pointing at one of your counties shows its figures in a small box.
-// - County ledger: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
+// - Overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
+// - Info on hover: pointing at one of your counties shows its figures in a small box.
+// - Ledger and keys: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
 //   the map on that county and closes it; L, Esc or a right-click on it closes it); O cycles the overlay.
 // Only the local player's own counties: owner (C+5) == 0x57c8cc, the side panel's own test for showing people and
 // happiness (FUN_0040f7d3). Other lords' figures are shown to nobody, so the views are as safe in multiplayer as the
@@ -23175,8 +23209,8 @@ static DWORD co_blend(DWORD o, DWORD c, int a)
 		b = ((o & 255) * (256 - a) + (c & 255) * a) >> 8;
 	return r << 16 | g << 8 | b;
 }
-#define CO_TINT 100    // of 256: a county's tint
-#define CO_EDGE 210    // its edge
+#define CO_TINT 72     // of 256: a county's tint (the ground clear through it)
+#define CO_EDGE 160    // its edge
 // The overlay: each of your counties tinted by its band, with a stronger edge. cz: the zoomed-out picture's map
 // (0..3), -1 the normal view's, -2 none (zoomed out under a window or panel).
 static void co_tint(int sx, int sw, int cz)
@@ -23238,11 +23272,13 @@ static void co_tint(int sx, int sw, int cz)
 static const char *const kCoHead[CO_LCOLS] = { "County", "People", "Happiness", "Food", "Fields", "Herd", "Garrison" };
 static const int kCoColR[CO_LCOLS] = { 190, 262, 350, 450, 512, 580, 662 };   // each column's right edge (the name's: its end)
 enum { CO_HIT_NONE, CO_HIT_BOX, CO_HIT_HEAD, CO_HIT_ROW, CO_HIT_CLOSE };
-// fw: the map's field, picture columns 0 .. fw; n rows.
+#define CO_LROLL 18   // the ledger scroll's rolled ends: this tall, half of each over the paper
+#define CO_LTOP (CO_LROLL / 2)   // its writing starts under the top roll
+// fw: the map's field, picture columns 0 .. fw; n rows. The paper (the rolls stick out by half their height round it).
 static void co_ledger_box(int fw, int n, RECT *r)
 {
-	int h = 56 + n * CO_LROW + 6 + 22 + 24;   // title, heads, rows, a line, all, the hint
-	int x0 = max(4, (fw - CO_LW) / 2), y0 = 48 + max(8, (2 * GAME_H - 48 - h) / 2);
+	int h = CO_LTOP + 56 + n * CO_LROW + 6 + 22 + 24 + CO_LTOP;   // title, heads, rows, a line, all, the hint
+	int x0 = max(4 + CO_LROLL / 2, (fw - CO_LW) / 2), y0 = 48 + max(8 + CO_LROLL / 2, (2 * GAME_H - 48 - h) / 2);
 	SetRect(r, x0, y0, x0 + CO_LW, y0 + h);
 }
 static int co_ledger_hit(int px, int py, int fw, int n, int *col, int *row)
@@ -23250,15 +23286,73 @@ static int co_ledger_hit(int px, int py, int fw, int n, int *col, int *row)
 	RECT b;
 	co_ledger_box(fw, n, &b);
 	*col = *row = -1;
-	if (px < b.left || px >= b.right || py < b.top || py >= b.bottom) return CO_HIT_NONE;
-	int x = px - b.left, y = py - b.top;
-	if (y < 30 && x >= CO_LW - 30) return CO_HIT_CLOSE;
+	if (px < b.left - CO_LROLL / 2 || px >= b.right + CO_LROLL / 2 || py < b.top - CO_LROLL / 2 || py >= b.bottom + CO_LROLL / 2) return CO_HIT_NONE;
+	int x = px - b.left, y = py - b.top - CO_LTOP;
+	if (y >= -CO_LTOP && y < 30 && x >= CO_LW - 34 && x < CO_LW) return CO_HIT_CLOSE;
 	if (y >= 32 && y < 52) {
 		for (int k = 0; k < CO_LCOLS; k++) if (x < kCoColR[k] + 4) { *col = k; return CO_HIT_HEAD; }
 		return CO_HIT_BOX;
 	}
-	if (y >= 54 && y < 54 + n * CO_LROW) { *row = (y - 54) / CO_LROW; return CO_HIT_ROW; }
+	if (y >= 54 && y < 54 + n * CO_LROW && x >= 0 && x < CO_LW) { *row = (y - 54) / CO_LROW; return CO_HIT_ROW; }
 	return CO_HIT_BOX;
+}
+// ---- parchment, as the game's scrolls (the F10 panel's): mottled paper with burnt, ragged sides and rolled ends
+#define CO_INK 0x3a2614      // the writing
+#define CO_INK_DIM 0x6e5434  // the hints and the heads not sorted
+#define CO_INK_RED 0x8e1c0e  // titles, the sorted head (the game's red on its scrolls)
+#define CO_INK_BAD 0xb02818  // a figure to worry about
+#define CO_RULE 0x7a5a34     // the lines across
+static unsigned co_hash(int x, int y)
+{
+	unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static int co_mottle(int x, int y, int g)   // 0..255, smooth: value noise on a g-pixel grid (x, y >= 0)
+{
+	int gx = x / g, gy = y / g, fx = x % g, fy = y % g;
+	int a = co_hash(gx, gy) & 255, b = co_hash(gx + 1, gy) & 255, c = co_hash(gx, gy + 1) & 255, d = co_hash(gx + 1, gy + 1) & 255;
+	int t = a + (b - a) * fx / g, u = c + (d - c) * fx / g;
+	return t + (u - t) * fy / g;
+}
+static DWORD co_rgb(int r, int g, int b) { return (DWORD)(max(0, min(255, r)) << 16 | max(0, min(255, g)) << 8 | max(0, min(255, b))); }
+// Paper x0..x1, y0..y1 (picture pixels) in the band; roll > 0: rolled ends that tall over its top and bottom edges,
+// sticking out by half that round it (the band must hold them).
+static void co_scroll(const ab_cv *cv, int x0, int y0, int x1, int y1, int roll)
+{
+	int ry0 = max(cv->y0, y0), ry1 = min(cv->y0 + cv->rows, y1);
+	for (int y = ry0; y < ry1; y++) {
+		DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+		int ly = y - y0, rag = co_hash(ly / 3, 7) % 3, rag2 = co_hash(ly / 3, 9) % 3;   // the sides, a little ragged
+		for (int x = max(0, x0); x < min(cv->w, x1); x++) {
+			int lx = x - x0, dx = min(lx - rag, x1 - 1 - x - rag2), dy = min(ly, y1 - 1 - y);
+			if (dx < 0) continue;
+			int d = min(dx, dy);
+			int v = (co_mottle(lx, ly, 22) - 128) / 7 + (co_mottle(lx + 4000, ly + 4000, 90) - 128) / 6 + (int)(co_hash(lx, ly) & 15) - 8;
+			int burn = d < 16 ? (16 - d) * (16 - d) * 110 / 256 : 0;   // of 256, darker towards the edge
+			int f = 256 - burn;
+			p[x] = co_rgb((236 + v) * f >> 8, (208 + v * 9 / 10) * f >> 8, (150 + v * 3 / 4) * (f - burn / 3) >> 8);
+		}
+	}
+	if (roll <= 0) return;
+	for (int e = 0; e < 2; e++) {   // the rolls: cylinders of rolled paper, lit from above
+		int top = (e ? y1 : y0) - roll / 2, l = x0 - roll / 2, r = x1 + roll / 2;
+		for (int y = max(cv->y0, top); y < min(cv->y0 + cv->rows, top + roll); y++) {
+			DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+			double t = (y - top + 0.5) / roll, lit = sin(t * 3.14159265);   // 0 at its edges, 1 across the middle
+			double hi = exp(-(t - 0.32) * (t - 0.32) * 90.0) * 0.35;        // the shine
+			for (int x = max(0, l); x < min(cv->w, r); x++) {
+				int lx = x - l, end = min(lx, r - 1 - x);
+				double cap = end < roll / 3 ? 0.55 + 0.45 * end / (roll / 3.0) : 1.0;   // the ends of the roll darker
+				int g = (int)(co_hash(lx / 2, y - top) & 7) - 4;
+				double k = (0.38 + 0.62 * lit + hi) * cap;
+				p[x] = co_rgb((int)(222 * k) + g, (int)(184 * k) + g, (int)(120 * k) + g);
+			}
+		}
+		int y = e ? top : top + roll - 1;   // where the paper goes into the roll: a line
+		if (y >= cv->y0 && y < cv->y0 + cv->rows)
+			for (int x = max(0, l + roll / 3); x < min(cv->w, r - roll / 3); x++) cv->px[(size_t)(y - cv->y0) * cv->w + x] = 0x4a3018;
+	}
 }
 static int co_sort_val(const co_row *r, int k)
 {
@@ -23287,22 +23381,23 @@ static void co_food_text(const co_row *r, char *t, int n)
 	else snprintf(t, n, "%d", r->food);
 }
 
+#define CO_SROLL 10   // the legend's and the hover box's rolled ends
 static void co_draw_legend(int sx, int sw)
 {
 	ab_cv cv;
-	int n = kCoBands[g_coView], x0 = 12, y0 = 56, w = 176, h = 26 + n * 16 + (g_coKeys ? 18 : 4);
-	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0, y0 + h)) return;
-	ab_fill(&cv, x0, y0, x0 + w, y0 + h, 0x18120c, 200);
-	ab_frame_box(&cv, x0, y0, x0 + w, y0 + h, 1, 0x6a5a40);
-	ab_text(&cv, x0 + 8, y0 + 4, x0 + w - 4, y0 + 22, kCoViewName[g_coView], 0xf0d890, 12, TRUE, DT_LEFT);
+	int n = kCoBands[g_coView], x0 = 12 + CO_SROLL / 2, y0 = 56, w = 180, h = 8 + 26 + n * 16 + (g_coKeys ? 18 : 4) + 6;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int t = y0 + 8;
+	ab_text(&cv, x0 + 10, t, x0 + w - 6, t + 20, kCoViewName[g_coView], CO_INK_RED, 13, TRUE, DT_LEFT);
 	for (int b = 0; b < n; b++) {
-		int y = y0 + 24 + b * 16;
+		int y = t + 22 + b * 16;
 		DWORD c = kCoBandRgb[g_coView][b];
-		if (c) ab_fill(&cv, x0 + 10, y + 2, x0 + 24, y + 14, c, 256);
-		ab_frame_box(&cv, x0 + 10, y + 2, x0 + 24, y + 14, 1, 0xa09060);
-		ab_text(&cv, x0 + 32, y, x0 + w - 4, y + 16, kCoBandName[g_coView][b], 0xf0e0c0, 11, FALSE, DT_LEFT);
+		if (c) ab_fill(&cv, x0 + 12, y + 2, x0 + 26, y + 14, c, 256);
+		ab_frame_box(&cv, x0 + 12, y + 2, x0 + 26, y + 14, 1, 0x5a4024);
+		ab_text(&cv, x0 + 34, y, x0 + w - 6, y + 16, kCoBandName[g_coView][b], CO_INK, 11, FALSE, DT_LEFT);
 	}
-	if (g_coKeys) ab_text(&cv, x0 + 8, y0 + h - 18, x0 + w - 4, y0 + h - 2, "O: the next overlay", 0xa09880, 10, FALSE, DT_LEFT);
+	if (g_coKeys) ab_text(&cv, x0 + 10, y0 + h - 24, x0 + w - 6, y0 + h - 8, "O: the next overlay", CO_INK_DIM, 10, FALSE, DT_LEFT);
 	ab_band_done(&cv, g_frame2x, FALSE);
 }
 static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
@@ -23320,21 +23415,21 @@ static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
 	if (r.garrison < 0) snprintf(t[5], 64, "No castle");
 	else if (!r.garrison) snprintf(t[5], 64, "Castle: no garrison");
 	else snprintf(t[5], 64, "Garrison %d men", r.garrison);
-	int w = 300, h = 8 + 20 + 5 * 16 + 6, fw = co_field_w(sx);
+	int w = 310, h = 8 + 8 + 20 + 5 * 16 + 8, fw = co_field_w(sx);
 	int x0 = mxp + 24, y0 = myp + 24;
-	if (x0 + w > fw - 4) x0 = mxp - 24 - w;
-	if (y0 + h > 2 * GAME_H - 4) y0 = myp - 24 - h;
-	x0 = max(4, x0); y0 = max(52, y0);
+	if (x0 + w + CO_SROLL > fw - 4) x0 = mxp - 24 - w;
+	if (y0 + h + CO_SROLL > 2 * GAME_H - 4) y0 = myp - 24 - h;
+	x0 = max(4 + CO_SROLL / 2, x0); y0 = max(52 + CO_SROLL / 2, y0);
 	ab_cv cv;
-	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0, y0 + h)) return;
-	ab_fill(&cv, x0, y0, x0 + w, y0 + h, 0x18120c, 215);
-	ab_frame_box(&cv, x0, y0, x0 + w, y0 + h, 1, 0xc8a050);
-	ab_text(&cv, x0 + 8, y0 + 5, x0 + w - 6, y0 + 25, t[0], 0xf0d890, 13, TRUE, DT_LEFT);
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int ty = y0 + 9;
+	ab_text(&cv, x0 + 12, ty, x0 + w - 8, ty + 20, t[0], CO_INK_RED, 13, TRUE, DT_LEFT);
 	for (int k = 1; k < 6; k++) {
-		DWORD ink = 0xf0e0c0;
-		if (k == 1 && r.happy < 25) ink = 0xf08060;
-		if (k == 2 && r.food >= 0 && r.food <= 1) ink = 0xf08060;
-		ab_text(&cv, x0 + 8, y0 + 26 + (k - 1) * 16, x0 + w - 6, y0 + 42 + (k - 1) * 16, t[k], ink, 11, FALSE, DT_LEFT);
+		DWORD ink = CO_INK;
+		if (k == 1 && r.happy < 25) ink = CO_INK_BAD;
+		if (k == 2 && r.food >= 0 && r.food <= 1) ink = CO_INK_BAD;
+		ab_text(&cv, x0 + 12, ty + 21 + (k - 1) * 16, x0 + w - 8, ty + 37 + (k - 1) * 16, t[k], ink, 11, FALSE, DT_LEFT);
 	}
 	ab_band_done(&cv, g_frame2x, FALSE);
 }
@@ -23345,26 +23440,25 @@ static void co_draw_ledger(int sx, int sw)
 	RECT b;
 	co_ledger_box(co_field_w(sx), n, &b);
 	ab_cv cv;
-	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, b.top, b.bottom)) return;
-	int x0 = b.left, y0 = b.top;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, b.top - CO_LROLL / 2, b.bottom + CO_LROLL / 2)) return;
+	int x0 = b.left, y0 = b.top + CO_LTOP;
 	char t[48];
-	ab_fill(&cv, b.left, b.top, b.right, b.bottom, 0x18120c, 225);
-	ab_frame_box(&cv, b.left, b.top, b.right, b.bottom, 2, 0xc8a050);
-	ab_text(&cv, x0, y0 + 5, x0 + CO_LW, y0 + 27, "Your counties", 0xf0d890, 16, TRUE, DT_CENTER);
-	ab_text(&cv, x0 + CO_LW - 28, y0 + 5, x0 + CO_LW - 8, y0 + 27, "x", 0xa09880, 13, TRUE, DT_CENTER);
+	co_scroll(&cv, b.left, b.top, b.right, b.bottom, CO_LROLL);
+	ab_text(&cv, x0, y0 + 5, x0 + CO_LW, y0 + 29, "Your counties", CO_INK_RED, 17, TRUE, DT_CENTER);
+	ab_text(&cv, x0 + CO_LW - 32, y0 + 5, x0 + CO_LW - 10, y0 + 27, "x", CO_INK_DIM, 14, TRUE, DT_CENTER);
 	for (int k = 0; k < CO_LCOLS; k++) {   // the heads: the sorted one marked
 		int l = k ? kCoColR[k - 1] + 6 : 14, r = kCoColR[k];
 		snprintf(t, sizeof t, "%s%s", kCoHead[k], k == g_coSort ? (g_coSortDesc ? " v" : " ^") : "");
-		ab_text(&cv, x0 + l, y0 + 32, x0 + r, y0 + 52, t, k == g_coSort ? 0xf0d890 : 0xa09880, 11, TRUE, k ? DT_RIGHT : DT_LEFT);
+		ab_text(&cv, x0 + l, y0 + 32, x0 + r, y0 + 52, t, k == g_coSort ? CO_INK_RED : CO_INK_DIM, 11, TRUE, k ? DT_RIGHT : DT_LEFT);
 	}
-	ab_fill(&cv, x0 + 10, y0 + 52, x0 + CO_LW - 10, y0 + 53, 0x6a5a40, 256);
+	ab_fill(&cv, x0 + 12, y0 + 52, x0 + CO_LW - 12, y0 + 53, CO_RULE, 256);
 	long long tot[CO_LCOLS] = { 0 };
 	int foodMin = 100;
 	for (int i = 0; i < n; i++) {
 		const co_row *r = &rows[i];
 		int y = y0 + 54 + i * CO_LROW;
-		if (i & 1) ab_fill(&cv, x0 + 6, y, x0 + CO_LW - 6, y + CO_LROW, 0x302418, 120);
-		ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + CO_LROW, r->name, 0xf0e0c0, 11, FALSE, DT_LEFT);
+		if (i & 1) ab_fill(&cv, x0 + 10, y, x0 + CO_LW - 10, y + CO_LROW, 0x8a6a40, 40);
+		ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + CO_LROW, r->name, CO_INK, 11, FALSE, DT_LEFT);
 		char v[CO_LCOLS][24];
 		snprintf(v[1], 24, "%d", r->people);
 		snprintf(v[2], 24, "%d", r->happy);
@@ -23373,25 +23467,25 @@ static void co_draw_ledger(int sx, int sw)
 		snprintf(v[5], 24, "%d", r->herd);
 		if (r->garrison < 0) snprintf(v[6], 24, "-"); else snprintf(v[6], 24, "%d", r->garrison);
 		for (int k = 1; k < CO_LCOLS; k++) {
-			DWORD ink = (k == 2 && r->happy < 25) || (k == 3 && r->food >= 0 && r->food <= 1) || (k == 6 && r->garrison == 0) ? 0xf08060 : 0xf0e0c0;
+			DWORD ink = (k == 2 && r->happy < 25) || (k == 3 && r->food >= 0 && r->food <= 1) || (k == 6 && r->garrison == 0) ? CO_INK_BAD : CO_INK;
 			ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + CO_LROW, v[k], ink, 11, FALSE, DT_RIGHT);
 		}
 		tot[1] += r->people; tot[2] += r->happy; tot[4] += r->fields; tot[5] += r->herd; tot[6] += r->garrison > 0 ? r->garrison : 0;
 		if (r->food >= 0 && r->food < foodMin) foodMin = r->food;
 	}
 	int y = y0 + 54 + n * CO_LROW;
-	ab_fill(&cv, x0 + 10, y + 2, x0 + CO_LW - 10, y + 3, 0x6a5a40, 256);
+	ab_fill(&cv, x0 + 12, y + 2, x0 + CO_LW - 12, y + 3, CO_RULE, 256);
 	y += 6;
 	snprintf(t, sizeof t, "All %d", n);
-	ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + 22, t, 0xf0e0c0, 11, TRUE, DT_LEFT);
+	ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + 22, t, CO_INK, 11, TRUE, DT_LEFT);
 	for (int k = 1; k < CO_LCOLS; k++) {
 		if (k == 2) snprintf(t, sizeof t, "%lld avg", n ? tot[2] / n : 0);
 		else if (k == 3 && foodMin < 100) snprintf(t, sizeof t, "%d least", foodMin);
 		else if (k == 3) snprintf(t, sizeof t, "-");
 		else snprintf(t, sizeof t, "%lld", tot[k]);
-		ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + 22, t, 0xf0e0c0, 11, TRUE, DT_RIGHT);
+		ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + 22, t, CO_INK, 11, TRUE, DT_RIGHT);
 	}
-	ab_text(&cv, x0, b.bottom - 22, x0 + CO_LW, b.bottom - 4, "Click a county to go there, a column to sort by it; L or Esc closes", 0xa09880, 10, FALSE, DT_CENTER);
+	ab_text(&cv, x0, b.bottom - CO_LTOP - 22, x0 + CO_LW, b.bottom - CO_LTOP - 4, "Click a county to go there, a column to sort by it; L or Esc closes", CO_INK_DIM, 10, FALSE, DT_CENTER);
 	ab_band_done(&cv, g_frame2x, FALSE);
 }
 // The legend, the hover box and the ledger, over everything of the map (after the army scroll and the quantity fields).

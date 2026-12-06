@@ -207,7 +207,7 @@ TEST(county_views_ledger_sorts_and_goes_to_a_county)
 	co_ledger_box(fw, n, &b);
 	CHECK(b.left >= 0 && b.right <= fw && b.top >= 48 && b.bottom <= 2 * GAME_H);
 	// a click on the Happiness head (the picture's point is twice the game's)
-	int hx = b.left + kCoColR[2] - 10, hy = b.top + 40;
+	int hx = b.left + kCoColR[2] - 10, hy = b.top + CO_LTOP + 40;
 	CHECK_EQ(co_ledger_hit(hx, hy, fw, n, &col, &row), CO_HIT_HEAD); CHECK_EQ(col, 2);
 	CHECK(co_mouse(WM_LBUTTONDOWN, hx / 2, hy / 2));
 	CHECK(co_mouse(WM_LBUTTONUP, hx / 2, hy / 2));   // its release isn't the game's either
@@ -219,7 +219,7 @@ TEST(county_views_ledger_sorts_and_goes_to_a_county)
 	n = co_ledger_list(rows);
 	CHECK_EQ(rows[0].c, 2);
 	// a click on the second row: the map centred on that county's town, the county chosen, the ledger closed
-	int ry = b.top + 54 + CO_LROW + CO_LROW / 2;
+	int ry = b.top + CO_LTOP + 54 + CO_LROW + CO_LROW / 2;
 	CHECK_EQ(co_ledger_hit(b.left + 100, ry, fw, n, &col, &row), CO_HIT_ROW); CHECK_EQ(row, 1);
 	CHECK(co_mouse(WM_LBUTTONDOWN, (b.left + 100) / 2, ry / 2));
 	CHECK_EQ(t_co_centred, CO_I(rows[1].c, 0x70)); CHECK_EQ(*(int *)0x0057c93c, rows[1].c);
@@ -261,21 +261,32 @@ TEST(county_views_keys_only_on_the_map)
 	t_co_done();
 }
 
-TEST(county_views_f10_rows)
+TEST(county_views_f10_tab)
 {
 	t_co_setup();
 	g_menuMods = g_menuBattle = FALSE;
-	CHECK(menu_tab_shown(TAB_DEBUG));          // on F10's Experimental tab, after its battle rows (six tabs don't fit)
-	int n = menu_tab_count(TAB_DEBUG);
-	CHECK(n >= 3);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 3], M_CO_VIEW);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 2], M_CO_HOVER);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][n - 1], M_CO_KEYS);
-	CHECK(!strcmp(kMenuLabel[M_CO_VIEW], "County overlay"));
+	CHECK(menu_tab_shown(TAB_COUNTY));         // on F10's panel, after Experimental
+	CHECK(!strcmp(kMenuTab[TAB_COUNTY], "County map"));
+	CHECK_EQ(menu_tab_count(TAB_COUNTY), 3);
+	CHECK_EQ(kMenuTabItems[TAB_COUNTY][0], M_CO_VIEW);
+	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuMods = FALSE;
+	g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuBattle = FALSE;
 	char v[96]; BOOL rs;
 	menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Off"));
 	menu_change(M_CO_VIEW); menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Happiness")); CHECK(!rs);
 	menu_change(M_CO_HOVER); CHECK(g_coHover); CHECK_EQ(GetPrivateProfileIntA("Display", "CountyHover", -1, g_iniPath), 1);
 	menu_change(M_CO_KEYS); CHECK(g_coKeys); CHECK_EQ(GetPrivateProfileIntA("Display", "CountyLedger", -1, g_iniPath), 1);
 	t_co_done();
+}
+
+TEST(menu_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
+{
+	int six[6] = { 50, 85, 105, 45, 90, 80 };   // Display, Performance, Quality of life, System, Experimental, County map (about)
+	CHECK_EQ(menu_tab_split(six, 6, 8), 3);    // 240 + 16 against 215 + 16
+	int even[4] = { 40, 40, 40, 40 };
+	CHECK_EQ(menu_tab_split(even, 4, 8), 2);
+	int lop[3] = { 200, 10, 10 };              // one wide tab: alone on the first line
+	CHECK_EQ(menu_tab_split(lop, 3, 8), 1);
+	int two[2] = { 10, 300 };
+	CHECK_EQ(menu_tab_split(two, 2, 8), 1);
 }
