@@ -396,7 +396,7 @@ and draws in full colour at your desktop's resolution. With it installed:
   is on for all programs, and that turning it off for `Lords2.exe` alone fixes it: Windows Security →
   App & browser control → Exploit protection settings → Program settings → add `Lords2.exe` → Force
   randomization for images → Override, Off. The game wasn't built to be moved in memory, and neither
-  was the patch.
+  was the patch: when Windows moves it, the patch stays off and `lords2hd.log` says why.
 
 If it still won't start, report it with `lords2hd.log` (see Bugs).
 
