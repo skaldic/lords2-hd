@@ -6326,6 +6326,7 @@ static void bspeed_note_draw(HDC dc, int vw, int vh)
 }
 
 // The picture to the window by the GPU; FALSE: draw it on the CPU instead.
+static double g_tUpload;   // Timing=1: the last picture's upload to the card, ms (present_battle's compose split)
 static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 {
 	RECT c;
@@ -6347,7 +6348,9 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	else {
 		if ((sw != g_gpu.srcW || sh != g_gpu.srcH) && !gpu_tex(&g_gpu.src, &g_gpu.srcV, NULL, sw, sh, TRUE)) { gpu_fail("texture", 0); return FALSE; }
 		g_gpu.srcW = sw; g_gpu.srcH = sh;
+		double tu = g_timing ? perf_now() : 0;
 		if (!gpu_upload(g_gpu.src, src, sw, sh, sw)) { gpu_fail("upload", 0); return FALSE; }
+		if (g_timing) g_tUpload += perf_now() - tu;
 		g_gpu.lastV = *v; g_gpu.have = TRUE;
 	}
 	perf_mark(PS_SCALE); // (the upload)
@@ -9880,7 +9883,9 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	// Zoomed in with the wheel: the 2x picture whatever the screen, so the HD art is what gets enlarged.
 	BOOL wz = wz_shown();
 	g_bt.big = (v.bottom - v.top) >= lh * 2 || wz;
+	double tc0 = g_timing ? perf_now() : 0, tc1 = 0, tc2 = 0;   // Timing=1: the compose split (Stage 2's measure)
 	pool_run((lh + BT_BAND - 1) / BT_BAND, bt_rows_job); // the picture's rows, on all threads
+	if (g_timing) tc1 = perf_now();
 	GetClientRect(g_hwnd, &c);
 	HDC dc = GetDC(g_hwnd);
 	if (!dc) return FALSE;
@@ -9909,6 +9914,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 			g_bt.easu = fsr_easu_skip(curPic, lw, lh, lw, curPic2, 2 * lw, 2 * lh, 2 * lw, g_bt.skip);
 		}
 		InterlockedExchange(&g_btMiss, 0);
+		if (g_timing) tc2 = perf_now();
 		pool_run((lh + BT_BAND - 1) / BT_BAND, bt_double_job);
 		// A picture with most of the battlefield in the 1x art (the HD layer not matching this frame for a
 		// moment, seen while scrolling over forest, where it shows as a flash or tear) is not shown: the last
@@ -9937,9 +9943,24 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 		sh = lh * 2;
 	}
 	BOOL big = src == curPic2;
+	double tc3 = g_timing ? perf_now() : 0;
 	sc_check((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Debug] SceneCheck: the scene's ground against this picture (test only)
+	double tc4 = g_timing ? perf_now() : 0;
 	fs_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25D: the troops' shadows, under the light
+	double tc5 = g_timing ? perf_now() : 0;
 	bl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // (before the slide: each kept picture is lit for its own view)
+	if (g_timing) {   // rows, the doubling's set-up (FSR skip, EASU), the doubling and HD stamping, figure shadows, light (CPU part), the upload
+		static double a[7], tl; static int n;
+		double t6 = perf_now();
+		a[0] += tc1 - tc0; a[1] += tc2 ? tc2 - tc1 : 0; a[2] += tc2 ? tc3 - tc2 : 0; a[3] += tc5 - tc4; a[4] += t6 - tc5; a[5] += g_tUpload; a[6] += t6 - tc0 - (tc4 - tc3);
+		g_tUpload = 0; n++;
+		if (!tl) tl = t6;
+		if (t6 - tl >= 5000) {
+			logf_("timing: battle compose %.2f ms a picture: rows %.2f, before the doubling %.2f, doubling and HD %.2f, figure shadows %.2f, light %.2f; upload %.2f (%d pictures, %dx%d)",
+				a[6] / n, a[0] / n, a[1] / n, a[2] / n, a[3] / n, a[4] / n, a[5] / n, n, sw, sh);
+			memset(a, 0, sizeof a); n = 0; tl = t6;
+		}
+	}
 	tl_apply((DWORD *)src, sw, sh, big ? 2 : 1, mapW);   // [Experimental] Battle25DTilt: what the card needs to tilt it
 	if (g_smoothScroll) {
 		// the view's steps since the last picture (one cell slides; anything else snaps)
