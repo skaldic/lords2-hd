@@ -279,6 +279,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
   county at once (the Bishop's royal castles everywhere)
 - **Wheat** (`WheatFix`): a wheat field lost after planting costs its grain once, not twice
 - **Besieged castles** (`SiegeGarrisonFix`): no army can enter or strengthen a castle under siege
+- **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
+  drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
+  at the end of the turn, or as soon as it's given an order
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
