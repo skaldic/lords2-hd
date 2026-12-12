@@ -1,5 +1,5 @@
 /* t_smallfixes.c - a player's small requests for 1.10.0: Jen's castle doors in finer steps, the battle result scroll
- * held a few seconds, the hover box kept over the zoomed-out county map. Our own code. Included by tests.c. */
+ * held a few seconds, the hover box kept over the zoomed-out county map, the hold-position order. Our own code. Included by tests.c. */
 
 TEST(castle_doors_every_5000_up_to_80000)
 {
@@ -54,4 +54,30 @@ TEST(hover_box_found_by_its_outline)
 	CHECK(!tip_find(f, SW, -1, 20, &w, &h)); CHECK(!tip_find(f, SW, 10, GAME_H, &w, &h));
 	f[(20 + 22 - 1) * SW + 10 + 48 - 1] = 5;                  // no far corner: not a box
 	CHECK(!tip_find(f, SW, 10, 20, &w, &h));
+}
+
+TEST(hold_position_fights_only_an_enemy_beside_it)
+{
+	MP_SESSION = 0; *(int *)0x0057c8cc = 1; *(int *)0x0057c998 = 100;
+	memset(g_hold, 0, sizeof g_hold); g_holdStep = 0; g_fixEngage = TRUE; g_holdOn = TRUE;
+	t_unit(8, 1, 20, 20, 2);
+	t_unit(9, 2, 22, 20, 3);                        // 2 cells away: an idle unit would go for it
+	CHECK_EQ(hold_toggle(), 0);                     // nothing selected
+	FIG(8)[0x09] = 1;                               // selected by the player
+	CHECK_EQ(hold_toggle(), 1); CHECK(hold_on(2));
+	g_btick = 0; engage_idle(8);
+	CHECK_EQ(FIG(8)[0x31], ST_IDLE);                // it holds
+	t_unit_at(9, 21, 20); engage_idle(8);
+	CHECK_EQ(FIG(8)[0x31], ST_CHASE);               // one right beside it is fought
+	t_unit(8, 1, 20, 20, 2); FIG(8)[0x09] = 1;
+	GROUP_DEST_X(2) = 30;                           // a new order: the hold ends
+	CHECK(!hold_on(2));
+	t_unit(9, 2, 22, 20, 3); engage_idle(8);
+	CHECK_EQ(FIG(8)[0x31], ST_CHASE);
+	CHECK_EQ(hold_toggle(), 1); CHECK_EQ(hold_toggle(), -1); CHECK(!hold_on(2));   // H again lets it go
+	CHECK_EQ(hold_toggle(), 1);
+	*(int *)0x0057c998 = 5; CHECK(!hold_on(2));     // a new battle: nothing held
+	CHECK_EQ(hold_toggle(), 1);
+	MP_SESSION = 1; CHECK(!hold_on(2)); MP_SESSION = 0;   // single player only
+	memset(g_hold, 0, sizeof g_hold);
 }

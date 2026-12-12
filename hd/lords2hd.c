@@ -7112,6 +7112,9 @@ static void save_note(const char *s, DWORD ms)
 	g_noteAnywhere = TRUE; g_noteMs = ms;
 }
 static BOOL save_key(WPARAM vk, LPARAM lp);   // (below, by the saves)
+static BOOL hold_key(WPARAM vk, LPARAM lp);   // H: hold position (below, by EngageFix)
+static BOOL hold_char(WPARAM ch);
+static BOOL g_holdEatChar;      // the H typed after it: not the game's
 // The game's steps this frame (FUN_004bb978's count) -> the steps to run. Called every frame, paused too.
 static int bspeed_steps(int n)
 {
@@ -11721,6 +11724,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n == 4) {
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
+		if (hold_key(wp, 0)) { g_holdEatChar = FALSE; return 0; }   // (as bspeed_key)
 		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
@@ -12553,6 +12557,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
+	if (msg == WM_KEYDOWN && hold_key(wp, lp)) return 0;   // H: hold position
+	if (msg == WM_CHAR && hold_char(wp)) return 0;
 	// A number typed into a quantity field (qty_key): the keys it takes, and their WM_CHAR, aren't the game's
 	static BOOL qtyAte;
 	if (msg == WM_KEYDOWN) {
@@ -21069,6 +21075,68 @@ static BOOL engage_line_held(int me)
 	return FALSE;
 }
 
+// Hold position ([Game] HoldOrder=1, single player; a player's request: his swordsmen on a castle's stairs stepped
+// out to an enemy and left his archers open). H on the battlefield holds your selected groups, or lets them go
+// again when all of them already hold. A held group fights only an enemy right beside it, as a line by an obstacle
+// does (engage_idle), and its archers don't step back (archer_idle). Any new order that moves the group (a new
+// destination) ends its hold. Only our EngageFix steps idle units out, so without it there is nothing to hold.
+static BOOL g_holdOn = TRUE;          // [Game] HoldOrder
+static BYTE g_hold[0x51];             // by group: held
+static short g_holdX[0x51], g_holdY[0x51];   // its destination when held
+static int g_holdStep;                // the battle step last seen (a new battle starts again lower)
+static void hold_dest(int g, short *x, short *y) { *x = *(short *)(0x00566542 + g * 0x34); *y = *(short *)(0x00566544 + g * 0x34); }
+static void hold_new_battle(void)
+{
+	int step = *(int *)0x0057c998;
+	if (step < g_holdStep) memset(g_hold, 0, sizeof g_hold);
+	g_holdStep = step;
+}
+// The group holds (its order not changed since); one that moved is let go here.
+static BOOL hold_on(int g)
+{
+	if (g < 1 || g > 0x50 || !g_hold[g] || !fix_on(g_holdOn)) return FALSE;
+	hold_new_battle();
+	if (!g_hold[g]) return FALSE;
+	short x, y;
+	hold_dest(g, &x, &y);
+	if (x == g_holdX[g] && y == g_holdY[g]) return TRUE;
+	g_hold[g] = 0;
+	if (g_blog && g_battleLog >= 1) blog("hold: group %d has a new order, its hold ends", g);
+	return FALSE;
+}
+// H: hold the selected groups, or let them go: how many held (minus: let go), 0 = none selected.
+static int hold_toggle(void)
+{
+	BYTE sel[0x51];
+	hold_new_battle();
+	int n = bc_groups(sel), all = n > 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g] && !hold_on(g)) all = 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g]) {
+		g_hold[g] = (BYTE)!all;
+		hold_dest(g, &g_holdX[g], &g_holdY[g]);
+	}
+	return !n ? 0 : all ? -n : n;
+}
+static BOOL hold_key(WPARAM vk, LPARAM lp)
+{
+	if (vk != 'H' || g_menuOpen || !fix_on(g_holdOn) || !bnote_field()) return FALSE;
+	g_holdEatChar = TRUE;
+	if (lp & 0x40000000) return TRUE;   // held down: once a press
+	int r = hold_toggle();
+	char s[48];
+	if (!r) snprintf(s, sizeof s, "Hold: select your troops first");
+	else snprintf(s, sizeof s, r > 0 ? "Hold position (%d group%s)" : "Hold released (%d group%s)", abs(r), abs(r) == 1 ? "" : "s");
+	battle_note(s);
+	logf_("hold: %s", s);
+	return TRUE;
+}
+static BOOL hold_char(WPARAM ch)
+{
+	if (!g_holdEatChar) return FALSE;
+	g_holdEatChar = FALSE;
+	return ch == 'h' || ch == 'H';
+}
+
 // Called from h_idle for an idle unit.
 static void engage_idle(int me)
 {
@@ -21087,7 +21155,7 @@ static void engage_idle(int me)
 	g_eLastIdle[me] = g_btick;
 	engage_forget(me);
 	if ((unsigned)(me + g_btick) % 8) return;
-	BOOL held = engage_line_held(me);   // its formation holds a line by stakes, stones or water: only one beside it
+	BOOL ordered = hold_on(g), held = ordered || engage_line_held(me);   // held (H), or its formation holds a line by stakes, stones or water: only one beside it
 	int range = f[0x12] == 6 ? ENG_RANGE_KNIGHT : ENG_RANGE;
 	int best = 0, bestD = 99;
 	for (int e = 1; e < 0x51; e++) {
@@ -21115,7 +21183,7 @@ static void engage_idle(int me)
 	f[0x31] = 8;
 	g_bengage++;
 	if (g_blog && g_battleLog >= 1) blog("engage fig %d (side %d) -> enemy %d, %d steps away, anchor %d,%d%s", me, f[0x2c], best, bestD,
-		g_eAnchorX[me], g_eAnchorY[me], held ? ", holding a line" : "");
+		g_eAnchorX[me], g_eAnchorY[me], ordered ? ", told to hold" : held ? ", holding a line" : "");
 }
 
 // Archers save themselves: an idle archer or crossbowman with an enemy foot soldier or knight marching
@@ -21144,7 +21212,7 @@ static void archer_idle(int me)
 		int d = cheb(x, y, FIG_S(e, 0x20), FIG_S(e, 0x22));
 		if (d <= 2 && d < td && can_reach_soon(e, me)) { td = d; threat = e; }   // not one behind stakes
 	}
-	if (!threat || td < 1) return;
+	if (!threat || td < 1 || hold_on(g)) return;   // (held: it stands and shoots)
 	if (!archer_step_away(me, threat, "")) g_aNext[me] = g_btick + 82;   // cornered: fight, look again in a second
 }
 
@@ -26477,6 +26545,7 @@ static void install_game_fixes(void)
 	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
 	g_fixEngage = GetPrivateProfileIntA("Game", "EngageFix", 1, g_iniPath) != 0 && !g_chaseHookFailed;
+	g_holdOn = GetPrivateProfileIntA("Game", "HoldOrder", 1, g_iniPath) != 0;
 	logf_("engage fix %s", g_fixEngage ? "on" : "off");
 	g_fixGroupMove = GetPrivateProfileIntA("Game", "GroupMoveFix", 1, g_iniPath) != 0;
 	g_fixPathCounters = GetPrivateProfileIntA("Game", "PathCountersFix", 1, g_iniPath) != 0;

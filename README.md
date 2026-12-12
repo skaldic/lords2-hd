@@ -273,6 +273,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Group cohesion** (`GroupMoveFix`): groups keep together round obstacles
 - **Improved engagement** (`EngageFix`): idle soldiers and archers react to enemies close by, as
   described above
+- **Hold position** (`HoldOrder`): select troops and press **H**; they fight only an enemy right
+  beside them and their archers don't step back, until you give them a new order (H again lets them
+  go). For swordsmen guarding a castle's stairs
 - **Slow ground** (`PathCountersFix`): the game's own route search counts slow ground in the bottom
   third of the field too. Found by the open-lords2 project. With A* routes on, it no longer matters
 - **The computer's castles** (`CastleCapFix`): a computer lord no longer starts a castle in every
@@ -524,6 +527,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | (ini only) | Result scroll stays after its video (seconds, a click closes it) | 0 (the game's own: it goes with the video) to 60 | 6 | `BattleResultHold` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
+| (ini only) | Hold position: H holds the selected troops | 1, 0 | 1 | `HoldOrder` |
 | Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
