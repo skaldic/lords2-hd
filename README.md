@@ -455,8 +455,8 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on five tabs, Display, Performance, Quality
-of life, System and Alerts (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+Press **F10** in the game: a scroll lists the settings on seven tabs, Display, Performance, Quality
+of life, System, Experimental, Alerts and County map, on two lines (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
 tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
@@ -564,6 +564,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
 | Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
 | Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
+| County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
+| County map | Info on hover | Off, On | Off | `CountyHover` |
+| County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
 
 The Experimental tab's 2.5D rows are work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
@@ -576,6 +579,7 @@ from its start. Both are the game's own saves, files `_QUICK.sav` and `_BATTLE.s
 `quick` and `battle`), so they load without the patch too; the save box can't make a name with `_`, so they
 never overwrite a save of yours. The game itself already
 keeps a save of each of the last three seasons: `LASTTURN` (this season), `OLD_TURN` and `SAFETURN`.
+
 The **Alerts** tab (all off by default) helps with the county map's letters. Go there on letters puts "Go there (G)"
 on a letter that names a county (an unhappy county, a revolt, a siege, an invasion...): click it or press G and the
 map moves to that county and selects it. Message history keeps this game's last 12 letters and warnings: H opens
@@ -587,6 +591,16 @@ goes to a banner's county. Invasion tip fix keeps the "Invasions:" tip for the n
 show it (open-lords2's B101), and a tip the game could not show is no longer marked as seen. Auto-pause on alerts
 (single player only) holds the game while an important letter or a banner is on screen. The alerts work in
 multiplayer too, each player's own; nothing is saved with the game.
+
+The **County map** tab shows your own counties' figures on the county map, at its normal size and zoomed out
+(all off by default). **Overlay** tints each of your counties by its happiness (the game's own bands: under 25
+its people start towards a revolt), food (the seasons its grain lasts at the current ration, or "herd only"
+when its people eat no grain), people or garrison, with a legend at the map's top left. **Info on hover**: pointing
+at one of your counties shows its people, happiness, grain, herd, fields and garrison. **Ledger and keys**: L
+opens a scroll listing your counties with the same figures and totals; a click on a column's head sorts by it, a click
+on a county centres the map there (as , and . do); L, Esc or a right-click on it closes it. O cycles the overlay.
+Only your own counties are shown, as the game's side panel shows people and happiness only for them, so the views
+reveal nothing in multiplayer games and send nothing.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as

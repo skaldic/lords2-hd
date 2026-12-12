@@ -77,6 +77,20 @@ static int g_abFlatN;
 static BOOL ab_mouse(UINT msg, int px, int py, int pw);
 static BOOL ab_client_p(int x, int y, int *px, int *py, int *pw);
 static BOOL ab_game_p(int gx, int gy, int *px, int *py, int *pw);
+// [Display] CountyOverlay, CountyHover, CountyLedger: the county map's information views (co_*, by the More figures part)
+#define CO_VIEWS 5   // the overlay: 0 off, 1 happiness, 2 food, 3 people, 4 garrison
+static int g_coView;
+static BOOL g_coHover, g_coKeys;
+static const char *const kCoViewName[CO_VIEWS] = { "Off", "Happiness", "Food", "People", "Garrison" };
+static void co_redraw_begin(void);
+static void co_redraw_end(void);
+static void co_cell(int x, int y);
+static void co_cz_begin(int buf, int w, int h);
+static void co_publish(int y0, int y1);
+static void co_tint(int sx, int sw, int czBuf);
+static void co_boxes(int sx, int sw);
+static BOOL co_key(UINT msg, WPARAM wp);
+static BOOL co_mouse(UINT msg, int gx, int gy);
 // ---------------------------------------------------------------------------------------------
 // Forwarding to the real ddraw.dll
 
@@ -321,6 +335,10 @@ static void read_settings(void)
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
+	g_coView = GetPrivateProfileIntA("Display", "CountyOverlay", 0, g_iniPath);
+	if (g_coView < 0 || g_coView >= CO_VIEWS) g_coView = 0;
+	g_coHover = GetPrivateProfileIntA("Display", "CountyHover", 0, g_iniPath) != 0;
+	g_coKeys = GetPrivateProfileIntA("Display", "CountyLedger", 0, g_iniPath) != 0;
 	g_seasons = GetPrivateProfileIntA("Display", "Seasons", 1, g_iniPath) != 0;
 	g_tcOnTop = GetPrivateProfileIntA("Display", "TownPeasantsOnTop", 1, g_iniPath) != 0;
 	g_softShadows = GetPrivateProfileIntA("Display", "SoftShadows", 0, g_iniPath) != 0;
@@ -4577,7 +4595,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 18
+#define MENU_TABS 19
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5251,7 +5269,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG)
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -5282,6 +5300,7 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
 static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
 static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
+#define TAB_COUNTY 18  // F10's County map: the overlay, the hover box and the ledger (co_*), after Alerts in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5290,7 +5309,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5310,6 +5329,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
 	{ M_DBG_25D, M_DBG_HG, M_QSAVE, M_BSAVE, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
+	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5392,8 +5412,8 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG && tab != TAB_ALERTS : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
-		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS;
+	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
+		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS || tab == TAB_COUNTY;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 // Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
@@ -5456,6 +5476,9 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_MINIPOP: snprintf(v, n, "%s", g_miniPop ? "On" : "Off"); break;
 	case M_WHEEL: snprintf(v, n, "%s", g_wheelZoom == 2 ? "Up to 4x" : g_wheelZoom ? "Up to 2x (normal size)" : "Off"); break;
 	case M_COUNTY: snprintf(v, n, "%s", g_countyZoom ? "On" : "Off"); break;
+	case M_CO_VIEW: snprintf(v, n, "%s", kCoViewName[g_coView]); break;
+	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
+	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
 	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
@@ -5547,7 +5570,8 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
-	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles" };
+	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles",
+	"Overlay", "Info on hover", "Ledger and keys" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -5625,6 +5649,9 @@ static void resound_sample(void)
 		g_countyZoom = !g_countyZoom; ini_set("Display", "CountyZoom", g_countyZoom);
 		if (!g_countyZoom) InterlockedExchange(&g_czOut, 0);
 		break;
+	case M_CO_VIEW: g_coView = (g_coView + 1) % CO_VIEWS; ini_set("Display", "CountyOverlay", g_coView); break;
+	case M_CO_HOVER: g_coHover = !g_coHover; ini_set("Display", "CountyHover", g_coHover); break;
+	case M_CO_KEYS: g_coKeys = !g_coKeys; ini_set("Display", "CountyLedger", g_coKeys); break;
 	case M_SEASONS: g_seasons = !g_seasons; ini_set("Display", "Seasons", g_seasons); seasons_rebind(); break; // the Town Center from its next visit (season_name), its peasants at once
 	case M_DARKTOWN: g_darkTown = !g_darkTown; ini_set("Display", "DarkTownCenter", g_darkTown); seasons_rebind(); break; // likewise
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: {
@@ -5970,7 +5997,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5979,6 +6006,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
 			: g_menuTab == TAB_DEBUG ? "2.5D: next battle, field battles only. Saves: single player (quick, battle)"
+			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -9823,6 +9851,7 @@ static BOOL present(void)
 		scroll_overlays_catch(sx, sw);
 		if (czOver) cz_field_over(cz, sw);
 		else if (czOn) cz_field(cz, sw, czWin);
+		co_tint(sx, sw, czOn && !czOver && !czWin ? (int)(cz - g_czB) : czOn ? -2 : -1);   // the county overlay (under the army scroll)
 		scroll_overlays_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
@@ -9837,6 +9866,7 @@ static BOOL present(void)
 		// drew over its painting, with the game's columns from extra / 2 above its bar, room_col)
 		if (room) qty_fields_draw(g_room.out, roomW, g_room.extra / 2);
 		else qty_fields_draw(g_frame2x, sw, g_off - sx - g_winShift);
+		if (!room) co_boxes(sx, sw);   // the county views' legend, hover box and ledger
 		LeaveCriticalSection(&g_lock);
 		// Below 4x, as at 1080p (2.25x), a plain stretch of the 2x frame drops rows and columns
 		// unevenly: use GDI's smooth mode, affordable at those sizes. Larger stays fast.
@@ -10294,6 +10324,7 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
 		cz_publish(dy, dy + h);
+		co_publish(dy, dy + h);
 	}
 }
 
@@ -10925,6 +10956,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
+		if (co_key(WM_KEYDOWN, wp)) return 0;   // (as window_proc)
 		if (qty_key((int)wp, FALSE, FALSE)) return 0;   // (as window_proc)
 		if (bc_key(wp, FALSE)) return 0;
 		CallWindowProcA(g_gameProc, hwnd, WM_KEYDOWN, wp, 1);
@@ -10967,6 +10999,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (ab_mouse(n == 2 ? WM_LBUTTONDOWN : WM_LBUTTONUP, px, py, pw)) return 0;
 	}
 	if (bc_button(mouse[n], fx, fy)) return 0;   // Modern: A's click
+	if (co_mouse(mouse[n], fx, fy)) return 0;   // the county ledger (as window_proc)
 	{
 		static BOOL btnDown;
 		int btn = cycle_button_at(fx, fy);
@@ -11770,6 +11803,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KEYDOWN && (wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 	if (msg == WM_CHAR && (wp == ',' || wp == '.') && (*(BYTE *)0x004eac50 == 0 || *(BYTE *)0x004eac50 == 16) && *(int *)0x0052af94 == 3 && g_cycleOn) return 0;
 	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && alerts_key(msg, wp)) return 0;   // campaign alerts: G, H, Esc over the history
+	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && co_key(msg, wp)) return 0;   // the county views' O, L and Esc
 	if (msg == WM_RBUTTONUP && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; } // the release of the right-click that closed it
 	if (g_menuOpen) {
 		if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR) return 0;
@@ -11802,6 +11836,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			if (msg == WM_LBUTTONDOWN) g_fieldDrag = battle_zoom_on() && g_lastOnField;
 		}
 		if (bc_button(msg, x, y)) return 0;   // Modern: A's click
+		if (co_mouse(msg, x, y)) return 0;   // the county ledger: its clicks aren't the game's
 		// the < > buttons on the name plate: theirs, not the game's
 		static BOOL btnDown;
 		int btn = cycle_button_at(x, y);
@@ -13981,7 +14016,7 @@ static void menu_scroll_draw(void)
 	int sepY = y0 + 64;   // the line under the tabs
 	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
 	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
-	  // that is too wide (F10's six, with Alerts), they go on two lines, as even as their widths allow.
+	  // that is too wide (F10's seven, with Alerts and County map), they go on two lines, as even as their widths allow.
 		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
 		void *tf = body;
 		for (int pass = 0; pass < 2; pass++) {
@@ -14066,6 +14101,11 @@ static void menu_scroll_draw(void)
 	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
 		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
 		ctext("Your own counties only; auto-pause in single player only", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_COUNTY) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
+		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
+		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
@@ -14501,6 +14541,7 @@ static void __cdecl h_cell_ground(int mode)
 {
 	int x = BLOCK_X, y = BLOCK_Y;
 	o_cell_ground(mode);
+	if (MAP_ZOOM == 0) co_cell(x, y);   // (the county views: this cell's county, co_cell)
 	// After a redraw the game makes the county with the most cells on screen the current one
 	// (FUN_004050f6, counts in 0x52f020 added after each mode-0 cell). The spare columns are not
 	// counted, so the choice is the 4:3 screen's: they made a neighbouring county current - its
@@ -15099,6 +15140,7 @@ static BOOL cz_draw(void)
 	g_czClipR = W; g_czClipB = 24 + H;
 	double t0 = g_timing ? perf_now() : 0;
 	g_czStampN = 0;
+	co_cz_begin((int)(b - g_czB), W, H);   // (the county views' map of this picture, co_cell)
 	g_czPass = TRUE;
 	o_redraw_map();
 	g_czPass = FALSE;
@@ -15150,8 +15192,10 @@ static void __cdecl h_redraw_map(void)
 	dump_overhang();
 	if (GAME_MODE == 3) g_mapSticky = TRUE; // the map is the picture again
 	if (*(int *)0x0053e9ac) forget_tiles(); // a full redraw: everything is stamped again
+	co_redraw_begin();   // (the county views: where each of your counties is drawn, co_cell)
 	if (!g_off || !g_back || !county_map_on() || MAP_STEP <= 0) {
 		o_redraw_map();
+		co_redraw_end();
 		return;
 	}
 	// Whatever is left of the map is black, not the last screen's pixels - between the top bar and
@@ -15163,6 +15207,7 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		co_redraw_end();
 		cz_ref_save(FALSE);
 		return;
 	}
@@ -15176,6 +15221,7 @@ static void __cdecl h_redraw_map(void)
 	g_wideRedraw = TRUE;
 	o_redraw_map();
 	g_wideRedraw = FALSE;
+	co_redraw_end();
 	if (rec) {
 		g_stampRec = FALSE;
 		BOOL same = !g_stampOverflow && g_stampN == g_stampPrevN && g_layerGen == g_stampPrevGen &&
@@ -23984,6 +24030,598 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 		}
 	}
 	return 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > County map; all off as
+// shipped). Drawing only: nothing of the game's changes, but the view a ledger click centres (as , and . do).
+// - Overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
+// - Info on hover: pointing at one of your counties shows its figures in a small box.
+// - Ledger and keys: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
+//   the map on that county and closes it; L, Esc or a right-click on it closes it); O cycles the overlay.
+// Only the local player's own counties: owner (C+5) == 0x57c8cc, the side panel's own test for showing people and
+// happiness (FUN_0040f7d3). Other lords' figures are shown to nobody, so the views are as safe in multiplayer as the
+// side panel, and nothing is sent.
+// Where each county is: while the game redraws the map, each land cell's ground (h_cell_ground; the cell's county in
+// 0x57d384, FUN_004063c1 sets it from the cell's byte 7) fills its diamond (the ground tile's rows, as stamp_tile) in a
+// map of the frame, one byte a pixel: the county if it is yours, else 0. The normal view's goes to the presenter with
+// its frame (co_publish, as text_publish); the zoomed-out map's own draw (cz_draw) fills one of four, one for each of
+// its pictures (they go round).
+// County record C(c, off) = 0x53f9b0 + c * 0x300: +5 owner, +0x0c happiness (0..100), +0x24 people, +0x70 the town's
+// cell record, +0x178 the grain eaten this season at the ration (FUN_0044df5f; never more than the store; taken at the
+// season's end, FUN_0044c8ae), +0x1bc the garrison army, +0x1c0 the castle (0 none), +0x1ff fallow, +0x200 cattle,
+// +0x201 wheat and +0x203 barren fields (FUN_00469b8d), +0x224 grain, +0x22c this season's change in it (the side panel's figure), +0x250 the herd. An army's men: 0x52f218 + a * 0x1a4.
+#define CO_CTY(c, off) (0x0053f9b0 + (c) * 0x300 + (off))
+typedef struct { int c, people, happy, grain, eat, net, food, herd, wheat, cattle, fallow, barren, fields, garrison; char name[32]; } co_row;
+static volatile LONG g_coLedgerUp;   // the ledger is open (L)
+static int g_coSort = 1, g_coSortDesc = 1;   // its column (0 name, 1 people, 2 happiness, 3 food, 4 fields, 5 herd, 6 garrison)
+static BOOL g_coEatUp, g_coEatRUp;   // (game thread) the release of a click the ledger took
+static int g_coPresCz = -1;          // (presenter) the last picture's map: -1 the normal view's, 0..3 a zoomed-out one's, -2 none
+static int co_me(void) { return *(int *)0x0057c8cc; }
+static int co_counties(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+static BOOL co_own(int c) { int me = co_me(); return me > 0 && me < 8 && c > 0 && c <= co_counties() && *(BYTE *)CO_CTY(c, 5) == me; }
+// Seasons the grain lasts: the store over what the people eat a season at the ration (an estimate: harvests, the ration
+// and the people change it). net: this season's change (the side panel's); when it loses more than they eat (the
+// sowing season), this season counts once with that loss, the seasons after with what they eat. 0: gone within this
+// season (or none); -1: none eaten (the people live on the herd); 99 at most.
+static int co_food_seasons(int grain, int eat, int net)
+{
+	if (grain <= 0) return 0;
+	if (eat <= 0) return -1;
+	int n = grain / eat;
+	if (net < -eat) n = grain + net < 0 ? 0 : 1 + (grain + net) / eat;
+	return n > 99 ? 99 : n;
+}
+// The garrison's men: -1 no castle; 0 a castle with nobody of yours in it.
+static int co_garrison(int c)
+{
+	if (!*(BYTE *)CO_CTY(c, 0x1c0)) return -1;
+	int a = *(int *)CO_CTY(c, 0x1bc);
+	if (a <= 0 || a >= 0x97 || *(signed char *)(0x0052f0b0 + a * 0x1a4) != co_me()) return 0;
+	int men = *(int *)(0x0052f218 + a * 0x1a4);
+	return men > 0 ? men : 0;
+}
+// The county names, from the game's text (FUN_004018d7 leaves the place of group 100's text map * 20 + county in
+// 0x5c9270, as the side panel's name plate reads it). Looked up on the game's thread (co_redraw_begin), at most every
+// two seconds; none found: "County n".
+static char g_coName[64][32];
+static int g_coNameKey = -1;
+static DWORD g_coNameT;
+static void (__cdecl *g_coFindText)(int, int) = (void (__cdecl *)(int, int))0x004018d7;
+static void co_names(void)
+{
+	int key = *(int *)0x0053f034, n = co_counties();
+	DWORD now = GetTickCount();
+	if (key == g_coNameKey && now - g_coNameT < 2000) return;
+	g_coNameKey = key; g_coNameT = now;
+	const BYTE **at = (const BYTE **)0x005c9270, *keep = *at;
+	for (int c = 1; c <= n; c++) {
+		char name[32];
+		int k = 0;
+		if (g_coFindText && key >= 0 && key < 64) {
+			g_coFindText(100, key * 0x14 + c);
+			const BYTE *t = *at;
+			if (t >= (const BYTE *)0x00591580 && t < (const BYTE *)0x005aea00)
+				while (k < 31 && t[k] >= 0x20 && t[k] < 0x7f) { name[k] = (char)t[k]; k++; }
+		}
+		name[k] = 0;
+		memcpy(g_coName[c], name, sizeof name);
+	}
+	*at = keep;
+}
+static void co_read(int c, co_row *r)
+{
+	memset(r, 0, sizeof *r);
+	r->c = c;
+	r->people = *(int *)CO_CTY(c, 0x24);
+	r->happy = *(signed char *)CO_CTY(c, 0x0c);
+	r->grain = *(int *)CO_CTY(c, 0x224);
+	r->eat = *(int *)CO_CTY(c, 0x178);
+	r->net = *(int *)CO_CTY(c, 0x22c);   // the side panel's figure beside the grain: this season's change, sowing and harvest in it (FUN_0044d374)
+	r->food = co_food_seasons(r->grain, r->eat, r->net);
+	r->herd = *(int *)CO_CTY(c, 0x250);
+	r->fallow = *(BYTE *)CO_CTY(c, 0x1ff);
+	r->cattle = *(BYTE *)CO_CTY(c, 0x200);
+	r->wheat = *(BYTE *)CO_CTY(c, 0x201);
+	r->barren = *(BYTE *)CO_CTY(c, 0x203);
+	r->fields = r->fallow + r->cattle + r->wheat + r->barren;
+	r->garrison = co_garrison(c);
+	if (g_coName[c][0]) lstrcpynA(r->name, g_coName[c], sizeof r->name);
+	else snprintf(r->name, sizeof r->name, "County %d", c);
+}
+// The overlay's bands (the game's own for happiness: under 25 a county's revolt counter climbs, 51 and 76 its growth
+// bands), their colours and the legend's words. A colour 0: not tinted.
+static const int kCoBands[CO_VIEWS] = { 0, 4, 6, 5, 6 };
+static const char *const kCoBandName[CO_VIEWS][6] = {
+	{ NULL },
+	{ "Under 25 (revolt)", "25 to 50", "51 to 75", "76 to 100" },
+	{ "Gone this season", "1 season", "2 seasons", "3 or 4 seasons", "5 or more", "Lives on the herd" },
+	{ "Under 250", "250 to 499", "500 to 999", "1000 to 1999", "2000 or more" },
+	{ "Castle empty", "1 to 99 men", "100 to 199", "200 to 399", "400 or more", "No castle" },
+};
+static const DWORD kCoBandRgb[CO_VIEWS][6] = {
+	{ 0 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x48a838 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x98c040, 0x48a838, 0x8890a0 },
+	{ 0xc8d8f0, 0x90b0e0, 0x5880d0, 0x3050b0, 0x182880 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x98c040, 0x48a838, 0 },
+};
+static int co_band(int view, const co_row *r)
+{
+	int v;
+	switch (view) {
+	case 1: v = r->happy; return v < 25 ? 0 : v <= 50 ? 1 : v <= 75 ? 2 : 3;
+	case 2: v = r->food; return v < 0 ? 5 : v == 0 ? 0 : v == 1 ? 1 : v == 2 ? 2 : v <= 4 ? 3 : 4;
+	case 3: v = r->people; return v < 250 ? 0 : v < 500 ? 1 : v < 1000 ? 2 : v < 2000 ? 3 : 4;
+	case 4: v = r->garrison; return v < 0 ? 5 : v == 0 ? 0 : v < 100 ? 1 : v < 200 ? 2 : v < 400 ? 3 : 4;
+	}
+	return -1;
+}
+// The county map as the views show over it: your turn on the map itself (or an army of yours chosen, screen 16), not
+// in a battle, the overview (zoom 2), a message, the settings or a text box.
+static BOOL co_on_map(void)
+{
+	BYTE s = *(BYTE *)0x004eac50;
+	return !g_menuOpen && *(int *)0x0052af94 == 3 && *(int *)0x0057c8fc == 0 && (s == 0 || s == 16) && *(int *)0x0057cb18 == 0 &&
+		!map_message_up() && county_map_on() && co_me() > 0;
+}
+static BOOL co_wanted(void) { return g_coView || g_coHover; }   // (the map of the counties is filled)
+static void co_redraw_now(void) { InterlockedExchange(&g_forcePresent, 1); mark_dirty(); }
+static void co_ledger_close(void) { if (InterlockedExchange(&g_coLedgerUp, 0)) co_redraw_now(); }
+
+// ---- where each county is (game thread)
+static BYTE *g_coMask, *g_coMaskS;   // the normal view's, MAX_W x GAME_H (frame columns): being filled, and published
+static BOOL g_coRec;                 // inside a map redraw, filling g_coMask
+static int g_coX0 = MAX_W, g_coX1;   // the columns filled since the last clear
+static struct { BYTE *m; size_t cap; int w, h; BOOL ok; } g_coCz[4];   // the zoomed-out pictures' (field pixels), by cz_buf
+static int g_coCzCur = -1;           // the one cz_draw's pass fills
+static void co_redraw_begin(void)
+{
+	g_coRec = FALSE;
+	if (g_coLedgerUp && county_map_on()) co_names();   // (the ledger alone: no map of the counties, only its names)
+	if (!co_wanted() || !g_back || !county_map_on() || MAP_ZOOM != 0) return;
+	if (!g_coMask) {
+		BYTE *a = calloc(MAX_W, GAME_H), *b = calloc(MAX_W, GAME_H);
+		if (!a || !b) { free(a); free(b); return; }
+		g_coMaskS = b; MemoryBarrier(); g_coMask = a;
+	}
+	if (g_coX1 > g_coX0) for (int y = 0; y < GAME_H; y++) memset(g_coMask + y * MAX_W + g_coX0, 0, g_coX1 - g_coX0);
+	g_coX0 = MAX_W; g_coX1 = 0;
+	co_names();
+	g_coRec = TRUE;
+}
+static void co_redraw_end(void) { g_coRec = FALSE; }
+static void co_cz_begin(int buf, int w, int h)
+{
+	g_coCzCur = -1;
+	if (g_coLedgerUp && county_map_on()) co_names();
+	if (buf < 0 || buf >= 4) return;
+	g_coCz[buf].ok = FALSE;
+	if (!co_wanted() || w <= 0 || h <= 0) return;
+	size_t need = (size_t)w * h;
+	if (g_coCz[buf].cap < need) {
+		free(g_coCz[buf].m);
+		g_coCz[buf].m = calloc(need, 1);
+		g_coCz[buf].cap = g_coCz[buf].m ? need : 0;
+		if (!g_coCz[buf].m) return;
+	}
+	memset(g_coCz[buf].m, 0, need);
+	g_coCz[buf].w = w; g_coCz[buf].h = h; g_coCz[buf].ok = TRUE;
+	g_coCzCur = buf;
+	co_names();
+}
+// The ground just drawn at game x, y (a TILE_W x TILE_H diamond; its rows as stamp_tile's): its county, if yours.
+static void co_cell(int x, int y)
+{
+	BYTE *m;
+	int W, H, ox, oy;
+	if (g_czPass) {
+		if (g_coCzCur < 0) return;
+		m = g_coCz[g_coCzCur].m; W = g_coCz[g_coCzCur].w; H = g_coCz[g_coCzCur].h; ox = 0; oy = -24;   // (the field starts at row 24)
+	}
+	else {
+		if (!g_coRec || !g_coMask || !g_back) return;
+		m = g_coMask; W = MAX_W; H = GAME_H; ox = g_back->org; oy = 0;
+	}
+	int c = *(BYTE *)0x0057d384;
+	if (!co_own(c)) return;
+	for (int r = 0; r < TILE_H; r++) {
+		int k = r < TILE_H / 2 ? r : TILE_H - 1 - r, w = 2 + 4 * k;
+		int fy = y + r + oy, fx = x + ox + (TILE_W - w) / 2, e = fx + w;
+		if (fy < 0 || fy >= H) continue;
+		fx = max(fx, 0); e = min(e, W);
+		if (e <= fx) continue;
+		memset(m + (size_t)fy * W + fx, c, e - fx);
+		if (!g_czPass) { g_coX0 = min(g_coX0, fx); g_coX1 = max(g_coX1, e); }
+	}
+}
+// The frame's rows y0..y1 go to the screen surface (copy_rect, g_lock held): the map of the counties with them.
+static void co_publish(int y0, int y1)
+{
+	if (!g_coMask || !g_coMaskS || !co_wanted()) return;
+	for (int y = max(0, y0); y < min(GAME_H, y1); y++) memcpy(g_coMaskS + y * MAX_W, g_coMask + y * MAX_W, MAX_W);
+}
+
+// ---- the presenter: into the doubled picture (g_frame2x, 2 * sw wide; sx the frame's first column)
+// The county of yours shown at picture point X, Y (0: none).
+static int co_county_px(int X, int Y, int sx, int cz)
+{
+	if (cz >= 0 && cz < 4) {
+		int x = X, y = Y - 48;
+		if (!g_coCz[cz].ok || x < 0 || y < 0 || x >= g_coCz[cz].w || y >= g_coCz[cz].h) return 0;
+		return g_coCz[cz].m[(size_t)y * g_coCz[cz].w + x];
+	}
+	if (cz != -1 || !g_coMaskS) return 0;
+	int x = X / 2 + sx, y = Y / 2;
+	return y >= 24 && y < GAME_H && x >= 0 && x < MAX_W ? g_coMaskS[y * MAX_W + x] : 0;
+}
+static DWORD co_blend(DWORD o, DWORD c, int a)
+{
+	DWORD r = ((o >> 16 & 255) * (256 - a) + (c >> 16 & 255) * a) >> 8, g = ((o >> 8 & 255) * (256 - a) + (c >> 8 & 255) * a) >> 8,
+		b = ((o & 255) * (256 - a) + (c & 255) * a) >> 8;
+	return r << 16 | g << 8 | b;
+}
+#define CO_TINT 72     // of 256: a county's tint (the ground clear through it)
+#define CO_EDGE 160    // its edge
+// The overlay: each of your counties tinted by its band, with a stronger edge. cz: the zoomed-out picture's map
+// (0..3), -1 the normal view's, -2 none (zoomed out under a window or panel).
+static void co_tint(int sx, int sw, int cz)
+{
+	g_coPresCz = cz;
+	if (!g_coView || !co_on_map() || cz == -2) return;
+	DWORD col[64] = { 0 };
+	BOOL any = FALSE;
+	for (int c = 1; c <= co_counties(); c++) {
+		if (!co_own(c)) continue;
+		co_row r;
+		co_read(c, &r);
+		int b = co_band(g_coView, &r);
+		col[c] = b >= 0 ? kCoBandRgb[g_coView][b] : 0;
+		any |= col[c] != 0;
+	}
+	if (!any) return;
+	int W2 = 2 * sw, xEnd = min(W2, 2 * (PANEL_X + g_off - sx));
+	int yb = max(24, min(GAME_H, *(int *)0x00553254));   // the map's bottom edge (as h_redraw_map): the rows under it are not the map's
+	RECT ap = { 0 };   // an army of yours chosen: its panel over the map stays as it is
+	if (*(BYTE *)0x004eac50 == 16 && panel_army()) SetRect(&ap, 2 * (AP_X + g_off - sx), 2 * AP_Y, 2 * (AP_X + AP_W + g_off - sx), 2 * (AP_Y + AP_H));
+	if (cz >= 0) {
+		if (cz > 3 || !g_coCz[cz].ok) return;
+		const BYTE *m = g_coCz[cz].m;
+		int w = g_coCz[cz].w, h = g_coCz[cz].h;
+		for (int Y = 48; Y < 48 + h && Y < 2 * yb; Y++) {
+			const BYTE *row = m + (size_t)(Y - 48) * w;
+			DWORD *p = g_frame2x + (size_t)Y * W2;
+			for (int X = 0; X < xEnd && X < w; X++) {
+				int c = row[X];
+				if (!c || !col[c] || (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom)) continue;
+				BOOL edge = (X > 0 && row[X - 1] != c) || (X + 1 < w && row[X + 1] != c) || (Y > 48 && row[X - w] != c) || (Y - 48 + 1 < h && Y + 1 < 2 * yb && row[X + w] != c);
+				p[X] = co_blend(p[X], col[c], edge ? CO_EDGE : CO_TINT);
+			}
+		}
+		return;
+	}
+	if (!g_coMaskS) return;
+	for (int y = 24; y < yb; y++) {
+		const BYTE *row = g_coMaskS + y * MAX_W + sx;
+		for (int x = 0; 2 * x < xEnd && sx + x < MAX_W; x++) {
+			int c = row[x];
+			if (!c || !col[c]) continue;
+			int X = 2 * x, Y = 2 * y;
+			if (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom) continue;
+			BOOL edge = (sx + x > 0 && row[x - 1] != c) || (sx + x + 1 < MAX_W && row[x + 1] != c) || (y > 24 && row[x - MAX_W] != c) || (y + 1 < yb && row[x + MAX_W] != c);
+			int a = edge ? CO_EDGE : CO_TINT;
+			DWORD *p = g_frame2x + (size_t)Y * W2 + X;
+			p[0] = co_blend(p[0], col[c], a); p[1] = co_blend(p[1], col[c], a);
+			p[W2] = co_blend(p[W2], col[c], a); p[W2 + 1] = co_blend(p[W2 + 1], col[c], a);
+		}
+	}
+}
+
+// ---- the ledger: its place and parts in the picture (pixels), the same for the drawing and the clicks
+#define CO_LW 676
+#define CO_LROW 20
+#define CO_LCOLS 7
+static const char *const kCoHead[CO_LCOLS] = { "County", "People", "Happiness", "Food", "Fields", "Herd", "Garrison" };
+static const int kCoColR[CO_LCOLS] = { 190, 262, 350, 450, 512, 580, 662 };   // each column's right edge (the name's: its end)
+enum { CO_HIT_NONE, CO_HIT_BOX, CO_HIT_HEAD, CO_HIT_ROW, CO_HIT_CLOSE };
+#define CO_LROLL 18   // the ledger scroll's rolled ends: this tall, half of each over the paper
+#define CO_LTOP (CO_LROLL / 2)   // its writing starts under the top roll
+// fw: the map's field, picture columns 0 .. fw; n rows. The paper (the rolls stick out by half their height round it).
+static void co_ledger_box(int fw, int n, RECT *r)
+{
+	int h = CO_LTOP + 56 + n * CO_LROW + 6 + 22 + 24 + CO_LTOP;   // title, heads, rows, a line, all, the hint
+	int x0 = max(4 + CO_LROLL / 2, (fw - CO_LW) / 2), y0 = 48 + max(8 + CO_LROLL / 2, (2 * GAME_H - 48 - h) / 2);
+	SetRect(r, x0, y0, x0 + CO_LW, y0 + h);
+}
+static int co_ledger_hit(int px, int py, int fw, int n, int *col, int *row)
+{
+	RECT b;
+	co_ledger_box(fw, n, &b);
+	*col = *row = -1;
+	if (px < b.left - CO_LROLL / 2 || px >= b.right + CO_LROLL / 2 || py < b.top - CO_LROLL / 2 || py >= b.bottom + CO_LROLL / 2) return CO_HIT_NONE;
+	int x = px - b.left, y = py - b.top - CO_LTOP;
+	if (y >= -CO_LTOP && y < 30 && x >= CO_LW - 34 && x < CO_LW) return CO_HIT_CLOSE;
+	if (y >= 32 && y < 52) {
+		for (int k = 0; k < CO_LCOLS; k++) if (x < kCoColR[k] + 4) { *col = k; return CO_HIT_HEAD; }
+		return CO_HIT_BOX;
+	}
+	if (y >= 54 && y < 54 + n * CO_LROW && x >= 0 && x < CO_LW) { *row = (y - 54) / CO_LROW; return CO_HIT_ROW; }
+	return CO_HIT_BOX;
+}
+// ---- parchment, as the game's scrolls (the F10 panel's): mottled paper with burnt, ragged sides and rolled ends
+#define CO_INK 0x3a2614      // the writing
+#define CO_INK_DIM 0x6e5434  // the hints and the heads not sorted
+#define CO_INK_RED 0x8e1c0e  // titles, the sorted head (the game's red on its scrolls)
+#define CO_INK_BAD 0xb02818  // a figure to worry about
+#define CO_RULE 0x7a5a34     // the lines across
+static unsigned co_hash(int x, int y)
+{
+	unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static int co_mottle(int x, int y, int g)   // 0..255, smooth: value noise on a g-pixel grid (x, y >= 0)
+{
+	int gx = x / g, gy = y / g, fx = x % g, fy = y % g;
+	int a = co_hash(gx, gy) & 255, b = co_hash(gx + 1, gy) & 255, c = co_hash(gx, gy + 1) & 255, d = co_hash(gx + 1, gy + 1) & 255;
+	int t = a + (b - a) * fx / g, u = c + (d - c) * fx / g;
+	return t + (u - t) * fy / g;
+}
+static DWORD co_rgb(int r, int g, int b) { return (DWORD)(max(0, min(255, r)) << 16 | max(0, min(255, g)) << 8 | max(0, min(255, b))); }
+// Paper x0..x1, y0..y1 (picture pixels) in the band; roll > 0: rolled ends that tall over its top and bottom edges,
+// sticking out by half that round it (the band must hold them).
+static void co_scroll(const ab_cv *cv, int x0, int y0, int x1, int y1, int roll)
+{
+	int ry0 = max(cv->y0, y0), ry1 = min(cv->y0 + cv->rows, y1);
+	for (int y = ry0; y < ry1; y++) {
+		DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+		int ly = y - y0, rag = co_hash(ly / 3, 7) % 3, rag2 = co_hash(ly / 3, 9) % 3;   // the sides, a little ragged
+		for (int x = max(0, x0); x < min(cv->w, x1); x++) {
+			int lx = x - x0, dx = min(lx - rag, x1 - 1 - x - rag2), dy = min(ly, y1 - 1 - y);
+			if (dx < 0) continue;
+			int d = min(dx, dy);
+			int v = (co_mottle(lx, ly, 22) - 128) / 7 + (co_mottle(lx + 4000, ly + 4000, 90) - 128) / 6 + (int)(co_hash(lx, ly) & 15) - 8;
+			int burn = d < 16 ? (16 - d) * (16 - d) * 110 / 256 : 0;   // of 256, darker towards the edge
+			int f = 256 - burn;
+			p[x] = co_rgb((236 + v) * f >> 8, (208 + v * 9 / 10) * f >> 8, (150 + v * 3 / 4) * (f - burn / 3) >> 8);
+		}
+	}
+	if (roll <= 0) return;
+	for (int e = 0; e < 2; e++) {   // the rolls: cylinders of rolled paper, lit from above
+		int top = (e ? y1 : y0) - roll / 2, l = x0 - roll / 2, r = x1 + roll / 2;
+		for (int y = max(cv->y0, top); y < min(cv->y0 + cv->rows, top + roll); y++) {
+			DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+			double t = (y - top + 0.5) / roll, lit = sin(t * 3.14159265);   // 0 at its edges, 1 across the middle
+			double hi = exp(-(t - 0.32) * (t - 0.32) * 90.0) * 0.35;        // the shine
+			for (int x = max(0, l); x < min(cv->w, r); x++) {
+				int lx = x - l, end = min(lx, r - 1 - x);
+				double cap = end < roll / 3 ? 0.55 + 0.45 * end / (roll / 3.0) : 1.0;   // the ends of the roll darker
+				int g = (int)(co_hash(lx / 2, y - top) & 7) - 4;
+				double k = (0.38 + 0.62 * lit + hi) * cap;
+				p[x] = co_rgb((int)(222 * k) + g, (int)(184 * k) + g, (int)(120 * k) + g);
+			}
+		}
+		int y = e ? top : top + roll - 1;   // where the paper goes into the roll: a line
+		if (y >= cv->y0 && y < cv->y0 + cv->rows)
+			for (int x = max(0, l + roll / 3); x < min(cv->w, r - roll / 3); x++) cv->px[(size_t)(y - cv->y0) * cv->w + x] = 0x4a3018;
+	}
+}
+static int co_sort_val(const co_row *r, int k)
+{
+	return k == 1 ? r->people : k == 2 ? r->happy : k == 3 ? (r->food < 0 ? 100 : r->food) : k == 4 ? r->fields : k == 5 ? r->herd : r->garrison;
+}
+static int co_cmp(const co_row *a, const co_row *b)
+{
+	int d = g_coSort == 0 ? lstrcmpiA(a->name, b->name) : co_sort_val(a, g_coSort) - co_sort_val(b, g_coSort);
+	if (g_coSortDesc) d = -d;
+	return d ? d : a->c - b->c;
+}
+// Your counties, in the ledger's order; how many.
+static int co_ledger_list(co_row *rows)
+{
+	int n = 0;
+	for (int c = 1; c <= co_counties() && n < 64; c++) if (co_own(c)) co_read(c, &rows[n++]);
+	for (int i = 1; i < n; i++)   // (insertion: a few counties, stable)
+		for (int j = i; j > 0 && co_cmp(&rows[j], &rows[j - 1]) < 0; j--) { co_row t = rows[j]; rows[j] = rows[j - 1]; rows[j - 1] = t; }
+	return n;
+}
+static int co_field_w(int sx) { return 2 * (PANEL_X + g_off - sx); }   // the map's field in the picture: columns 0 ..
+static void co_food_text(const co_row *r, char *t, int n)
+{
+	if (r->food < 0) snprintf(t, n, "Herd only");
+	else if (r->food >= 99) snprintf(t, n, "99+");
+	else snprintf(t, n, "%d", r->food);
+}
+
+#define CO_SROLL 10   // the legend's and the hover box's rolled ends
+static void co_draw_legend(int sx, int sw)
+{
+	ab_cv cv;
+	int n = kCoBands[g_coView], x0 = 12 + CO_SROLL / 2, y0 = 56, w = 180, h = 8 + 26 + n * 16 + (g_coKeys ? 18 : 4) + 6;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int t = y0 + 8;
+	ab_text(&cv, x0 + 10, t, x0 + w - 6, t + 20, kCoViewName[g_coView], CO_INK_RED, 13, TRUE, DT_LEFT);
+	for (int b = 0; b < n; b++) {
+		int y = t + 22 + b * 16;
+		DWORD c = kCoBandRgb[g_coView][b];
+		if (c) ab_fill(&cv, x0 + 12, y + 2, x0 + 26, y + 14, c, 256);
+		ab_frame_box(&cv, x0 + 12, y + 2, x0 + 26, y + 14, 1, 0x5a4024);
+		ab_text(&cv, x0 + 34, y, x0 + w - 6, y + 16, kCoBandName[g_coView][b], CO_INK, 11, FALSE, DT_LEFT);
+	}
+	if (g_coKeys) ab_text(&cv, x0 + 10, y0 + h - 24, x0 + w - 6, y0 + h - 8, "O: the next overlay", CO_INK_DIM, 10, FALSE, DT_LEFT);
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
+{
+	co_row r;
+	co_read(c, &r);
+	char t[6][64], f[16];
+	co_food_text(&r, f, sizeof f);
+	snprintf(t[0], 64, "%s", r.name);
+	snprintf(t[1], 64, "People %d    Happiness %d", r.people, r.happy);
+	if (r.food < 0) snprintf(t[2], 64, "Grain %d (none eaten: the herd feeds them)", r.grain);
+	else snprintf(t[2], 64, "Grain %d (%+d this season): %s season%s", r.grain, r.net, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
+	snprintf(t[3], 64, "Herd %d", r.herd);
+	snprintf(t[4], 64, "Fields %d: %d wheat, %d cattle, %d fallow, %d barren", r.fields, r.wheat, r.cattle, r.fallow, r.barren);
+	if (r.garrison < 0) snprintf(t[5], 64, "No castle");
+	else if (!r.garrison) snprintf(t[5], 64, "Castle: no garrison");
+	else snprintf(t[5], 64, "Garrison %d men", r.garrison);
+	int w = 310, h = 8 + 8 + 20 + 5 * 16 + 8, fw = co_field_w(sx);
+	int x0 = mxp + 24, y0 = myp + 24;
+	if (x0 + w + CO_SROLL > fw - 4) x0 = mxp - 24 - w;
+	if (y0 + h + CO_SROLL > 2 * GAME_H - 4) y0 = myp - 24 - h;
+	x0 = max(4 + CO_SROLL / 2, x0); y0 = max(52 + CO_SROLL / 2, y0);
+	ab_cv cv;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int ty = y0 + 9;
+	ab_text(&cv, x0 + 12, ty, x0 + w - 8, ty + 20, t[0], CO_INK_RED, 13, TRUE, DT_LEFT);
+	for (int k = 1; k < 6; k++) {
+		DWORD ink = CO_INK;
+		if (k == 1 && r.happy < 25) ink = CO_INK_BAD;
+		if (k == 2 && r.food >= 0 && r.food <= 1) ink = CO_INK_BAD;
+		ab_text(&cv, x0 + 12, ty + 21 + (k - 1) * 16, x0 + w - 8, ty + 37 + (k - 1) * 16, t[k], ink, 11, FALSE, DT_LEFT);
+	}
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+static void co_draw_ledger(int sx, int sw)
+{
+	co_row rows[64];
+	int n = co_ledger_list(rows);
+	RECT b;
+	co_ledger_box(co_field_w(sx), n, &b);
+	ab_cv cv;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, b.top - CO_LROLL / 2, b.bottom + CO_LROLL / 2)) return;
+	int x0 = b.left, y0 = b.top + CO_LTOP;
+	char t[48];
+	co_scroll(&cv, b.left, b.top, b.right, b.bottom, CO_LROLL);
+	ab_text(&cv, x0, y0 + 5, x0 + CO_LW, y0 + 29, "Your counties", CO_INK_RED, 17, TRUE, DT_CENTER);
+	ab_text(&cv, x0 + CO_LW - 32, y0 + 5, x0 + CO_LW - 10, y0 + 27, "x", CO_INK_DIM, 14, TRUE, DT_CENTER);
+	for (int k = 0; k < CO_LCOLS; k++) {   // the heads: the sorted one marked
+		int l = k ? kCoColR[k - 1] + 6 : 14, r = kCoColR[k];
+		snprintf(t, sizeof t, "%s%s", kCoHead[k], k == g_coSort ? (g_coSortDesc ? " v" : " ^") : "");
+		ab_text(&cv, x0 + l, y0 + 32, x0 + r, y0 + 52, t, k == g_coSort ? CO_INK_RED : CO_INK_DIM, 11, TRUE, k ? DT_RIGHT : DT_LEFT);
+	}
+	ab_fill(&cv, x0 + 12, y0 + 52, x0 + CO_LW - 12, y0 + 53, CO_RULE, 256);
+	long long tot[CO_LCOLS] = { 0 };
+	int foodMin = 100;
+	for (int i = 0; i < n; i++) {
+		const co_row *r = &rows[i];
+		int y = y0 + 54 + i * CO_LROW;
+		if (i & 1) ab_fill(&cv, x0 + 10, y, x0 + CO_LW - 10, y + CO_LROW, 0x8a6a40, 40);
+		ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + CO_LROW, r->name, CO_INK, 11, FALSE, DT_LEFT);
+		char v[CO_LCOLS][24];
+		snprintf(v[1], 24, "%d", r->people);
+		snprintf(v[2], 24, "%d", r->happy);
+		co_food_text(r, v[3], 24);
+		snprintf(v[4], 24, "%d", r->fields);
+		snprintf(v[5], 24, "%d", r->herd);
+		if (r->garrison < 0) snprintf(v[6], 24, "-"); else snprintf(v[6], 24, "%d", r->garrison);
+		for (int k = 1; k < CO_LCOLS; k++) {
+			DWORD ink = (k == 2 && r->happy < 25) || (k == 3 && r->food >= 0 && r->food <= 1) || (k == 6 && r->garrison == 0) ? CO_INK_BAD : CO_INK;
+			ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + CO_LROW, v[k], ink, 11, FALSE, DT_RIGHT);
+		}
+		tot[1] += r->people; tot[2] += r->happy; tot[4] += r->fields; tot[5] += r->herd; tot[6] += r->garrison > 0 ? r->garrison : 0;
+		if (r->food >= 0 && r->food < foodMin) foodMin = r->food;
+	}
+	int y = y0 + 54 + n * CO_LROW;
+	ab_fill(&cv, x0 + 12, y + 2, x0 + CO_LW - 12, y + 3, CO_RULE, 256);
+	y += 6;
+	snprintf(t, sizeof t, "All %d", n);
+	ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + 22, t, CO_INK, 11, TRUE, DT_LEFT);
+	for (int k = 1; k < CO_LCOLS; k++) {
+		if (k == 2) snprintf(t, sizeof t, "%lld avg", n ? tot[2] / n : 0);
+		else if (k == 3 && foodMin < 100) snprintf(t, sizeof t, "%d least", foodMin);
+		else if (k == 3) snprintf(t, sizeof t, "-");
+		else snprintf(t, sizeof t, "%lld", tot[k]);
+		ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + 22, t, CO_INK, 11, TRUE, DT_RIGHT);
+	}
+	ab_text(&cv, x0, b.bottom - CO_LTOP - 22, x0 + CO_LW, b.bottom - CO_LTOP - 4, "Click a county to go there, a column to sort by it; L or Esc closes", CO_INK_DIM, 10, FALSE, DT_CENTER);
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+// The legend, the hover box and the ledger, over everything of the map (after the army scroll and the quantity fields).
+static void co_boxes(int sx, int sw)
+{
+	if (!g_coView && !g_coHover && !g_coLedgerUp) return;
+	if (!co_on_map()) {
+		BYTE s = *(BYTE *)0x004eac50;   // off the map (not just a message or the settings over it): the ledger closes
+		if (g_coLedgerUp && (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || (s != 0 && s != 16 && !map_message_up()))) InterlockedExchange(&g_coLedgerUp, 0);
+		return;
+	}
+	if (g_coView) co_draw_legend(sx, sw);
+	int mx = *(int *)0x004e65fc, my = *(int *)0x004e65f4, X = 2 * (mx + g_off - sx), Y = 2 * my;
+	BOOL overLedger = FALSE;
+	if (g_coLedgerUp) {
+		co_draw_ledger(sx, sw);
+		co_row rows[64];
+		int col, row;
+		overLedger = co_ledger_hit(X, Y, co_field_w(sx), co_ledger_list(rows), &col, &row) != CO_HIT_NONE;
+	}
+	if (g_coHover && !overLedger && mx < PANEL_X && my >= 24 && X >= 0) {
+		int c = co_county_px(X, Y, sx, g_coPresCz);
+		if (c && co_own(c)) co_draw_hover(sx, sw, c, X, Y);
+	}
+}
+
+// ---- keys and clicks (the game's thread)
+static BOOL co_keys_here(void) { return g_coKeys && co_on_map() && !*(int *)0x005aeb78; }   // (0x5aeb78: a text box takes letters)
+static BOOL co_key(UINT msg, WPARAM wp)
+{
+	if (msg == WM_CHAR) return co_keys_here() && (wp == 'o' || wp == 'O' || wp == 'l' || wp == 'L');
+	if (msg != WM_KEYDOWN) return FALSE;
+	if (wp == VK_ESCAPE && g_coLedgerUp && co_on_map()) { co_ledger_close(); return TRUE; }   // (not the game's menu)
+	if (!co_keys_here()) return FALSE;
+	if (wp == 'O') {
+		g_coView = (g_coView + 1) % CO_VIEWS;
+		ini_set("Display", "CountyOverlay", g_coView);
+		logf_("county overlay: %s", kCoViewName[g_coView]);
+		co_redraw_now();
+		return TRUE;
+	}
+	if (wp == 'L') {
+		LONG up = !g_coLedgerUp;
+		InterlockedExchange(&g_coLedgerUp, up);
+		logf_("county ledger: %s", up ? "open" : "closed");
+		co_redraw_now();
+		return TRUE;
+	}
+	return FALSE;
+}
+static int (__cdecl *g_coCentre)(int) = (int (__cdecl *)(int))0x0043278b;   // FUN_0043278b: the view centred on a cell record
+static void co_goto(int c)
+{
+	int rec = *(int *)CO_CTY(c, 0x70);
+	if (!rec || !g_coCentre) return;
+	g_coCentre(rec);   // as , and . (cycle_key)
+	*(int *)0x0057c93c = c;
+	*(int *)0x00567d0c = 1;
+	logf_("county ledger: to county %d", c);
+}
+// gx, gy: the game's point. TRUE: the ledger's, not the game's.
+static BOOL co_mouse(UINT msg, int gx, int gy)
+{
+	if (msg == WM_MOUSEMOVE) {
+		if ((g_coHover || g_coLedgerUp) && co_on_map()) co_redraw_now();   // (the box follows the mouse)
+		return FALSE;
+	}
+	if (msg == WM_LBUTTONUP && g_coEatUp) { g_coEatUp = FALSE; return TRUE; }
+	if (msg == WM_RBUTTONUP && g_coEatRUp) { g_coEatRUp = FALSE; return TRUE; }
+	if (!g_coLedgerUp || !co_on_map() || (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK && msg != WM_RBUTTONDOWN)) return FALSE;
+	co_row rows[64];
+	int n = co_ledger_list(rows), col, row, sx = g_showX;
+	int hit = co_ledger_hit(2 * (gx + g_off - sx), 2 * gy, co_field_w(sx), n, &col, &row);
+	if (hit == CO_HIT_NONE) return FALSE;   // the map round it is the game's
+	if (msg == WM_RBUTTONDOWN) { g_coEatRUp = TRUE; co_ledger_close(); return TRUE; }
+	g_coEatUp = TRUE;
+	if (hit == CO_HIT_HEAD) {
+		if (col == g_coSort) g_coSortDesc = !g_coSortDesc;
+		else g_coSort = col, g_coSortDesc = col != 0;   // (numbers: the largest first; names A to Z)
+	}
+	else if (hit == CO_HIT_ROW && row < n) { co_goto(rows[row].c); co_ledger_close(); }
+	else if (hit == CO_HIT_CLOSE) co_ledger_close();
+	co_redraw_now();
+	return TRUE;
 }
 
 // ---------------------------------------------------------------------------------------------
