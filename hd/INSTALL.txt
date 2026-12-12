@@ -218,6 +218,8 @@ BlueShield=0    the blue lord's battle shield stays grey, as in the original (de
 Seasons=0       the original Town Center and peasants all year (on: it follows the season, with new peasants, from the next visit;
                 with BattleZoom, so do the battlefields and their minimap, from the next battle, where there are seasonal tiles)
 DarkTownCenter=0  the seasonal Town Center as its artists made it (on: a darker castle and some darker peasants, from the next visit)
+TownPeasantsOnTop=0  as the original, the Town Center's animations (mine, woodcutters, quarry, smithy) cut off the peasants
+                standing in their rectangles (default: the peasants stay in front)
 SoftShadows=1   with BattleZoom, troops' shadows darken the ground, tinted for the season, instead of being black (after a restart)
 JitterFix=0, GroupMoveFix=0, EngageFix=0, MopUpFix=0    each battle fix off (F9, Battles)
 HDScreens=0, HDTiles=0, SharpText=0, ShoreWaves=0    turn each kind of HD art off
