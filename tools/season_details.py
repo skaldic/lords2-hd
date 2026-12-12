@@ -109,11 +109,12 @@ def details(look_a, rgb, season, sheet, frame):
             # blossom on the upper, sunlit part of each crown, as florets (dotted), not a sheet
             pinkness = sb.smooth(96, 78, hue) * 0.85
             col = np.array([0.98, 0.96, 0.92]) * (1 - pinkness[..., None]) + np.array([0.98, 0.76, 0.86]) * pinkness[..., None]
-            shade = np.clip(0.55 + 2.2 * v0, 0.55, 1.05)[..., None]
-            up = sb.smooth(0.06, 0.20, ndimage.gaussian_filter(v0, 1.0))
+            # (lighter after the in-game check, 2026-12-12: only the sunniest tops, sparser florets, about half the cover)
+            shade = np.clip(0.50 + 2.0 * v0, 0.50, 0.92)[..., None]
+            up = sb.smooth(0.10, 0.26, ndimage.gaussian_filter(v0, 1.0))
             g = ndimage.gaussian_filter(rng.random((H, W)), 0.7)
-            grain = sb.smooth(np.quantile(g, 0.35), np.quantile(g, 0.65), g)
-            out = sb.mix(out, np.clip(col * shade, 0, 1), np.clip(can * up * (0.25 + 0.75 * grain) * 1.15, 0, 0.92))
+            grain = sb.smooth(np.quantile(g, 0.55), np.quantile(g, 0.80), g)
+            out = sb.mix(out, np.clip(col * shade, 0, 1), np.clip(can * up * (0.15 + 0.85 * grain) * 0.75, 0, 0.6))
     elif season == 'summer':
         h, s, v = sb.hsv(out)
         out = sb.mix(out, sb.from_hsv(h + (62 - h) * 0.30, np.clip(s * 0.95, 0, 1), np.clip(v * 1.05 + 0.005, 0, 1)), m * 0.6)
