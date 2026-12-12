@@ -79,6 +79,24 @@ static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 }
 static char *t_install(int wide, BOOL *wideOn) { return t_install_with(wide, "", wideOn); }
 
+TEST(hooks_moved_exe_is_not_patched)   // Mandatory ASLR loaded Lords2.exe away from 0x00400000: no hooks, no fixed reads
+{
+	if (!t_map_game()) return;
+	BOOL here = known_build();
+	if (!here) { printf("    skipped: not the GOG build the patch was made for\n"); t_unmap_game(); return; }
+	CHECK(!exe_moved());
+	// The same headers somewhere else, the game's code still at its old address: by the headers and LOAD_FILE alone
+	// it would pass, so only the base-address check refuses it.
+	BYTE *moved = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	REQUIRE(moved != NULL);
+	memcpy(moved, (BYTE *)0x00400000, 0x1000);
+	t_gameModule = (HMODULE)moved;
+	CHECK(exe_moved());
+	CHECK(!known_build());
+	VirtualFree(moved, 0, MEM_RELEASE);
+	t_unmap_game();
+}
+
 TEST(hooks_battle_log_goes_in)   // [Debug] BattleLog=1: its own hooks too, the computer AI's group tick among them
 {
 	BOOL on;

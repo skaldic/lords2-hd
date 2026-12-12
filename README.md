@@ -369,6 +369,37 @@ Rather unzip by hand? `Lords2-HD-1.9.0.zip` holds the same files: unzip it into 
 replacing the old files. Up to 1.7.0 the zip has a `lords2hd.ini` too, which replaces your settings:
 leave that file out to keep them. From 1.8.0 on, the zip has none, so unzipping keeps your settings.
 
+## Fixes for common Windows 10/11 problems
+
+The original game asks Windows for a 640x480 screen with 256 colours, which Windows 8 and newer only
+emulate. That is behind most reports of a black screen and a return to the desktop, or of black-and-white,
+grey, purple or rainbow colours. The patch never asks for that mode: it keeps the game's palette itself
+and draws in full colour at your desktop's resolution. With it installed:
+
+- **No more black screen at launch or wrong colours.** Tested on Windows 11. The old workarounds (closing
+  Explorer, leaving the Screen Resolution window open, setting the desktop to 256 colours, older graphics
+  drivers) aren't needed.
+- **No need to turn on DirectPlay.** The game loads DirectPlay at every start, which is why Windows may
+  ask to install it. The patch includes its own `dplayx.dll`, which the game loads from its folder instead.
+- **Old compatibility settings:** these are harmless with the patch (tested): Windows 7 or 8 mode,
+  Reduced colour mode (8-bit or 16-bit), Disable fullscreen optimisations, and high-DPI override set to
+  "Application". Untick these:
+  - **Override high DPI scaling: "System" or "System (Enhanced)".** Windows then draws the game at half
+    your screen's resolution and stretches it, so it looks blurry.
+  - **Run in 640x480 screen resolution.** The patch already fills your screen, so it isn't needed.
+  - **Windows XP or 95 mode, Run as administrator:** these make Windows ask for administrator rights.
+    For Steam's copy, which sets them itself, see Run as administrator under Settings.
+- **Other display fixes:** remove DDrawCompat, dgVoodoo or cnc-ddraw's `ddraw.dll` (the installer
+  replaces it), and turn off DxWnd for the game. The patch does their job.
+- **The game still closes at once, or when a campaign starts:** players report that this happens when
+  **Mandatory ASLR** ("Force randomization for images", off unless you or a security tool turned it on)
+  is on for all programs, and that turning it off for `Lords2.exe` alone fixes it: Windows Security →
+  App & browser control → Exploit protection settings → Program settings → add `Lords2.exe` → Force
+  randomization for images → Override, Off. The game wasn't built to be moved in memory, and neither
+  was the patch: when Windows moves it, the patch stays off and `lords2hd.log` says why.
+
+If it still won't start, report it with `lords2hd.log` (see Bugs).
+
 ## Videos and music
 
 - **Videos:** the disc-quality videos come with the patch (sharper and full-height; the GOG

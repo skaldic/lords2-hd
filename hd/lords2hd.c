@@ -14675,10 +14675,18 @@ static void install_wide(void)
 	logf_("wide mode: frame %dx%d (%d shown) for a %dx%d monitor; %d pitch sites rewritten", w, GAME_H, w - GUARD, mw, mh, n);
 }
 
-// The one build this was made for: the GOG release, 1997-06-05.
+// Where Lords2.exe was linked to run. The exe carries relocations, so with Windows' Mandatory ASLR ("Force
+// randomization for images") on for it, Windows loads it somewhere else: every address the patch uses is then
+// wrong, LOAD_FILE below included, and the game's own code isn't safe there either (players report crashes as a
+// campaign starts). The multiplayer layer checks the same (exe_is_known in multiplayer/dplayx/exepatch.c).
+#define EXE_BASE ((BYTE *)0x00400000)
+static BOOL exe_moved(void) { return (BYTE *)GetModuleHandleA(NULL) != EXE_BASE; }
+
+// The one build this was made for: the GOG release, 1997-06-05, where it was linked to run.
 static BOOL known_build(void)
 {
 	BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+	if (base != EXE_BASE) return FALSE;   // moved: nothing at a fixed address may be read (exe_moved)
 	IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
 	return nt->FileHeader.TimeDateStamp == 0x3396EFAA && nt->OptionalHeader.SizeOfImage == 0x1E9000 &&
 		memcmp(LOAD_FILE, kLoadPrologue, sizeof kLoadPrologue) == 0;
@@ -23697,7 +23705,12 @@ static void mod_start(void)
 	if (known_build()) ini_add_missing();
 	read_settings();
 	if (!known_build()) {
-		logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
+		if (exe_moved())
+			logf_("Lords2.exe runs at %p, not 0x00400000: Windows moved it, because Mandatory ASLR (\"Force randomization "
+				"for images\") is on for it. Neither the patch nor the game works moved: turn it off for Lords2.exe in Windows "
+				"Security, App & browser control, Exploit protection settings, Program settings. Passing DirectDraw through, "
+				"nothing patched", (void *)GetModuleHandleA(NULL));
+		else logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
 		g_emulate = FALSE;
 		return;
 	}
