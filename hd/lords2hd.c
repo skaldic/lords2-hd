@@ -5487,7 +5487,7 @@ static BOOL reclaim_hold(int work, int men)
 #define GAME_SPEED ((int *)0x0053f230)
 // Black Death (FUN_00448f6f, the plague in a county): a county under 100 people is spared it. Off (Jen's Disabled):
 // every county is (the jge after "under 100?" nopped; the event still comes up, as Jen's). Milder (Jen's 50% Reduced):
-// the people it takes (40, 30, 20 or 30 in a hundred by difficulty, DAT_0053fbab) halved, and the county's DAT_0053f9bb
+// the people it takes (40, 30, 20 or 30 in a hundred by season, 0x57c934: winter, spring, summer, autumn; DAT_0053fbab) halved, and the county's DAT_0053f9bb
 // loses 10 instead of 20, capped at 63 instead of 25.
 static const JenSite kPlagueOff[] = { { 0x00448f83, 6, { 0x0F, 0x8D, 0x23, 0x00, 0x00, 0x00 }, { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 } } };
 static const JenSite kPlagueMild[] = {
