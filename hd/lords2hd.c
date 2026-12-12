@@ -6189,10 +6189,11 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_MODS: { // the mods that are on (lords2hd.ini [Mods], read at the start); in a multiplayer game, whether they load
 		char list[200];
 		mods_list_text(list, sizeof list);
-		if (!g_modN) { snprintf(v, n, "None (mods folder, see README)"); break; }
+		// (the value column holds about 28 characters before the scroll's edge)
+		if (!g_modN) { snprintf(v, n, "None (see README)"); break; }
 		if (g_modFileN && *(int *)0x00553030 && !mods_mp_ok())
-			snprintf(v, n, "Off here: %s", mp_rules_why() & RU_WHY_MODS ? "other players' differ" : "multiplayer");
-		else if (lstrlenA(list) > 30) snprintf(v, n, "%d: %.24s...", g_modN, list);
+			snprintf(v, n, "Off: %s", mp_rules_why() & RU_WHY_MODS ? "others' mods differ" : "multiplayer");
+		else if (lstrlenA(list) > 26) snprintf(v, n, "%d: %.20s...", g_modN, list);
 		else snprintf(v, n, "%s", list);
 		break;
 	}
