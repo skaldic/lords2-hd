@@ -500,6 +500,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Display | Widescreen * | On, Off | On | `Wide` |
 | Display | County map zoom-out | On, Off | On | `CountyZoom` |
 | (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
+| (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
 | Display | Seasonal Town Center | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |

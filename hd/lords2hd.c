@@ -194,6 +194,8 @@ static BOOL alerts_key(UINT msg, WPARAM vk);         // G, H, Esc and their char
 static BOOL alerts_mouse(UINT msg, int gx, int gy);  // clicks on the label, the banner, the history (game coordinates)
 static void alerts_letter_drawn(void);               // the "go there" label on the letter just drawn (draw_msg)
 static int alerts_overlay(void);                     // what the presenter draws: 0 nothing, 1 the banner, 2 the history
+static BOOL dif_help_on(void);                       // the new game's Difficulty list is open: what each level does (dif_help_draw)
+static void dif_help_draw(HDC dc, int vw, int vh);
 static void alerts_overlay_draw(HDC dc, int vw, int vh);
 static LRESULT alerts_remote(WPARAM wp, LPARAM lp);  // testing (remote message 58)
 static BOOL g_menuHist;                              // the F10 scroll shows the message history (H) instead of settings
@@ -238,6 +240,7 @@ static BOOL g_softShadows;    // [Display] SoftShadows: battle troops' shadows d
 static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers this season (to test seasonal art in custom battles)
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
                                 // 1 up to 2x (the game's normal size), 2 up to 4x
+static BOOL g_difHelp = TRUE;    // [Display] DifficultyHelp: the new game's Difficulty list shows what each level does (dif_help_draw)
 static BOOL g_countyZoom = TRUE; // [Display] CountyZoom: the wheel shows the county map zoomed out (cz_draw)
 static BOOL g_czMiddle = TRUE;   // [Display] CountyZoomMiddle: the wheel stops at the middle level (CZ_MIDDLE) on its way
 static BOOL g_czCheckAll;       // [Debug] CountyZoomCheck: after every zoomed-out draw, the game's memory checked unchanged
@@ -338,6 +341,7 @@ static void read_settings(void)
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
+	g_difHelp = GetPrivateProfileIntA("Display", "DifficultyHelp", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
 	g_coView = GetPrivateProfileIntA("Display", "CountyOverlay", 0, g_iniPath);
 	if (g_coView < 0 || g_coView >= CO_VIEWS) g_coView = 0;
@@ -7243,9 +7247,10 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	tSub2 = perf_now();
 	BOOL note = bspeed_note_on();
 	int al = alerts_overlay();   // campaign alerts: 1 the banner at the top, 2 the message history (the whole picture)
-	if (g_statsOn || note || al) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
-		// (the battle speed's note and the alerts' banner, in the middle: the whole width)
-		int ow = note || al ? vw : min(vw, max(640, vw * 6 / 10)), oh = al == 2 ? vh : min(vh, max(120, vh / 7));
+	BOOL dif = dif_help_on();
+	if (g_statsOn || note || al || dif) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
+		// (the battle speed's note and the alerts' banner, in the middle: the whole width; the difficulty's help: the top 2/5)
+		int ow = note || al || dif ? vw : min(vw, max(640, vw * 6 / 10)), oh = al == 2 ? vh : dif ? max(min(vh, max(120, vh / 7)), vh * 2 / 5) : min(vh, max(120, vh / 7));
 		if (ow != g_gpu.ovlW || oh != g_gpu.ovlH) {
 			if (g_gpu.ovlDC) { DeleteDC(g_gpu.ovlDC); DeleteObject(g_gpu.ovlBmp); g_gpu.ovlDC = NULL; }
 			BITMAPINFOHEADER ob = { sizeof ob, ow, -oh, 1, 32, BI_RGB };
@@ -7259,6 +7264,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 			if (g_statsOn) perf_draw(g_gpu.ovlDC, vw, vh);
 			if (note) bspeed_note_draw(g_gpu.ovlDC, vw, vh);
 			if (al) alerts_overlay_draw(g_gpu.ovlDC, vw, vh);
+			if (dif) dif_help_draw(g_gpu.ovlDC, vw, vh);
 			GdiFlush();
 			if (gpu_upload(g_gpu.ovl, g_gpu.ovlBits, ow, oh, ow)) gpu_pass(GP_KEY, g_gpu.ovlV, ow, oh, bv, v->left, v->top, ow, oh, 0);
 		}
@@ -7439,7 +7445,8 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	perf_mark(PS_COMPOSE);
 	if (g_gpuWanted && g_gpu.state >= 0 && gpu_present(v, src, sw, sh)) return;
 	int al = alerts_overlay();
-	if (!cr && !menu && !shot && !stats && !note && !al && !ml) {
+	BOOL dif = dif_help_on();
+	if (!cr && !menu && !shot && !stats && !note && !al && !ml && !dif) {
 		SetStretchBltMode(dc, gdiMode);
 		if (gdiMode == HALFTONE) SetBrushOrgEx(dc, 0, 0, NULL);
 		StretchDIBits(dc, v->left, v->top, vw, vh, 0, 0, sw, sh, src, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
@@ -7478,6 +7485,7 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	if (stats) perf_draw(g_outDC, vw, vh);
 	if (note) bspeed_note_draw(g_outDC, vw, vh);
 	if (al) alerts_overlay_draw(g_outDC, vw, vh);
+	if (dif) dif_help_draw(g_outDC, vw, vh);
 	if (ml) ml_cpu(g_outDC, vw, vh);   // multiplayer lobby boxes and banners
 	GdiFlush();
 	if (shot && InterlockedExchange(&g_shotViewWanted, 0)) { // testing: the picture as on screen
@@ -13223,6 +13231,50 @@ static void alerts_frame(void)
 }
 
 // The banner and the history, by GDI on the presenter's picture (vw x vh), parchment as the F10 panel's labels.
+// What the difficulty does, on the new game's screen (a player asked what it changes). The game never says: its
+// Difficulty (0x53f290, played as 0x53f23c) gives the computer lords free gold (FUN_0049d638, tables 0x4dc1e0 and
+// 0x4dc230) and free people, cattle and grain, cheaper wages (FUN_004ad52b) and more weapons (FUN_0049bd99); neutral
+// counties raise bigger militias (FUN_004a6c68), a conquered county loses more happiness (FUN_004a72fe), and you start
+// with fewer ready fields (FUN_00467a36). Nothing makes them play better (see docs/difficulty.md). While its list is open
+// (FUN_00433998: 0x5530f0 = 9, the option in 0x55306c, 4 = Difficulty) the four levels show over the carved stone
+// above the options. [Display] DifficultyHelp=1.
+// (g_difHelp: at the top, by g_countyZoom)
+static const char *const kDifHelp[] = {
+	"What the difficulty changes (the computer lords get richer, not cleverer):",
+	"easy: little free gold (at most 250 a turn); they pay a third of their men in wages; you start with 8 ready fields a county.",
+	"normal: 400 to 600 free gold a turn, free people, cattle and grain; wages a fifth; neutral militias 40; 6 ready fields.",
+	"hard: 700 to 1100 gold a turn, twice the goods; wages a tenth; 40 more weapons; militias 50; 4 ready fields.",
+	"impossible: 1200 to 1800 gold a turn, three times the goods; wages a tenth; 60 more weapons; militias 60; 4 fields.",
+	"A county you take loses 10, 30, 50 or 70 happiness. Your wages are a quarter of your men.",
+};
+static BOOL dif_help_on(void)
+{
+	return g_difHelp && *(int *)0x005530f0 == 9 && *(int *)0x0055306c == 4 && *(int *)0x0057c8fc == 0;
+}
+static void dif_help_draw(HDC dc, int vw, int vh)
+{
+	// the carved stone: game x 64 .. 367, y 8 .. 172 (as client_to_game_ maps the picture: al_to_game)
+	int x0 = MulDiv(64 + g_off - g_showX, vw, g_showW), x1 = MulDiv(367 + g_off - g_showX, vw, g_showW);
+	RECT b = { x0, MulDiv(8, vh, GAME_H), x1, MulDiv(172, vh, GAME_H) };
+	int fh = max(11, vh / 50), pad = fh / 2, edge = max(2, fh / 8);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+	FillRect(dc, &e, be); FillRect(dc, &b, bp);
+	DeleteObject(be); DeleteObject(bp);
+	SetBkMode(dc, TRANSPARENT);
+	RECT t = { b.left + pad, b.top + pad / 2, b.right - pad, b.bottom - pad / 2 };
+	int sel = *(int *)0x0053f290;
+	for (int i = 0; i < (int)(sizeof kDifHelp / sizeof kDifHelp[0]) && t.top < t.bottom; i++) {
+		SetTextColor(dc, i == 0 || i == 5 ? RGB(60, 40, 20) : i - 1 == sel ? RGB(150, 20, 10) : RGB(40, 30, 20));
+		RECT r = t;
+		int h = DrawTextA(dc, kDifHelp[i], -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);
+		t.top += h + (i == 0 || i == 4 ? pad / 2 : pad / 4);
+	}
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
 static void al_to_game(const RECT *v, RECT *g, int vw, int vh)   // picture -> game coordinates (client_to_game_'s map)
 {
 	g->left = g_showX - g_off + MulDiv(v->left, g_showW, vw); g->right = g_showX - g_off + MulDiv(v->right, g_showW, vw);

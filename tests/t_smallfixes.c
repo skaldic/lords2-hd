@@ -93,3 +93,16 @@ TEST(county_map_middle_zoom_shows_the_middle_two_thirds)
 	CHECK_EQ(cz_src3(1200 - 1, 1200) / 3, 999);     // the last: 5/6 of the way, never past its edge
 	g_czOut = was;
 }
+
+TEST(difficulty_help_while_its_list_is_open)
+{
+	int f0 = *(int *)0x005530f0, opt = *(int *)0x0055306c, bf = *(int *)0x0057c8fc;
+	*(int *)0x0057c8fc = 0; g_difHelp = TRUE;
+	*(int *)0x005530f0 = 9; *(int *)0x0055306c = 4; CHECK(dif_help_on());    // the Difficulty list open
+	*(int *)0x0055306c = 3; CHECK(!dif_help_on());                            // another option's list
+	*(int *)0x0055306c = 4; *(int *)0x005530f0 = 2; CHECK(!dif_help_on());    // closed
+	*(int *)0x005530f0 = 9; g_difHelp = FALSE; CHECK(!dif_help_on());         // DifficultyHelp=0
+	g_difHelp = TRUE;
+	CHECK_EQ((int)(sizeof kDifHelp / sizeof kDifHelp[0]), 6);                 // a heading, the four levels, a footnote
+	*(int *)0x005530f0 = f0; *(int *)0x0055306c = opt; *(int *)0x0057c8fc = bf;
+}
