@@ -11539,6 +11539,36 @@ static void bc_sent(UINT msg, int x, int y);
 static BOOL bc_waits(void);
 static void bc_list(char *s, int n);
 static BOOL bc_char(WPARAM ch);
+
+// Escape before the main menu has shown: the game quits on it (its window procedure sets 0x5aeb68 outside a game),
+// while every other key skips the intro (0x4eabb4, "a key was pressed", read on the intro's screen 0x22). There
+// Escape is kept from the game and does what the other keys do: players press it to skip the videos.
+// On the menu (where the game quits on Escape, as the original) an Escape pressed within 1.5 s of the last one that
+// skipped a video is taken too: a player pressing it through the videos is not thrown out by the press that lands on
+// the menu. (The key's own time: the menu takes a moment to load, and a press waits in the queue meanwhile.)
+// (0x4eac50 the screen: 0x1c and 0x1f the main menu; 0x52af94 3: in a game.) TRUE: the message is taken.
+static BOOL esc_before_menu(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+	static BOOL menuSeen, skipped;
+	static DWORD skipAt;   // the last skipping press's time (GetMessageTime)
+	BYTE screen = *(BYTE *)0x004eac50;
+	if (!menuSeen && (screen == 0x1c || screen == 0x1f || *(int *)0x0052af94 == 3)) menuSeen = TRUE;
+	if (!((msg == WM_KEYDOWN || msg == WM_KEYUP) && wp == VK_ESCAPE) && !(msg == WM_CHAR && wp == 27)) return FALSE;
+	DWORD t = (DWORD)GetMessageTime();
+	if (menuSeen) {
+		if (!skipped || t - skipAt >= 1500) return FALSE;
+		if (msg == WM_KEYDOWN) logf_("Esc on the main menu just after skipping the videos: not quitting");
+		return TRUE;
+	}
+	if (msg == WM_KEYDOWN && !(lp & 0x40000000)) {   // (not the key's repeats)
+		logf_("Esc before the main menu (screen 0x%x): skips, as any other key", screen);
+		*(BYTE *)0x004eabb4 = 1;
+		skipped = TRUE; skipAt = t;
+	}
+	(void)hwnd;
+	return TRUE;
+}
+
 static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
 	int n = msg - WM_REMOTE;
@@ -11706,6 +11736,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 	}
 	if (n == 4) {
+		if (esc_before_menu(hwnd, WM_KEYDOWN, wp, 0)) return 0;   // (as window_proc)
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
 		if (save_key(wp, 0)) return 0;
@@ -12534,6 +12565,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_ACTIVATE) wp = WA_ACTIVE;
 		if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) return 0; // only the driver's mouse
 	}
+	if (esc_before_menu(hwnd, msg, wp, lp)) return 0;   // Escape during the intro: skips it, not quitting the game
 	// The settings panel: F10 opens it; while open, keys and the mouse are its own.
 	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && menu_key((int)wp)) return 0;
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
