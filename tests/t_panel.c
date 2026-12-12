@@ -143,3 +143,123 @@ TEST(panel_place_sprite_clears_the_letters_it_covers)
 	free(txt);
 	t_pn_teardown();
 }
+
+/* ---- soft edges for the panel's icons (soft_stamp) ---- */
+static BYTE t_soSpr[1024];
+static BYTE *t_soHd;
+#define T_SO_PW 16                         // the plate: 16 x 12, all index 0x30, HD 0x00102030
+#define T_SO_PH 12
+#define T_SO_IW 8                          // the icon: 8 x 8, a 4 x 4 square of 0x50 in its middle, HD 0x00f0f0f0
+#define T_SO_IH 8
+#define T_SO_PLATE_HD 0x00102030
+#define T_SO_ICON_HD 0x00f0f0f0
+static BOOL t_so_icon_px(int r, int c) { return r >= 2 && r < 6 && c >= 2 && c < 6; }
+static void t_so_setup(void)
+{
+	t_pn_setup();
+	memset(t_soSpr, 0, sizeof t_soSpr);
+	short *r0 = (short *)(t_soSpr + 8), *r1 = (short *)(t_soSpr + 24);
+	r0[0] = T_SO_PW; r0[1] = T_SO_PH; *(int *)(r0 + 2) = 64;
+	r1[0] = T_SO_IW; r1[1] = T_SO_IH; *(int *)(r1 + 2) = 64 + T_SO_PW * T_SO_PH;
+	memset(t_soSpr + 64, 0x30, T_SO_PW * T_SO_PH);
+	BYTE *ic = t_soSpr + 64 + T_SO_PW * T_SO_PH;
+	for (int r = 0; r < T_SO_IH; r++) for (int c = 0; c < T_SO_IW; c++) ic[r * T_SO_IW + c] = t_so_icon_px(r, c) ? 0x50 : 0;
+	int one0 = 4 + T_SO_PW * T_SO_PH * 17, one1 = 4 + T_SO_IW * T_SO_IH * 17;
+	free(t_soHd);
+	t_soHd = calloc(1, 12 + one0 + one1);
+	((int *)t_soHd)[0] = 2; ((int *)t_soHd)[1] = 12; ((int *)t_soHd)[2] = 12 + one0;
+	BYTE *p = t_soHd + 12;
+	((WORD *)p)[0] = T_SO_PW; ((WORD *)p)[1] = T_SO_PH;
+	memcpy(p + 4, t_soSpr + 64, T_SO_PW * T_SO_PH);
+	for (int i = 0; i < 4 * T_SO_PW * T_SO_PH; i++) ((DWORD *)(p + 4 + T_SO_PW * T_SO_PH))[i] = T_SO_PLATE_HD;
+	p = t_soHd + 12 + one0;
+	((WORD *)p)[0] = T_SO_IW; ((WORD *)p)[1] = T_SO_IH;
+	memcpy(p + 4, ic, T_SO_IW * T_SO_IH);
+	for (int i = 0; i < 4 * T_SO_IW * T_SO_IH; i++) ((DWORD *)(p + 4 + T_SO_IW * T_SO_IH))[i] = 0xff000000 | T_SO_ICON_HD; // (opaque art, as the paks have it)
+	g_spriteSets[0].buf = t_soSpr; g_spriteSets[0].data = t_soHd; g_spriteSets[0].used = 7;
+	lstrcpyA(g_spriteSets[0].name, "misc_cty_seasonal_dark");
+	*(int *)0x0052af94 = 3;                // GAME_MODE: the campaign; the county map (county_map_on)
+	g_mapSticky = TRUE;
+}
+static void t_so_teardown(void)
+{
+	*(int *)0x0052af94 = 0;
+	g_mapSticky = FALSE;
+	t_pn_teardown();
+}
+// The plate at 500,100 and the icon on it at 504,102, as the game draws the panel (plate first)
+static void t_so_draw(BOOL plate)
+{
+	if (plate) h_place_sprite(t_soSpr, 0, 500, 100);
+	const BYTE *ic = t_soSpr + 64 + T_SO_PW * T_SO_PH;
+	for (int r = 0; r < T_SO_IH; r++) for (int c = 0; c < T_SO_IW; c++) if (ic[r * T_SO_IW + c]) t_pnBits[(102 + r) * 640 + 504 + c] = ic[r * T_SO_IW + c];
+	stamp_sprite(t_soSpr, 1, 504, 102);    // (as h_blit does after the game's transparent copy)
+}
+static DWORD t_so_hd(int x2, int y2) { return g_sprLayer[y2 * (2 * MAX_W) + x2] & 0xffffff; }
+
+TEST(panel_soft_icon_edges_blend_into_the_plate)
+{
+	t_so_setup();
+	t_so_draw(TRUE);
+	// deep inside the icon: its art; far outside it on the plate: the plate's
+	CHECK_EQ(t_so_hd(2 * 508, 2 * 105), T_SO_ICON_HD);
+	CHECK_EQ(t_so_hd(2 * 500, 2 * 100), T_SO_PLATE_HD);
+	// across the icon's left edge (x 506 at 1x = 2x 1012): plate, then a mix, then the icon
+	DWORD out = t_so_hd(2 * 505 + 1, 2 * 105), in = t_so_hd(2 * 506, 2 * 105);
+	CHECK(out != T_SO_PLATE_HD && out != T_SO_ICON_HD);   // the edge reaches past the 1x outline ...
+	CHECK(in != T_SO_ICON_HD);                             // ... and into it
+	CHECK((in & 0xff) > (out & 0xff));                     // getting lighter towards the icon
+	// the edge outside the outline keeps the plate's 1x index, so it shows while the plate's pixel is there
+	CHECK_EQ(g_sprShadow[105 * MAX_W + 505], 0x30);
+	CHECK(g_sprValid[105 * MAX_W + 505]);
+	CHECK_EQ(g_sprShadow[105 * MAX_W + 506], 0x50);
+	t_so_teardown();
+}
+
+TEST(panel_soft_icon_stamped_again_gives_the_same_pixels)
+{
+	t_so_setup();
+	t_so_draw(TRUE);
+	static DWORD first[24 * 2 * 20 * 2];
+	for (int y = 0; y < 40; y++) for (int x = 0; x < 48; x++) first[y * 48 + x] = t_so_hd(2 * 498 + x, 2 * 98 + y);
+	t_so_draw(FALSE);                      // the icon again, the plate not (its edges must not harden)
+	t_so_draw(FALSE);
+	int same = 0;
+	for (int y = 0; y < 40; y++) for (int x = 0; x < 48; x++) same += first[y * 48 + x] == t_so_hd(2 * 498 + x, 2 * 98 + y);
+	CHECK_EQ(same, 40 * 48);
+	t_so_draw(TRUE);                       // and the whole panel again
+	same = 0;
+	for (int y = 0; y < 40; y++) for (int x = 0; x < 48; x++) same += first[y * 48 + x] == t_so_hd(2 * 498 + x, 2 * 98 + y);
+	CHECK_EQ(same, 40 * 48);
+	t_so_teardown();
+}
+
+TEST(panel_soft_edges_only_on_the_county_maps_panel)
+{
+	// off the county map (and left of the panel) the icon is stamped as before: its art in its 1x outline, nothing past it
+	for (int k = 0; k < 2; k++) {
+		t_so_setup();
+		if (k == 0) { *(int *)0x0052af94 = 0; g_mapSticky = FALSE; }
+		h_place_sprite(t_soSpr, 0, k ? 300 : 500, 100);
+		const BYTE *ic = t_soSpr + 64 + T_SO_PW * T_SO_PH;
+		int x0 = k ? 304 : 504;
+		for (int r = 0; r < T_SO_IH; r++) for (int c = 0; c < T_SO_IW; c++) if (ic[r * T_SO_IW + c]) t_pnBits[(102 + r) * 640 + x0 + c] = ic[r * T_SO_IW + c];
+		stamp_sprite(t_soSpr, 1, x0, 102);
+		CHECK_EQ(t_so_hd(2 * (x0 + 2), 2 * 105), T_SO_ICON_HD);       // the outline's first column: the art itself
+		CHECK_EQ(t_so_hd(2 * (x0 + 1) + 1, 2 * 105), T_SO_PLATE_HD);  // just outside it: the plate
+		t_so_teardown();
+	}
+}
+
+TEST(panel_soft_icon_edge_only_over_the_plates_hd)
+{
+	t_so_setup();
+	h_place_sprite(t_soSpr, 0, 500, 100);
+	t_pnBits[105 * 640 + 505] = 0x99;      // something else drawn left of the icon (a letter, say)
+	g_sprValid[104 * MAX_W + 505] = 0;     // and the plate's HD gone from the pixel above it
+	t_so_draw(FALSE);
+	CHECK_EQ(g_sprShadow[105 * MAX_W + 505], 0x30);          // left alone: still the plate's ...
+	CHECK_EQ(t_so_hd(2 * 505 + 1, 2 * 105), T_SO_PLATE_HD);  // ... HD, which the 1x 0x99 no longer shows
+	CHECK(!g_sprValid[104 * MAX_W + 505]);                    // nothing written where there was no plate
+	t_so_teardown();
+}

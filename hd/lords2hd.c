@@ -2807,6 +2807,150 @@ static const DWORD *gp_ground(const BYTE *data, int index, int w, int h, const D
 	return state == GP_MIXED ? g_gpCell[r][c].mix : state == GP_BARE ? bare : plain;
 }
 
+// Soft edges for the side panel's icons (the cow, the logs, the grain...: misc_cty frames with transparent
+// pixels, drawn in the panel's column on the county map). Their HD art is opaque, and a stamp keeps only
+// the 2x2 blocks of the 1x outline, so on the HD plates (h_place_sprite) they showed the 1x staircase. Here
+// the outline at 2x is blurred into an alpha (SOFT_SIGMA, 2x pixels; a smoothstep a half step wide) and the
+// art's colours are bled past it, and each pixel is laid over the plate's own HD pixels: kept per panel
+// pixel (g_soUnder) when the layer still holds what the plate stamped, so stamping again gives the same
+// pixels. Outside the outline only pixels whose 1x colour is the plate's under them take the edge.
+#define SOFT_SIGMA 1.1f
+#define SOFT_W (640 - PANEL_X)
+typedef struct { BYTE *alpha; DWORD *col; } soft_frame; // 2w x 2h each; alpha NULL: the frame is solid
+static soft_frame *g_softFr[MAX_SPRITE_SETS];  // per set, per frame (made when first stamped)
+static const BYTE *g_softOf[MAX_SPRITE_SETS];  // the set data they were made from
+static DWORD g_softUsed[MAX_SPRITE_SETS];      // and that set's bind (new data can come back at the same address)
+static int g_softN[MAX_SPRITE_SETS];           // their number
+static DWORD *g_soUnder, *g_soOut;             // per panel pixel: the plate's 4 HD pixels, and what was written
+static BYTE *g_soUnderIdx, *g_soHas;           // the plate's 1x index (0: none kept), and "g_soOut is set"
+
+// The frame's alpha and colours (NULL when it has no transparent pixel or no memory). `n` frames in the set.
+static const soft_frame *soft_frame_get(int set, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h)
+{
+	int n = *(const int *)data;
+	if (g_softOf[set] != data || g_softUsed[set] != g_spriteSets[set].used) {
+		if (g_softFr[set]) {
+			for (int i = 0; i < g_softN[set]; i++) { free(g_softFr[set][i].alpha); free(g_softFr[set][i].col); }
+			free(g_softFr[set]);
+		}
+		g_softFr[set] = calloc(n, sizeof(soft_frame));
+		g_softOf[set] = g_softFr[set] ? data : NULL;
+		g_softUsed[set] = g_spriteSets[set].used;
+		g_softN[set] = g_softFr[set] ? n : 0;
+		if (!g_softFr[set]) return NULL;
+	}
+	soft_frame *f = &g_softFr[set][index];
+	if (f->alpha) return f;
+	if (f->col) return NULL; // (made before: solid)
+	int W = 2 * w, H = 2 * h, holes = 0;
+	for (int i = 0; i < w * h; i++) holes += !idx[i];
+	f->col = malloc(4);
+	if (!holes || !f->col) return NULL;
+	float *m = malloc(W * H * sizeof(float)), *t = malloc(W * H * sizeof(float));
+	BYTE *a = malloc(W * H), *known = malloc(W * H);
+	DWORD *col = malloc(W * H * 4);
+	if (!m || !t || !a || !known || !col) { free(m); free(t); free(a); free(known); free(col); return NULL; }
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) m[y * W + x] = idx[(y >> 1) * w + (x >> 1)] ? 1.0f : 0.0f;
+	float k[9], ks = 0;
+	for (int i = -4; i <= 4; i++) ks += k[i + 4] = expf(-(float)(i * i) / (2 * SOFT_SIGMA * SOFT_SIGMA));
+	for (int i = 0; i < 9; i++) k[i] /= ks;
+	// blurred across, then down; past the frame's edge as its edge pixel (an outline that reaches the edge stays solid there)
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * m[y * W + max(0, min(W - 1, x + i))];
+		t[y * W + x] = s;
+	}
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * t[max(0, min(H - 1, y + i)) * W + x];
+		float u = s - 0.5f + 0.5f; // a half step wide: (s - 0.5) / 0.5 * 0.5 + 0.5 = s
+		u = u < 0 ? 0 : u > 1 ? 1 : u;
+		a[y * W + x] = (BYTE)(u * u * (3 - 2 * u) * 255 + 0.5f);
+	}
+	// colours: the art inside the outline, bled outwards (6 steps, the average of the known neighbours)
+	for (int i = 0; i < W * H; i++) { known[i] = m[i] != 0; col[i] = known[i] ? hd[i] & 0xffffff : 0; }
+	for (int pass = 0; pass < 6; pass++) {
+		BYTE *nk = (BYTE *)t; // (t is free now: the new known flags)
+		memcpy(nk, known, W * H);
+		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+			if (known[y * W + x]) continue;
+			int r = 0, g = 0, b = 0, c = 0;
+			for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+				int xx = x + dx, yy = y + dy;
+				if (xx < 0 || yy < 0 || xx >= W || yy >= H || !known[yy * W + xx]) continue;
+				DWORD p = col[yy * W + xx];
+				r += p >> 16 & 0xff; g += p >> 8 & 0xff; b += p & 0xff; c++;
+			}
+			if (c) { col[y * W + x] = (r / c) << 16 | (g / c) << 8 | (b / c); nk[y * W + x] = 1; }
+		}
+		memcpy(known, nk, W * H);
+	}
+	free(m); free(t); free(known);
+	free(f->col);
+	f->alpha = a; f->col = col;
+	return f;
+}
+
+// stamp_sprite for a panel icon with soft edges. FALSE: not one (the usual stamp follows).
+static BOOL soft_stamp(int set, const char *setName, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h, int x, int y)
+{
+	if (_strnicmp(setName, "misc_cty", 8) || !county_map_on() || IN_BATTLE_NOW() || g_ownScroll || x < PANEL_X || x + w > 640) return FALSE;
+	const soft_frame *f = soft_frame_get(set, data, index, idx, hd, w, h);
+	if (!f) return FALSE;
+	if (!g_soUnder) {
+		g_soUnder = malloc(SOFT_W * GAME_H * 16); g_soOut = malloc(SOFT_W * GAME_H * 16);
+		g_soUnderIdx = calloc(SOFT_W, GAME_H); g_soHas = calloc(SOFT_W, GAME_H);
+		if (!g_soUnder || !g_soOut || !g_soUnderIdx || !g_soHas) {
+			free(g_soUnder); free(g_soOut); free(g_soUnderIdx); free(g_soHas);
+			g_soUnder = g_soOut = NULL; g_soUnderIdx = g_soHas = NULL;
+			return FALSE;
+		}
+	}
+	int W = 2 * w;
+	for (int r = 0; r < h; r++) {
+		int fy = y + r;
+		if (fy < 0 || fy >= GAME_H) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < w; c++) {
+			BYTE v = idx[r * w + c];
+			int fx = x + g_back->org + c;
+			if (fx < 0 || fx >= g_back->w || (v && row[fx] != v)) continue;
+			const BYTE *a0 = f->alpha + (2 * r) * W + 2 * c, *a1 = a0 + W;
+			BYTE al[4] = { a0[0], a0[1], a1[0], a1[1] };
+			if (!v && !(al[0] | al[1] | al[2] | al[3])) continue;
+			int p = fy * MAX_W + fx, q = fy * SOFT_W + (x + c - PANEL_X);
+			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
+			DWORD *u = g_soUnder + q * 4, *out = g_soOut + q * 4;
+			// the layer is not what was written here last: something else stamped it since (the plate)
+			if (!g_soHas[q] || o0[0] != out[0] || o0[1] != out[1] || o1[0] != out[2] || o1[1] != out[3]) {
+				g_soHas[q] = 0;
+				g_soUnderIdx[q] = g_sprValid[p] ? g_sprShadow[p] : 0;
+				u[0] = o0[0]; u[1] = o0[1]; u[2] = o1[0]; u[3] = o1[1];
+			}
+			BOOL under = g_soUnderIdx[q] && (v || g_soUnderIdx[q] == row[fx]);
+			if (!v && !under) continue; // an edge over something that is not the plate's HD: left as it is
+			const DWORD *h0 = hd + (2 * r) * W + 2 * c, *h1 = h0 + W;
+			const DWORD *c0 = f->col + (2 * r) * W + 2 * c, *c1 = c0 + W;
+			DWORD art[4] = { h0[0], h0[1], h1[0], h1[1] }, soft[4] = { c0[0], c0[1], c1[0], c1[1] }, res[4];
+			for (int k = 0; k < 4; k++) {
+				if (!under) { res[k] = art[k]; continue; } // no plate kept: as the plain stamp
+				int A = al[k];
+				DWORD s = soft[k], b = u[k];
+				res[k] = (((s >> 16 & 0xff) * A + (b >> 16 & 0xff) * (255 - A) + 127) / 255) << 16 |
+					(((s >> 8 & 0xff) * A + (b >> 8 & 0xff) * (255 - A) + 127) / 255) << 8 |
+					(((s & 0xff) * A + (b & 0xff) * (255 - A) + 127) / 255);
+			}
+			o0[0] = res[0]; o0[1] = res[1]; o1[0] = res[2]; o1[1] = res[3];
+			memcpy(out, res, 16);
+			g_soHas[q] = 1;
+			g_sprShadow[p] = v ? v : row[fx];
+			g_sprValid[p] = 1;
+			g_sprDirty[fy] = 1;
+		}
+	}
+	return TRUE;
+}
+
 // A set is let go: what was made from it too.
 static void gp_forget(const BYTE *data)
 {
@@ -2924,6 +3068,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		}
 		return;
 	}
+	if (soft_stamp(set, setName, data, index, idx, hd, w, h, x, y)) return; // the side panel's icons: soft edges
 	static int logged;
 	if (g_timing && logged < 60) {
 		int total = 0, hit = 0;
@@ -13894,7 +14039,7 @@ static void __cdecl h_cell_top(int mode)
 
 // FUN_0040a567 (the game's "place_sprite"): a frame copied whole, index 0 too, by FUN_004b432e, with no
 // clipping. The county map's side panel is drawn this way (misc_cty frames 54-59, 66, 91 and 92: the
-// plates, the slider's frame; also frames 0-6 below it), and none of the hooked blitters run for it, so
+// plates, the slider's frame; frames 0-6 are the battle screen's panel), and none of the hooked blitters run for it, so
 // it stayed 1x. Stamped as they are, at the frame's own x and y (no clipped part to step past).
 typedef void (__cdecl *place_sprite_t)(const BYTE *, int, int, int);
 static place_sprite_t o_place_sprite;

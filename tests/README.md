@@ -64,7 +64,7 @@ Set `L2HD_TOOLS` to the tools folder if llvm-mingw is not on PATH (as for `hd\bu
 | `t_hooks.c` | `install()` on a real Lords2.exe: every hook goes in (4:3 and widescreen); no NULL trampoline called |
 | `t_morefigures.c` | more figures in large battles (`MoreFigures`, off as shipped): the men per figure just below and above each limit, the exact count against the game's own group loop over made-up armies, mixed types, small armies, hired men, engines, garrisons, the 12 starting places; the damage tiers, the engines' men and the strength bar; nothing in multiplayer or switched off; a loaded battle; its hooks |
 | `t_battlespeed.c` | the battle speed keys: the steps run at 0.5x, 1x, 2x and 3x, off in multiplayer and outside battles, the keys and their typed character, back to 1x after a battle, the note and its drawing, the test driver's keys, the setting |
-| `t_panel.c` | the county map's side panel in HD: frames the game copies whole (its place_sprite) stamped where they landed, only on matching pixels, not index 0, not moved by the blitters' clip globals; the letters under them cleared; the zoomed-out map's pass only recorded |
+| `t_panel.c` | the county map's side panel in HD: frames the game copies whole (its place_sprite) stamped where they landed, only on matching pixels, not index 0, not moved by the blitters' clip globals; the letters under them cleared; the zoomed-out map's pass only recorded; the panel's icons with soft edges over the plate's HD, the same when stamped again, only on the county map's panel and only over the plate |
 
 ## How it works
 
