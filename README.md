@@ -289,6 +289,15 @@ Bugs of the original game are fixed in single player, each with its own switch u
   type (a type of 10 men or fewer is lost; hired troops stay whole) and lives on with 50 men or more;
   a siege is lifted. Raised peasants and castle garrisons can't withdraw: Retreat is Autocalc for
   them. Found by the open-lords2 project (B76)
+- **Screens and sounds** (`ScreenSoundFixes`), in multiplayer too, as they change only what you see and hear.
+  Found by the open-lords2 project:
+  - a won battle plays its fanfare: the game ships `Ff_win.wav` but only ever played the defeat one
+  - typing a name over a default replaces it ("Ed" over "Player1" gave "Edayer1")
+  - No on "Cannot garrison castle" closes the box (it stayed up over the map)
+  - a county without a castle says "Barracks for 0 troops", not 2500
+  - the levy slider shows the share of men really taken (it showed the share asked for when the county's
+    happiness allowed less)
+  - the music changes with the county you take that crosses into a new share of the land (it changed one county late)
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few

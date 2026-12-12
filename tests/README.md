@@ -66,6 +66,7 @@ Set `L2HD_TOOLS` to the tools folder if llvm-mingw is not on PATH (as for `hd\bu
 | `t_town.c` | the Town Center's peasants in front of its animations (`TownPeasantsOnTop`): their places read from the game's tables, drawn again only inside the rectangle an animation just drew (the frame and the HD layer), in the game's order, nothing else touched, off as the original |
 | `t_retreat.c` | leaving a battle early (`RetreatFix`, off as shipped): off, multiplayer and other callers get the game's own; Autocalc writes the battle back (and the siege's damage) before the game's autocalc; Surrender hands the castle to the attacker (as at its flag); Retreat ends the battle as the game's own retreat (the winner, the result, back to the campaign) as attacker and defender, in a custom battle too; raised peasants and garrisons get Autocalc; its hook |
 | `t_battlespeed.c` | the battle speed keys: the steps run at 0.5x, 1x, 2x and 3x, off in multiplayer and outside battles, the keys and their typed character, back to 1x after a battle, the note and its drawing, the test driver's keys, the setting |
+| `t_screenfix.c` | the screen and sound fixes (`ScreenSoundFixes`): the won battle's fanfare, typing over a field's default, No on "Cannot garrison castle", a castle-less county's barracks, the levy slider against the game's own percent loop, the music counting the county taken; their six sites in the game's exe |
 
 ## How it works
 

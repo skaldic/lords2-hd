@@ -13111,6 +13111,7 @@ static BOOL g_letters = TRUE;
 static char g_letterLast[4][200]; // the letter last put into each field
 typedef void (__cdecl *edit_text_t)(char *, int, int, int);
 static edit_text_t o_edit_text;
+static void sf_edit_begun(const char *text, int max, int width, int mode);   // (the screen fixes, B79)
 static void __cdecl h_edit_text(char *text, int max, int a, int b)
 {
 	static const DWORD field[4] = { 0x0053f2b8, 0x0053f380, 0x0053f448, 0x0053f510 };
@@ -13135,6 +13136,7 @@ static void __cdecl h_edit_text(char *text, int max, int a, int b)
 		break;
 	}
 	o_edit_text(text, max, a, b);
+	sf_edit_begun(text, max, a, b);
 }
 
 // The army panel: while one of the player's armies is selected (screen 16) a narrow scroll stands
@@ -23389,9 +23391,204 @@ static void mf_install(void)
 	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
 }
 
+// Screen and sound fixes ([Game] ScreenSoundFixes=1, the default): original-game slips that only change what this
+// player sees or hears, never a rule, so they stay on in multiplayer too. Numbers from open-lords2's docs/bugs.md,
+// each read in our decompilation first:
+// - B62: a won battle has a fanfare. FUN_004ab383 (after a battle) plays ff_lose.wav to the loser's lord when he is
+//   this player, in both of its branches (the winner, DAT_0057c924, is army A DAT_00568210 or B DAT_00568218), and
+//   nothing to the winner: Ff_win.wav ships with the game and is never named in the exe. It now plays to this player
+//   when his army won, at the same point.
+// - B79: typing over a field's default replaces it. FUN_00402009 begins a field (the caret at 0) and FUN_00401d26
+//   puts a typed character; in the game's default overwrite mode (DAT_005c9280 = 0, only Insert changes it) "Ed"
+//   over "Player1" gave "Edayer1". The first character typed at the start of a field still holding the text it began
+//   with now starts it empty, as a selected default does elsewhere. After End, an arrow key, Delete or Insert the
+//   game's own editing goes on.
+// - B94: No on "Cannot garrison castle" closes the box. FUN_004376bb serves both thumbs but closes the message
+//   (FUN_00476768) only on Yes; on No it went back to the map with the scroll still up. Its siblings close first.
+// - B105: a county without a castle says "Barracks for 0 troops". FUN_0041dedb (the county scroll's castle page, a
+//   castle site's panel) and FUN_0041da2f (the castle's own panel, which writes the same lines itself) read the
+//   barracks from DAT_004d8a0c + kind * 4, right for kinds 1-5 (DAT_004d8a10 on); for kind 0 they read the word before
+//   the table (2500). For the length of those drawings the word reads 0. (The tax line reads 0 for kind 0 already.)
+// - B13: the levy slider shows what was taken. FUN_00435ebc lowers the percent until the county's happiness allows
+//   it and takes those men, but left the slider (DAT_0056d65c) at the percent asked for. It now shows the one used.
+// - B293: the music follows the county just taken. FUN_004a72fe recounts the realm (FUN_0049d1e0) before the county
+//   changes hands, so the campaign music it starts (FUN_00499aca, by the share of the land, +0x60 of the lord's
+//   record) used the share without that county and changed one county late. For that call only the share counts it;
+//   the stored share (the AI and the letter read it) is left as the game has it until its next recount.
+// Not done: B80 (End within 2.5 s of confirming a save cancels it): in this exe the confirm (DAT_005cd41c) is taken by
+// FUN_004ad9f0 on the next frame and End doesn't touch the save's countdown (DAT_0057d3c4), see the test notes.
+#define SF_WINNER     (*(int *)0x0057c924)
+#define SF_ARMY_A     (*(int *)0x00568210)
+#define SF_ARMY_B     (*(int *)0x00568218)
+#define SF_ARMY_LORD(a) ((int)*(signed char *)(0x0052f0b0 + (a) * 0x1a4))
+#define SF_ME         (*(int *)0x0057c8cc)
+#define SF_EDIT_BUF   ((char *)0x005cd550)
+#define SF_EDIT_CARET (*(int *)0x005bb4a8)
+#define SF_EDIT_INSERT (*(BYTE *)0x005c9280)
+#define SF_EDIT_ON    (*(int *)0x005aeb78)
+#define SF_HOTSPOT    (*(int *)0x0059154c)   // the box's button clicked: 0 = No
+#define SF_CASTLE_KIND(c) (*(BYTE *)(0x0053fb70 + (c) * 0x300))
+#define SF_BARRACKS0  (*(DWORD *)0x004d8a0c) // the word the castle block reads as kind 0's barracks
+#define SF_LEVY_PCT   (*(int *)0x0056d65c)   // the levy slider
+#define SF_HAPPY(c)   (*(signed char *)(0x0053f9bc + (c) * 0x300))
+#define SF_LEVY_COST(p) (((const int *)0x004d8778)[p])
+#define SF_COUNTY_COST(c) (*(int *)(0x0053fca4 + (c) * 0x300))
+#define SF_LORD_COUNT(l) (*(BYTE *)(0x0057bf29 + (l) * 0x160))
+#define SF_LORD_SHARE(l) (*(BYTE *)(0x0057bf60 + (l) * 0x160))
+#define SF_COUNTIES   (*(int *)0x0056d5dc)
+#define SF_MUSIC_CALL 0x004a73cf             // FUN_004a72fe's call of FUN_00499aca
+static BOOL g_screenFixes = TRUE;
+static void (__cdecl *g_sfPlay)(const char *, int, int) = (void (__cdecl *)(const char *, int, int))0x00427990;
+static void (__cdecl *g_sfMsgClose)(void) = (void (__cdecl *)(void))0x00476768;
+static int (__cdecl *g_sfPercent)(int, int) = (int (__cdecl *)(int, int))0x00404dc1;
+static void (__cdecl *g_sfMusic)(void) = (void (__cdecl *)(void))0x00499aca;
+static void (__cdecl *o_sf_battle_end)(int);
+static void (__cdecl *o_sf_edit_put)(BYTE);
+static void (__cdecl *o_sf_garrison_box)(void);
+static void (__cdecl *o_sf_castle_block)(int, int, int, int);
+static void (__cdecl *o_sf_castle_panel)(void);
+static void (__cdecl *o_sf_levy)(int, int);
+
+static void __cdecl h_sf_battle_end(int resumed)
+{
+	if (g_screenFixes) {   // (FUN_004ab383 plays ff_lose.wav to the loser's lord first thing, as this does)
+		int w = SF_WINNER, a = SF_ARMY_A, b = SF_ARMY_B;
+		if ((w == a || w == b) && SF_ARMY_LORD(w) == SF_ME) {
+			logf_("screen fixes: victory fanfare (Ff_win.wav)");
+			g_sfPlay("Ff_win.wav", 0, 0);
+		}
+	}
+	o_sf_battle_end(resumed);
+}
+
+// B79: the field as FUN_00402009 began it
+static struct { BOOL fresh; char text[256]; } g_sfEdit;
+static void sf_edit_begun(const char *text, int max, int width, int mode)
+{
+	(void)max, (void)width, (void)mode;
+	// (not the four diplomatic letters, DAT_0053f2b8 to DAT_0053f510: their text is written to be edited, not a name)
+	BOOL letter = (DWORD)text >= 0x0053f2b8 && (DWORD)text < 0x0053f510 + 0xc8;
+	g_sfEdit.fresh = text && !letter && text[0] && strlen(text) < sizeof g_sfEdit.text;
+	if (g_sfEdit.fresh) lstrcpynA(g_sfEdit.text, text, sizeof g_sfEdit.text);
+}
+static void __cdecl h_sf_edit_put(BYTE c)
+{
+	// (the text is only cleared: its length, DAT_0058fe94, stays as long as it was until the screen's next frame counts
+	// it again, FUN_00401f49, so characters typed before then go in one after another as over the default)
+	if (g_screenFixes && g_sfEdit.fresh && SF_EDIT_ON && SF_EDIT_CARET == 0 && !SF_EDIT_INSERT && !strcmp(SF_EDIT_BUF, g_sfEdit.text)) {
+		memset(SF_EDIT_BUF, 0, strlen(g_sfEdit.text));
+		logf_("screen fixes: typed over the field's default \"%s\"", g_sfEdit.text);
+	}
+	g_sfEdit.fresh = FALSE;
+	o_sf_edit_put(c);
+}
+
+static void __cdecl h_sf_garrison_box(void)
+{
+	BOOL no = g_screenFixes && SF_HOTSPOT == 0;
+	o_sf_garrison_box();
+	if (no) {   // (after the game's handler: as No and then the scroll's close button)
+		g_sfMsgClose();
+		logf_("screen fixes: No closed the garrison box");
+	}
+}
+
+static void __cdecl h_sf_castle_block(int county, int x, int y, int row)
+{
+	if (!g_screenFixes || SF_CASTLE_KIND(county) != 0) { o_sf_castle_block(county, x, y, row); return; }
+	DWORD keep = SF_BARRACKS0;
+	SF_BARRACKS0 = 0;
+	o_sf_castle_block(county, x, y, row);
+	SF_BARRACKS0 = keep;
+}
+
+static void __cdecl h_sf_castle_panel(void)   // (its county: DAT_005681e0)
+{
+	int county = *(int *)0x005681e0;
+	if (!g_screenFixes || county < 1 || county > 60 || SF_CASTLE_KIND(county) != 0) { o_sf_castle_panel(); return; }
+	DWORD keep = SF_BARRACKS0;
+	SF_BARRACKS0 = 0;
+	o_sf_castle_panel();
+	SF_BARRACKS0 = keep;
+}
+
+// B13: the percent FUN_00435ebc settles on (its own loop), for the county's happiness
+static int sf_levy_settled(int county, int pct)
+{
+	if (SF_HAPPY(county) < 1) return 0;   // (the game takes nobody then)
+	for (; pct > 0; pct--) {
+		int cost = SF_LEVY_COST(pct) + SF_COUNTY_COST(county);
+		cost = cost > 100 ? 100 : cost < 0 ? 0 : cost;
+		if (SF_HAPPY(county) - cost >= 1) break;
+	}
+	return pct < 0 ? 0 : pct;
+}
+static void __cdecl h_sf_levy(int county, int pct)
+{
+	o_sf_levy(county, pct);
+	if (!g_screenFixes || pct != SF_LEVY_PCT || pct < 0 || pct > 100) return;
+	int used = sf_levy_settled(county, pct);
+	if (used != pct) {
+		static int last = -1;   // (once for each settled percent: the slider's arrows and drags call it often)
+		if (used != last) logf_("screen fixes: levy slider %d%% -> %d%% (what county %d gave)", pct, used, county);
+		last = used;
+		SF_LEVY_PCT = used;
+	}
+}
+
+// B293: in place of FUN_004a72fe's call of the campaign music
+static void __cdecl h_sf_music_taken(void)
+{
+	int me = SF_ME, n = SF_COUNTIES;
+	if (!g_screenFixes || me < 1 || me > 7 || n < 1) { g_sfMusic(); return; }   // (lords 1-6, 7 for the Bishop's)
+	BYTE keep = SF_LORD_SHARE(me), now = (BYTE)g_sfPercent(SF_LORD_COUNT(me), n);
+	if (now != keep) logf_("screen fixes: music by %d%% of the land (counting the county taken; the game's count said %d%%)", now, keep);
+	SF_LORD_SHARE(me) = now;
+	g_sfMusic();
+	SF_LORD_SHARE(me) = keep;
+}
+
+// FUN_00402009 begins a field: in widescreen install_wide's h_edit_text (the letters) hooks it and tells
+// sf_edit_begun; else this does (called after install_wide).
+static void (__cdecl *o_sf_edit_begin)(char *, int, int, int);
+static void __cdecl h_sf_edit_begin(char *text, int max, int width, int mode)
+{
+	o_sf_edit_begin(text, max, width, mode);
+	sf_edit_begun(text, max, width, mode);
+}
+static void sf_install_edit(void)
+{
+	static const BYTE kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,4
+	BOOL ok = o_edit_text || hook_code((BYTE *)0x00402009, kSub04, sizeof kSub04, h_sf_edit_begin, &o_sf_edit_begin);
+	logf_("screen fixes: fields begun %s", !ok ? "unknown (typing over a default as the game)" : o_edit_text ? "seen by the letters' hook" : "seen");
+}
+
+static void sf_install(void)
+{
+	g_screenFixes = GetPrivateProfileIntA("Game", "ScreenSoundFixes", 1, g_iniPath) != 0;
+	static const BYTE kSub10[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 }, kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
+		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
+	static const BYTE kMusicCall[5] = { 0xE8, 0xF6, 0x26, 0xFF, 0xFF };   // call 00499aca
+	BOOL ok[7];
+	ok[0] = hook_code((BYTE *)0x004ab383, kSub10, sizeof kSub10, h_sf_battle_end, &o_sf_battle_end);
+	ok[1] = hook_code((BYTE *)0x00401d26, kNoLocals, sizeof kNoLocals, h_sf_edit_put, &o_sf_edit_put);
+	ok[2] = hook_code((BYTE *)0x004376bb, kSub04, sizeof kSub04, h_sf_garrison_box, &o_sf_garrison_box);
+	ok[3] = hook_code((BYTE *)0x0041dedb, kSub04, sizeof kSub04, h_sf_castle_block, &o_sf_castle_block);
+	ok[6] = hook_code((BYTE *)0x0041da2f, kSub04, sizeof kSub04, h_sf_castle_panel, &o_sf_castle_panel);
+	ok[4] = hook_code((BYTE *)0x00435ebc, kNoLocals, sizeof kNoLocals, h_sf_levy, &o_sf_levy);
+	BYTE mine[5] = { 0xE8 };
+	*(DWORD *)(mine + 1) = (DWORD)h_sf_music_taken - (SF_MUSIC_CALL + 5);
+	ok[5] = !memcmp((const void *)SF_MUSIC_CALL, mine, 5) ||
+		(!memcmp((const void *)SF_MUSIC_CALL, kMusicCall, 5) && code_put(SF_MUSIC_CALL, mine, 5));
+	if (!ok[5]) logf_("not hooked: unexpected code at %08x (screen fixes: music)", SF_MUSIC_CALL);
+	logf_("screen and sound fixes %s (fanfare %d, typing %d, garrison box %d, barracks %d, levy %d, music %d)",
+		g_screenFixes ? "on" : "off", ok[0], ok[1], ok[2], ok[3] && ok[6], ok[4], ok[5]);
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
+	sf_install();
 	if (g_mpLogs) CloseHandle(CreateThread(NULL, 0, sync_log_thread, NULL, 0, NULL));
 	g_fixSiegeGarrison = GetPrivateProfileIntA("Game", "SiegeGarrisonFix", 1, g_iniPath) != 0;
 	static const BYTE kEnterPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C }; // push ebp; mov ebp,esp; sub esp,0Ch
@@ -23768,6 +23965,7 @@ static void install(void)
 	hook_code((BYTE *)0x0040da1e, kRedrawPrologue, sizeof kRedrawPrologue, h_qty_buttons, &o_qty_buttons);
 	menu_bar_install(); // (before install_wide: its title moves use the new table)
 	install_wide();
+	sf_install_edit();   // (after install_wide, which may hook the same function)
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
 }
