@@ -18136,6 +18136,125 @@ static void __cdecl h_idle(void)
 	mua_advance(me);
 }
 
+// ---- Leaving a battle early ([Game] RetreatFix=1; 0, the default, is the game's own). Single player only -------------
+// open-lords2 B76. The battle screen's Retreat (FUN_0043ba29; Surrender instead when you hold the besieged castle: its
+// "yes" FUN_0043baf9 sets DAT_005653f4 = 2, Retreat's FUN_0043bb68 sets 1, both then FUN_0043bbd7) and Autocalc
+// (FUN_0043bd67, its "yes" FUN_0043bdcd) all call FUN_0043be65 in single player: the autocalc FUN_004aad07, then back to
+// the campaign. That autocalc reads the armies' records (+0x16c the 7 types, +0x197 hired men), which nothing writes
+// during a battle: every man killed so far stands again, a siege's wall damage is never recorded (FUN_004784ca runs only
+// at a battle's own end, FUN_004782c5), and Retreat is one more autocalc (the army can be wiped out). In multiplayer
+// Autocalc writes the battle back first (FUN_0047f474), as the battle's own end does. With the switch on:
+// - Autocalc: the siege's damage is recorded (FUN_004784ca, campaign only), the men still standing written back
+//   (FUN_0047f474), then the game's own FUN_0043be65: the autocalc of those men.
+// - Surrender (you hold the besieged castle): the same two, then the castle is handed over: the battle ends as when an
+//   attacker reaches the castle's flag (DAT_00553f3c, set by FUN_00490a44 at the flag cell; FUN_00477dfc then makes the
+//   attacker the winner): FUN_004ab383 gives the county and its castle to the attacker (FUN_004a72fe) and the garrison is
+//   lost (FUN_004aa039), as when the castle is taken by assault (the user's choice, 2026-12-06: hand it over).
+// - Retreat: the same two, then the battle ends as when a computer army retreats (DAT_0056d5c8, raised only by
+//   FUN_0048d9ce): the other side wins, FUN_004ab383 halves each of your types (FUN_004ad8cc: a type of 10 or fewer is
+//   lost, hired men stay) and keeps the army if 50 or more men are left (else message 0x120 and it is gone); a besieging
+//   army lifts its siege (the game's rule kept: the user's choice, 2026-12-06). That is FUN_0043be65's tail without its
+//   autocalc (which clears DAT_0056d5c8 and the loser's men).
+//   A county's raised peasants (+0x167 = 1) and a castle's garrison (+0x198) don't withdraw: for them Retreat is Autocalc.
+// Its hook on FUN_0043be65 goes in only with the switch on (or [Debug] BattleLog, to log the armies); it tells the buttons apart by where it was called from
+// (FUN_0043bdcd's call returns to 0x0043be60, FUN_0043bbd7's to 0x0043bbe2). The multiplayer callers (the messages
+// FUN_00444c66, FUN_00444cb5, FUN_00448027) and a multiplayer game always get the game's own.
+#define GU_RET_AUTOCALC ((const void *)0x0043be60)
+#define GU_RET_RETREAT  ((const void *)0x0043bbe2)
+#define GU_ATT          (*(int *)0x00568210)   // the battle's two armies (map objects)
+#define GU_DEF          (*(int *)0x00568218)
+#define GU_REC(a, off)  ((BYTE *)0x0052f0b0 + (a) * 0x1a4 + (off))
+enum { GU_GAME, GU_AUTOCALC, GU_SURRENDER, GU_RETREAT, GU_RETREAT_AUTOCALC };
+static const char *const kGuKind[] = { "the game's own", "autocalc", "surrender: the castle handed over", "retreat", "retreat (can't withdraw: autocalc)" };
+static BOOL g_fixRetreat;
+typedef void (__cdecl *gu_void_t)(void);
+static gu_void_t o_give_up;   // FUN_0043be65
+// the game's functions it calls (the tests put stand-ins here)
+static void (__cdecl *gp_castle_damage)(void) = (void *)0x004784ca;   // the siege's damage into the county's record
+static void (__cdecl *gp_write_back)(void) = (void *)0x0047f474;      // the battle's men into the two armies' records
+static void (__cdecl *gp_outcome)(int) = (void *)0x004ab383;          // the battle's result on the campaign
+static void (__cdecl *gp_to_campaign)(void) = (void *)0x004788c6;     // back to the county map
+static void (__cdecl *gp_custom_score)(void) = (void *)0x0042c64f;    // a custom battle's result screen
+static int gu_mine(void)   // the player's army in this battle, 0 if neither
+{
+	int me = *(int *)0x0057c8cc;
+	if (GU_ATT > 0 && GU_ATT < 0x97 && *(signed char *)GU_REC(GU_ATT, 0) == me) return GU_ATT;
+	if (GU_DEF > 0 && GU_DEF < 0x97 && *(signed char *)GU_REC(GU_DEF, 0) == me) return GU_DEF;
+	return 0;
+}
+// What a call of FUN_0043be65 from ret does
+static int gu_kind(const void *ret)
+{
+	if (!fix_on(g_fixRetreat) || *(int *)0x0057c8fc != 2) return GU_GAME;
+	if (ret == GU_RET_AUTOCALC) return GU_AUTOCALC;
+	if (ret != GU_RET_RETREAT) return GU_GAME;
+	int flag = *(int *)0x005653f4;
+	if (flag == 2) return gu_mine() == GU_DEF ? GU_SURRENDER : GU_AUTOCALC;   // (the box is only offered to the castle's holder)
+	if (flag != 1) return GU_GAME;
+	int a = gu_mine();
+	if (!a || *GU_REC(a, 0x167) == 1 || *GU_REC(a, 0x198)) return GU_RETREAT_AUTOCALC;
+	return GU_RETREAT;
+}
+static void gu_log_armies(const char *when)
+{
+	char s[2][96];
+	for (int k = 0; k < 2; k++) {
+		int a = k ? GU_DEF : GU_ATT;
+		if (a <= 0 || a >= 0x97) { snprintf(s[k], sizeof s[k], "-"); continue; }
+		const short *t = (const short *)GU_REC(a, 0x16c);
+		snprintf(s[k], sizeof s[k], "army %d of %d: %d men (%d %d %d %d %d %d %d, hired %d)", a, *(signed char *)GU_REC(a, 0),
+			*(int *)GU_REC(a, 0x168), t[0], t[1], t[2], t[3], t[4], t[5], t[6], *GU_REC(a, 0x197));
+	}
+	logf_("leaving the battle, %s: attacker %s; defender %s", when, s[0], s[1]);
+}
+static void gu_run(const void *ret)
+{
+	if (!o_give_up) return;   // (its hook goes in with the switch)
+	int kind = gu_kind(ret);
+	BOOL custom = *(int *)0x0057a0f0 != 0;
+	BOOL logged = *(int *)0x0057c8fc == 2 && !*(int *)0x00553030 && (ret == GU_RET_AUTOCALC || ret == GU_RET_RETREAT);
+	if (logged) {
+		logf_("leaving the battle early (%s, button %s): %s", custom ? "custom battle" : "campaign",
+			ret == GU_RET_AUTOCALC ? "Autocalc" : *(int *)0x005653f4 == 2 ? "Surrender" : "Retreat", kGuKind[kind]);
+		gu_log_armies("before");
+	}
+	if (kind == GU_GAME) { o_give_up(); if (logged) gu_log_armies("after"); return; }
+	if (!custom) gp_castle_damage();
+	gp_write_back();
+	gu_log_armies("written back");
+	if (kind != GU_RETREAT && kind != GU_SURRENDER) { o_give_up(); gu_log_armies("after"); return; }
+	int won;
+	if (kind == GU_RETREAT) {
+		won = gu_mine() == GU_ATT ? GU_DEF : GU_ATT;
+		*(int *)0x0056d5c8 = 1;                              // a retreat (as FUN_0048d9ce): by the player's lord
+		*(int *)0x005656f8 = *(int *)0x0057c8cc;
+	}
+	else {
+		won = GU_ATT;                                        // the castle taken (as the flag cell does)
+		*(int *)0x0056d5c8 = 0;
+		*(int *)0x00553f3c = 1;
+	}
+	*(int *)0x0057c924 = won;                                // and the winner (as FUN_00477dfc picks it then)
+	*(int *)0x005440cc = *(signed char *)GU_REC(won, 0);
+	if (!custom) {                                           // FUN_0043be65 after its autocalc
+		*(BYTE *)0x004eac50 = 0x13;
+		*(DWORD *)0x005689a0 = timeGetTime();
+		gp_outcome(1);
+		*(int *)0x00553c70 = GU_ATT;
+		*(int *)0x00553d20 = GU_DEF;
+		gp_to_campaign();
+	}
+	else {
+		*(BYTE *)0x004eac50 = 0x2e;
+		gp_custom_score();
+		*(int *)0x0057c8fc = 0;
+		*(int *)0x0052af94 = 2;
+	}
+	*(int *)0x0057d340 = 2;
+	gu_log_armies("after");
+}
+static void __cdecl h_give_up(void) { gu_run(__builtin_return_address(0)); }
+
 // FUN_00479e90(group, x, y, target, fire, formation) carries out an order. Called from your move/attack
 // command (FUN_0043c634) or a multiplayer order message (FUN_00448137) with no formation change, it now
 // ends Mop-Up for that group first, so the group obeys. The computer's own calls are left alone.
@@ -22993,8 +23112,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d RunInBackground=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_runBackground);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d RunInBackground=%d RetreatFix=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_runBackground, g_fixRetreat);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -23401,6 +23520,18 @@ static void install_game_fixes(void)
 		static const BYTE kMopUp[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
 		if (g_chaseHookFailed || !hook_code((BYTE *)0x0047a76d, kMopUp, sizeof kMopUp, h_mopup, &o_mopup)) g_fixMopUpArchers = FALSE;
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
+	}
+	g_fixRetreat = GetPrivateProfileIntA("Game", "RetreatFix", 0, g_iniPath) != 0;
+	if (g_fixRetreat || g_battleLog) {   // (off: no hook, the game's own Retreat, Surrender and Autocalc; [Debug] BattleLog:
+		// the hook goes in to log the armies, and with the switch off it only calls the game's own)
+		static const BYTE kGiveUp[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 },   // push ebp; mov ebp,esp; push ebx/esi/edi
+			kCallAutocalc[] = { 0xE8, 0x05, 0x00, 0x00, 0x00 }, kCallRetreat[] = { 0xE8, 0x83, 0x02, 0x00, 0x00 };   // the two callers' calls
+		BOOL in = FALSE;
+		if (memcmp((const void *)0x0043be5b, kCallAutocalc, 5) || memcmp((const void *)0x0043bbdd, kCallRetreat, 5))
+			logf_("not hooked: unexpected code at the Retreat and Autocalc calls");
+		else in = hook_code((BYTE *)0x0043be65, kGiveUp, sizeof kGiveUp, h_give_up, &o_give_up);
+		if (!in) g_fixRetreat = FALSE;
+		if (g_fixRetreat || !in) logf_("leaving a battle early keeps its losses %s", g_fixRetreat ? "on" : "failed");
 	}
 	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);
