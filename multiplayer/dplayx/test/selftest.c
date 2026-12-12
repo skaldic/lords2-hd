@@ -2193,7 +2193,7 @@ int main(int argc, char **argv)
         DWORD me45 = 0, a1 = 0, aw1 = 0, b1 = 0, bw1 = 0, hw1 = 0, b2 = 0, bw2 = 0, hw2 = 0, c1 = 0, cw1 = 0;
         int len = 0;
         SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
-        BYTE ib[128];
+        BYTE ib[200];   /* (the join INFO is 136 bytes since lobby.c) */
         if (!rset || !rget || !mset || !rwhy) result("T45 players with other mods play the original rules", 0, "LF_NetModsSet / LF_NetRulesWhy not exported");
         else {
             ((CLOSE)dp->vt[4])(dp);
