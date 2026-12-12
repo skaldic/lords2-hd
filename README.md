@@ -509,11 +509,12 @@ The Experimental tab holds work in progress; the battle ones work from the next 
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
 (the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
-neglected fields, the whole county darker and greyer, and smoke over a smouldering scar (Medium); struggling ones have
-dusty, weedy fields, and happy ones richer crops. Any county another lord's army stands in (yours included, in someone
-else's county) burns: the game's own fire on its town and a field (and a scar, Medium), their light on the land around
-and smoke rising, the county darker still. Only your own counties' happiness counts, so nothing hidden shows. Drawing
-only; the ground, colour, light and smoke need the AI map art, and the zoomed-out county map shows none of it; it needs the widescreen map (`Wide=1`).
+neglected fields, the whole county darker and greyer, and a field or two still burning; struggling ones have dusty,
+weedy fields, and happy ones richer crops. Any county another lord's army stands in (yours included, in someone else's
+county) is darker still, and up to six of its burnt fields burn (three on Light; on Medium a scar too): small fires
+that catch, burn a while and die down somewhere else on the charred ground. Towns don't burn, and there is no smoke.
+Only your own counties' happiness counts, so nothing hidden shows. Drawing only; the ground and colour need the AI map
+art, and the zoomed-out county map shows none of it; it needs the widescreen map (`Wide=1`).
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
