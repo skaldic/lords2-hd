@@ -289,7 +289,13 @@ TEST(county_looks_fires_on_charred_fields)
 	}
 	CL_OBJ(1, 0) = 2; CL_OBJ(1, 8) = 1; CL_OBJ(1, 0x10) = 1; *(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 200;   // an enemy army
 	cl_update(); cl_pick();
-	CHECK_EQ(t_cl_burning(fields, 9), 6);                // pillaged, Medium: six of them, picked from the whole map
+	CHECK_EQ(t_cl_burning(fields, 9), 0);                // pillaged but its happiness not red: charred, no fire
+	g_clFireN = 0;
+	for (int i = 0; i < 9; i++) cl_fire_spot(fields[i], 160, 200);
+	CHECK_EQ(g_clFireN, 0);
+	CL_C(1, 0x0c) = 10;                                     // pillaged and red (under 25): six fields burn on Medium
+	cl_update(); cl_pick();
+	CHECK_EQ(t_cl_burning(fields, 9), 6);                // picked from the whole map
 	DWORD worst = 0, best = 0xffffffff;                   // the lowest hashes burn
 	for (int i = 0; i < 9; i++) {
 		DWORD h = cl_hash(fields[i], 0, 9);
@@ -311,23 +317,13 @@ TEST(county_looks_fires_on_charred_fields)
 	cl_update(); cl_pick();
 	CHECK_EQ(t_cl_burning(fields, 9), 3);
 	g_countyLooks = 2;
-	*(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 0;          // the army gone, county 1 ruined: two fields still burn
-	CL_C(1, 0x0c) = 10;
-	cl_update(); cl_pick();
-	CHECK_EQ(t_cl_burning(fields, 9), 2);
-	g_clFireN = 0;
-	cl_fire_spot(town, 100, 200);
-	CHECK_EQ(g_clFireN, 0);
-	g_countyLooks = 1;                                      // ruined on Light: one
-	cl_update(); cl_pick();
-	CHECK_EQ(t_cl_burning(fields, 9), 1);
-	g_countyLooks = 2;
-	CL_C(1, 0x0c) = 60;                                     // happy again: nothing burns
+	*(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 0;          // the army gone, still red: ruined, no fire
 	cl_update(); cl_pick();
 	CHECK_EQ(t_cl_burning(fields, 9), 0);
 	g_clFireN = 0;
 	for (int i = 0; i < 9; i++) cl_fire_spot(fields[i], 160, 200);
 	CHECK_EQ(g_clFireN, 0);
+	CL_C(1, 0x0c) = 60;
 }
 
 TEST(county_looks_fire_pictures)   // a small pile: flame in the middle, nothing at the corners, warm colours

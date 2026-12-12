@@ -2131,10 +2131,10 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 //   to a county that isn't. Struggling: fields dusty and weedy. Thriving: richer crops. The scars follow a noise fixed
 //   to the map (cl_tex: a 1024-pixel texture that repeats), so they run across cells; which neighbours a cell has comes
 //   from the map's own table (cl_neighbours), not from what is on the screen, so nothing changes as the map scrolls.
-// - Charred ground burns: in a pillaged county up to six barren fields (Light three) and on Medium one scar, in a
-//   ruined one up to two (Light one), each with a few small piles of fire of our own that catch, burn a while and die
-//   down somewhere else on the dark ground (cl_flames, each frame). No smoke, no light on the land, and no fire on the
-//   towns. Water and snow keep their colours. With the map's AI art off there are only the fires.
+// - Charred ground burns only in a county both pillaged and with its happiness red (under 25: your own counties, the
+//   only ones whose happiness the game shows): up to six barren fields (Light three) and on Medium one scar, each with
+//   a few small piles of fire of our own that catch, burn a while and die down somewhere else on the dark ground
+//   (cl_flames, each frame). No smoke, no light on the land, and no fire on the towns. Water and snow keep their colours. With the map's AI art off there are only the fires.
 enum { CL_NORMAL, CL_THRIVING, CL_STRUGGLING, CL_RUINED, CL_LEVEL = 3, CL_PILLAGED = 4 };
 // a cell's ground: open land, barren or reclaiming field, fallow, wheat or meadow, town / mountain / castle (no scars)
 enum { CK_OPEN, CK_SCORCH, CK_FALLOW, CK_CROP, CK_PLAIN };
@@ -2144,12 +2144,12 @@ typedef struct {
 	float dark, field, dust;    // how dark a scar's heart, a barren field's scorch, a neglected field's dust
 	float embers;               // embers per 4x4 block of a scar's heart (pillaged; ruined a third)
 	float grade;                // the county's colour (pillaged; ruined 0.4 of it)
-	int fires_open, fires_field, fires_field_r;   // per county: scars on fire, barren fields on fire (pillaged; ruined)
+	int fires_open, fires_field;   // per burning county: scars on fire, barren fields on fire
 } cl_level;
 static const cl_level kClLevel[3] = {
 	{ 0 },
-	{ .17f, .12f, .65f, .55f, .6f, 0, .6f, 0, 3, 1 },          // light
-	{ .29f, .21f, .80f, .72f, .8f, .006f, .9f, 1, 6, 2 },   // medium
+	{ .17f, .12f, .65f, .55f, .6f, 0, .6f, 0, 3 },          // light
+	{ .29f, .21f, .80f, .72f, .8f, .006f, .9f, 1, 6 },   // medium
 };
 static const char *const kClName[3] = { "Off", "Light", "Medium" };
 #define CL_LV (&kClLevel[g_countyLooks >= 1 && g_countyLooks <= 2 ? g_countyLooks : 0])
@@ -2193,6 +2193,7 @@ static void cl_update(void)
 		if ((g_clLook[c] & CL_PILLAGED) && (g_clLook[c] & CL_LEVEL) == CL_THRIVING) g_clLook[c] &= ~CL_LEVEL;
 }
 static BOOL cl_charred(int look) { return (look & CL_LEVEL) == CL_RUINED || (look & CL_PILLAGED); }
+static BOOL cl_burns(int look) { return (look & CL_PILLAGED) && (look & CL_LEVEL) == CL_RUINED; }   // pillaged, and its happiness red (under 25; your own counties only)
 static int cl_gclass(int look) { return (look & CL_PILLAGED) ? 2 : (look & CL_LEVEL) == CL_RUINED ? 1 : 0; }
 static float cl_gstrength(int cls) { return cls == 2 ? CL_LV->grade : cls == 1 ? 0.4f * CL_LV->grade : 0; }
 
@@ -14481,8 +14482,8 @@ static int __cdecl h_pick_cell(int arg)
 // County looks: which cells burn (see cl_update). The ground pass notes the burning cells with where they are
 // (cl_fire_spot); cl_flames draws their fires over the picture.
 // Picked from the whole map, not from what is on the screen, so they stay where they are as the map scrolls: the
-// barren fields of each charred county with the lowest hashes, up to the level's count, and on Medium in a pillaged
-// county the cell whose scar noise at its centre is highest, if well over the line. Picked again when a county's look
+// barren fields of each burning county (cl_burns) with the lowest hashes, up to the level's count, and on Medium the
+// cell whose scar noise at its centre is highest, if well over the line. Picked again when a county's look
 // changes, and every 256 redraws (fields change with the seasons).
 static int g_clPickOpen[64];
 static BYTE g_clBurnField[0x8000];   // the barren fields on fire (cl_pick): a few in each charred county
@@ -14507,9 +14508,10 @@ static void cl_pick(void)
 			const BYTE *cell = (const BYTE *)0x00522f90 + rec;
 			int c = cell[7];
 			if (c <= 0 || c >= 64 || !cl_charred(g_clLook[c])) continue;
-			if ((cell[1] & 0x20) && cell[0] == 0) {   // a barren field: the county's lowest hashes burn
+			if ((cell[1] & 0x20) && cell[0] == 0) {   // a barren field: the burning county's lowest hashes burn
+				if (!cl_burns(g_clLook[c])) continue;
 				DWORD h = cl_hash(rec, 0, 9);
-				int cap = (g_clLook[c] & CL_PILLAGED) ? CL_LV->fires_field : CL_LV->fires_field_r;
+				int cap = CL_LV->fires_field;
 				if (cap > CL_BURN_MAX) cap = CL_BURN_MAX;
 				if (bn[c] < cap || (cap > 0 && h < bh[c][cap - 1])) {
 					int k = bn[c] < cap ? bn[c]++ : cap - 1;
@@ -14519,7 +14521,7 @@ static void cl_pick(void)
 				continue;
 			}
 			int key = cl_key(rec);
-			if (!tex || !cl_scarred(key)) continue;
+			if (!tex || !cl_scarred(key) || !cl_burns(g_clLook[c])) continue;
 			int nb = cl_neighbours(rec, key, col, row), wx = col * 60 - 30 * ((row - first) & 1), wy = row * 15;
 			float n = cl_scar_n(2 * wx + TILE_W, 2 * wy + TILE_H, 0.5f, 0.5f, nb);
 			if (n > bestN[c]) bestN[c] = n, g_clPickOpen[c] = n > cl_thr((g_clLook[c] & CL_PILLAGED) ? CL_LV->cover_p : CL_LV->cover_r) + 0.05f ? rec : 0;
@@ -14543,11 +14545,9 @@ static void cl_fire_spot(int rec, int x, int y)
 	if (c <= 0 || c >= 64) return;
 	int look = g_clLook[c];
 	const cl_level *lv = CL_LV;
-	if (look & CL_PILLAGED) {
-		if (g_clBurnField[rec]) kind = CS_FIELD;   // (no fire on the town: only on charred ground)
-		else if (rec == g_clPickOpen[c] && cl_spots_of(c, CS_OPEN) < lv->fires_open) kind = CS_OPEN;
-	}
-	else if ((look & CL_LEVEL) == CL_RUINED && g_clBurnField[rec]) kind = CS_FIELD;   // a ruined county: a few fields still burn
+	if (!cl_burns(look)) return;   // only a pillaged county with its happiness red; never its town
+	if (g_clBurnField[rec]) kind = CS_FIELD;
+	else if (rec == g_clPickOpen[c] && cl_spots_of(c, CS_OPEN) < lv->fires_open) kind = CS_OPEN;
 	if (kind < 0) return;
 	g_clFire[g_clFireN].x = x; g_clFire[g_clFireN].y = y; g_clFire[g_clFireN].rec = rec; g_clFire[g_clFireN].kind = kind;
 	g_clFireN++;
