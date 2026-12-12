@@ -59,6 +59,21 @@ static int t_count_lines(const char *log, const char *what)   // prints them
 	return k;
 }
 
+/* The last install's trampolines (make_trampoline: a VirtualAlloc each, 64 KB of address space): freed before the
+ * next install, or a run of a few hundred installs fills the 32-bit test process (malloc of the exe then fails, a
+ * "not the game's exe" skip, or a trampoline does, a hook "failed"). Only an allocation's own executable base. */
+static void t_free_tramps(void)
+{
+	for (int i = 0; i < (int)(sizeof t_tramps / sizeof *t_tramps); i++) {
+		if (!strcmp(t_tramps[i].name, "o_setup_call")) continue;
+		for (int k = 0; k < t_tramps[i].n; k++) {
+			void *p = t_tramps[i].p[k];
+			MEMORY_BASIC_INFORMATION m;
+			if (p && VirtualQuery(p, &m, sizeof m) == sizeof m && m.AllocationBase == p && m.Type == MEM_PRIVATE &&
+				m.State == MEM_COMMIT && m.Protect == PAGE_EXECUTE_READWRITE) VirtualFree(p, 0, MEM_RELEASE);
+		}
+	}
+}
 /* The patch's start-up on the copied exe with Wide=wide; the log lines it wrote. NULL: no exe (skipped). */
 static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 {
@@ -67,6 +82,7 @@ static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 	snprintf(ini, sizeof ini, "[Display]\r\nWide=%d\r\nBattleZoom=1\r\n[Multiplayer]\r\nMpLogs=0\r\n[Debug]\r\nRemote=0\r\n%s", wide, debug);
 	t_write("lords2hd.ini", ini, strlen(ini));
 	read_settings();
+	t_free_tramps();
 	for (int i = 0; i < (int)(sizeof t_tramps / sizeof *t_tramps); i++)
 		if (strcmp(t_tramps[i].name, "o_setup_call")) memset(t_tramps[i].p, 0, t_tramps[i].n * sizeof(void *));
 	g_chaseHookFailed = FALSE; g_dmapOn = FALSE;
