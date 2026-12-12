@@ -5,7 +5,7 @@ modern widescreen monitor, shows the game's art and videos at double detail, and
 play. You need your own copy of the game; the patch changes none of its files.
 
 Current version: **1.10.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/download/v1.9.0/lords2hd-1.9.0.mp4) ·
+[Watch what's new in 1.10.0](https://github.com/skaldic/lords2-hd/releases/download/v1.10.0/lords2hd-1.10.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
