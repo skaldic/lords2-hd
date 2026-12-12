@@ -7,3 +7,7 @@ LF_NetLogSession @9
 LF_NetClock @10
 LF_NetRulesSet @11
 LF_NetRulesGet @12
+LF_NetLobbyGet @13
+LF_NetVersionSet @14
+LF_NetModsSet @15
+LF_NetRulesWhy @16

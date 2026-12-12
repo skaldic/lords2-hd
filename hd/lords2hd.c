@@ -77,6 +77,20 @@ static int g_abFlatN;
 static BOOL ab_mouse(UINT msg, int px, int py, int pw);
 static BOOL ab_client_p(int x, int y, int *px, int *py, int *pw);
 static BOOL ab_game_p(int gx, int gy, int *px, int *py, int *pw);
+// [Display] CountyOverlay, CountyHover, CountyLedger: the county map's information views (co_*, by the More figures part)
+#define CO_VIEWS 5   // the overlay: 0 off, 1 happiness, 2 food, 3 people, 4 garrison
+static int g_coView;
+static BOOL g_coHover, g_coKeys;
+static const char *const kCoViewName[CO_VIEWS] = { "Off", "Happiness", "Food", "People", "Garrison" };
+static void co_redraw_begin(void);
+static void co_redraw_end(void);
+static void co_cell(int x, int y);
+static void co_cz_begin(int buf, int w, int h);
+static void co_publish(int y0, int y1);
+static void co_tint(int sx, int sw, int czBuf);
+static void co_boxes(int sx, int sw);
+static BOOL co_key(UINT msg, WPARAM wp);
+static BOOL co_mouse(UINT msg, int gx, int gy);
 // ---------------------------------------------------------------------------------------------
 // Forwarding to the real ddraw.dll
 
@@ -170,6 +184,23 @@ static BOOL g_armyPanel; // [Display] ArmyPanel: the selected army's scroll (arm
 static BOOL g_resounded; // [Display] Resounded: the restored voices (Lords2Resounded) instead of the game's (h_mmioOpenA)
 static BOOL g_cycleOn;   // [Display] CycleKeys: , and . cycle counties and armies (cycle_key)
 static BOOL g_qtyOn = TRUE;   // [Display] QuantityKeys: typed numbers and Shift/Ctrl clicks on the game's quantity arrows (qty_key)
+// Campaign alerts ([Game] AlertGoTo, AlertHistory, AlertEnemy, AlertFood, AlertPause, InvasionTipFix; all off by
+// default): "go there" on the game's letters, a message history, two new warnings, the lost invasion tip (B101) and an
+// optional auto-pause. The code is with the alerts_* functions, after cycle_key.
+static BOOL g_alGoTo, g_alHist, g_alEnemy, g_alFood, g_alPause, g_alTipFix;
+static void alerts_frame(void);                      // after each game frame (h_game_frame)
+static BOOL alerts_hold_steps(void);                 // auto-pause: no logic steps (h_logic_steps)
+static BOOL alerts_key(UINT msg, WPARAM vk);         // G, H, Esc and their characters (window_proc)
+static BOOL alerts_mouse(UINT msg, int gx, int gy);  // clicks on the label, the banner, the history (game coordinates)
+static void alerts_letter_drawn(void);               // the "go there" label on the letter just drawn (draw_msg)
+static int alerts_overlay(void);                     // what the presenter draws: 0 nothing, 1 the banner, 2 the history
+static BOOL dif_help_on(void);                       // the new game's Difficulty list is open: what each level does (dif_help_draw)
+static void dif_help_draw(HDC dc, int vw, int vh);
+static void alerts_overlay_draw(HDC dc, int vw, int vh);
+static LRESULT alerts_remote(WPARAM wp, LPARAM lp);  // testing (remote message 58)
+static BOOL g_menuHist;                              // the F10 scroll shows the message history (H) instead of settings
+static void al_hist_draw(int x0, int y0, int w, int h);   // its lines on the scroll (menu_scroll_draw)
+static BOOL al_hist_click(int gx, int gy);           // a click on it: TRUE when on the scroll (menu_click)
 static void qty_fields_draw(DWORD *px, int pw, int dx);
 static BOOL qty_key(int vk, BOOL shift, BOOL ctrl);
 static BOOL qty_blink_due(DWORD now);
@@ -202,12 +233,20 @@ static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing ov
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
+// The AI map art off (HDTiles=0) with the shore waves or the seasons on, at the start: of the map's tiles only the county's
+// ground (base1*) is loaded, for where the coast's foam goes, and the map keeps its original pixels under the foam
+// (tile_overlay); of the HD sprites only the Town Center's seasonal art (sprite_set_bind). A restart applies a change.
+static BOOL g_artLite;
 static BOOL g_tcOnTop = TRUE; // [Display] TownPeasantsOnTop: the Town Center's peasants stay in front of its animations (h_tc_tick)
+static int g_countyLooks;     // [Experimental] CountyLooks: 0 off, 1 light, 2 medium: ruined and thriving counties look it on the county map (cl_update)
+static BOOL g_clNoWide;       // no widened map redraw hook (Wide=0): county looks stay off, whatever the setting (set after install_wide)
 static BOOL g_softShadows;    // [Display] SoftShadows: battle troops' shadows darken the ground instead of being black (shade_px)
 static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers this season (to test seasonal art in custom battles)
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
                                 // 1 up to 2x (the game's normal size), 2 up to 4x
+static BOOL g_difHelp = TRUE;    // [Display] DifficultyHelp: the new game's Difficulty list shows what each level does (dif_help_draw)
 static BOOL g_countyZoom = TRUE; // [Display] CountyZoom: the wheel shows the county map zoomed out (cz_draw)
+static BOOL g_czMiddle = TRUE;   // [Display] CountyZoomMiddle: the wheel stops at the middle level (CZ_MIDDLE) on its way
 static BOOL g_czCheckAll;       // [Debug] CountyZoomCheck: after every zoomed-out draw, the game's memory checked unchanged
 static BOOL g_perfLogOn;       // [Debug] PerfLog: every picture's timings to lords2hd-perf.csv
 static volatile LONG g_menuOpen; // the settings panel (F10) is up
@@ -272,6 +311,12 @@ static void read_settings(void)
 	g_wasdOn = GetPrivateProfileIntA("Display", "WASD", 1, g_iniPath) != 0;
 	g_letters = GetPrivateProfileIntA("Display", "Letters", 1, g_iniPath) != 0;
 	g_cycleOn = GetPrivateProfileIntA("Display", "CycleKeys", 1, g_iniPath) != 0;
+	g_alGoTo = GetPrivateProfileIntA("Game", "AlertGoTo", 0, g_iniPath) != 0;
+	g_alHist = GetPrivateProfileIntA("Game", "AlertHistory", 0, g_iniPath) != 0;
+	g_alEnemy = GetPrivateProfileIntA("Game", "AlertEnemy", 0, g_iniPath) != 0;
+	g_alFood = GetPrivateProfileIntA("Game", "AlertFood", 0, g_iniPath) != 0;
+	g_alPause = GetPrivateProfileIntA("Game", "AlertPause", 0, g_iniPath) != 0;
+	g_alTipFix = GetPrivateProfileIntA("Game", "InvasionTipFix", 0, g_iniPath) != 0;
 	g_qtyOn = GetPrivateProfileIntA("Display", "QuantityKeys", 1, g_iniPath) != 0;
 	g_arrowsOn = GetPrivateProfileIntA("Display", "ArrowKeys", 1, g_iniPath) != 0;
 	g_armyPanel = GetPrivateProfileIntA("Display", "ArmyPanel", 1, g_iniPath) != 0;
@@ -299,9 +344,17 @@ static void read_settings(void)
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
+	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
+	g_difHelp = GetPrivateProfileIntA("Display", "DifficultyHelp", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
+	g_coView = GetPrivateProfileIntA("Display", "CountyOverlay", 0, g_iniPath);
+	if (g_coView < 0 || g_coView >= CO_VIEWS) g_coView = 0;
+	g_coHover = GetPrivateProfileIntA("Display", "CountyHover", 0, g_iniPath) != 0;
+	g_coKeys = GetPrivateProfileIntA("Display", "CountyLedger", 0, g_iniPath) != 0;
 	g_seasons = GetPrivateProfileIntA("Display", "Seasons", 1, g_iniPath) != 0;
+	g_artLite = !g_hdTiles && (g_shoreWaves || g_seasons);
 	g_tcOnTop = GetPrivateProfileIntA("Display", "TownPeasantsOnTop", 1, g_iniPath) != 0;
+	g_countyLooks = max(0, min(2, (int)GetPrivateProfileIntA("Experimental", "CountyLooks", 0, g_iniPath)));
 	g_softShadows = GetPrivateProfileIntA("Display", "SoftShadows", 0, g_iniPath) != 0;
 	g_testSeason = max(0, min(4, (int)GetPrivateProfileIntA("Debug", "TestSeason", 0, g_iniPath)));
 	g_perfLogOn = GetPrivateProfileIntA("Debug", "PerfLog", 0, g_iniPath) != 0;
@@ -1547,6 +1600,8 @@ static int room_col(int x, int y, int *art)
 	return g >= 0 && g < GAME_W ? g : -1;
 }
 
+#include "mods.h"   // the mods\ folder: mods_game_file, mods_hd_file (afopen, aexists, h_load_file, h_file_size)
+
 // ---- The art pack (lords2hd.pak) -----------------------------------------------------------------
 // The HD art and the restored voices ship as one file next to the game: a header (magic, count, index
 // offset, version), the files' bytes one after another, and an index of their names, offsets and
@@ -1594,6 +1649,10 @@ static const PAK_ENTRY *pak_find(const char *path)
 }
 static AFILE *afopen(const char *path)
 {
+	char modPath[MAX_PATH];
+	int mod = mods_hd_file(path, modPath, sizeof modPath);   // (a mod's art first; or none, under a mod's 1x picture)
+	if (mod < 0) return NULL;
+	if (mod > 0) path = modPath;
 	FILE *f = fopen(path, "rb");
 	const PAK_ENTRY *e = f ? NULL : pak_find(path);
 	if (!f && !e) return NULL;
@@ -1607,7 +1666,13 @@ static AFILE *afopen(const char *path)
 	}
 	return a;
 }
-static BOOL aexists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES || pak_find(path); }
+static BOOL aexists(const char *path)
+{
+	char modPath[MAX_PATH];
+	int mod = mods_hd_file(path, modPath, sizeof modPath);
+	if (mod) return mod > 0;
+	return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES || pak_find(path);
+}
 static size_t afread(void *buf, size_t sz, size_t n, AFILE *a)
 {
 	if (a->f) return fread(buf, sz, n, a->f);
@@ -1887,6 +1952,9 @@ static struct { const BYTE *buf; DWORD *px; BYTE *wave; int frames; char name[32
 static DWORD g_setSeq; // load order, for evicting the set used longest ago
 static DWORD *g_layer;
 static BYTE *g_layerShadow, *g_layerValid;
+static BYTE *g_clFx, *g_clFxS;   // county looks: the county's colour under each map pixel (see cl_overlay)
+static BOOL g_clMapDraw;         // the map itself is being drawn (h_redraw_map, h_top_layer): its sprites are marked 3 in
+                                 // g_sprValid, so county looks put the county's colour on them and not on windows
 // Shore waves: each 2x ground pixel's distance to the shore (0 = not water near a shore).
 #define WAVE_BAND 14
 static BYTE *g_waveD;
@@ -1908,6 +1976,12 @@ static PALETTEENTRY g_sprPal[256]; // the palette when sprites were last stamped
 #define GAME_PAL ((const BYTE *)0x004ea1b0)
 static BOOL g_ownScroll; // the settings scroll is being drawn: its HD art is stamped whatever the palette
 static BYTE *g_txt, *g_txtShadow, *g_txtValid;     // the sharp letters' layer (text_overlay)
+static BYTE *g_txtBg, *volatile g_txtBgS;          // ... the colour each letter pixel was drawn over (text_overlay's soft edges)
+// Which HD layers the frame being composed shows (set by screen_sprites and tile_overlay, used and cleared
+// by text_overlay): what is under a letter is taken from them, as they would have shown it.
+static int g_ovlSpr;     // 1 the sprite layer (screen_sprites), 2 the same where g_tlOk (tile_overlay)
+static BOOL g_ovlTl;     // the map's tile layer, where g_tlOk
+static BYTE g_tlOk[256]; // the colours tile_overlay found unchanged
 static BYTE *volatile g_txtS, *volatile g_txtShadowS, *volatile g_txtValidS;  // ... as of the frame on screen (volatile: g_txtS is read first, set last)
 static int g_txtW, g_txtH; // the size all of them were made for (the back buffer's then)
 static BYTE g_tilePal[768];
@@ -2043,9 +2117,10 @@ static void tiles_forget_buffer(const void *buffer)
 	for (int i = 0; i < MAX_TILE_SETS; i++) if (g_tileSets[i].buf == buffer) { g_tileSets[i].buf = NULL; g_layerGen++; }
 }
 
+static void cl_forget(void);
 static void tiles_loaded(const char *name, void *buffer, int size)
 {
-	if (!g_hdTiles || !buffer || size < 8) return;
+	if ((!g_hdTiles && !g_artLite) || !buffer || size < 8) return;
 	char base[32], path[MAX_PATH];
 	lstrcpynA(base, name, sizeof base);
 	char *dot = strrchr(base, '.');
@@ -2054,6 +2129,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 	g_layerGen++; // this buffer's art changes (a battle's ground replaces the county's, and back)
 	// Whatever set this buffer held before, it holds this file now.
 	for (int i = 0; i < MAX_TILE_SETS; i++) if (g_tileSets[i].buf == buffer) g_tileSets[i].buf = NULL;
+	if (!g_hdTiles && strncmp(base, "base1", 5)) return; // (g_artLite: the county's ground only, for the waves)
 	// Read before: it only moves to the new buffer.
 	int slot = -1;
 	for (int i = 0; i < MAX_TILE_SETS && slot < 0; i++) if (g_tileSets[i].px && !strcmp(g_tileSets[i].name, base)) slot = i;
@@ -2067,6 +2143,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 		}
 		if (slot < 0) slot = oldestFree >= 0 ? oldestFree : oldest;
 		if (g_tileSets[slot].px) logf_("HD tiles %s let go for %s", g_tileSets[slot].name, base);
+		cl_forget();   // county looks' tinted copies of this art (a new set may come to the same address)
 		free(g_tileSets[slot].px);
 		free(g_tileSets[slot].wave);
 		g_tileSets[slot].px = NULL;
@@ -2099,6 +2176,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 		g_waveD = calloc(MAX_W * 2, GAME_H * 2);
 		g_layerShadow = calloc(MAX_W, GAME_H);
 		g_layerValid = calloc(MAX_W, GAME_H);
+		g_clFx = calloc(MAX_W, GAME_H);
 		g_sprLayer = malloc(MAX_W * 2 * GAME_H * 2 * 4);
 		g_sprShadow = calloc(MAX_W, GAME_H);
 		g_sprValid = calloc(MAX_W, GAME_H);
@@ -2108,13 +2186,654 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 	logf_("HD tiles %s: %d frames", base, g_tileSets[slot].frames);
 }
 
+// County looks ([Experimental] CountyLooks: 0 off, 1 light, 2 medium; F10 Experimental: "County looks", off by default).
+// Drawing only: a county in a bad way looks it on the county map, and one doing well too. Nothing in the game's tables
+// is written, and no random numbers are drawn (scars and fires come from hashes of map positions and the clock).
+// - Each county gets a look at every map redraw (cl_update). Your own counties (owner 0x53f9b5 = the player at
+//   0x57c8cc) by their happiness (+0x0c, signed): under 25 (the game's own revolt line, FUN_0044aa41) ruined, to 50
+//   struggling, from 76 thriving. Anyone's county is pillaged while an army of another lord stands in it (the game
+//   then wrecks a field each step, FUN_0046673c) or one of its industries burns (+0x296 + k*0x18 at 3 or more, set by
+//   FUN_0046873f, the game drawing its fire). Happiness is read only for your own counties: the side panel shows it
+//   for no one else's (FUN_0040f7d3: only when the owner is 0x57c8cc), so the look gives nothing away, in multiplayer too.
+// - The HD ground of a county's cells is tinted when stamped (cl_tile). Ruined or pillaged: burnt scars on open land
+//   (charred hearts, a straw-coloured rim, ash), which keep clear of fields, towns, mountains and the county's edge
+//   (the scar shrinks towards them instead of being cut off), barren fields scorched, fallow ones dusty and weedy; the
+//   whole county darker, greyer and warmer (half as much when only ruined), the colour easing off over the cell next
+//   to a county that isn't. Struggling: fields dusty and weedy. Thriving: richer crops. The scars follow a noise fixed
+//   to the map (cl_tex: a 1024-pixel texture that repeats), so they run across cells; which neighbours a cell has comes
+//   from the map's own table (cl_neighbours), not from what is on the screen, so nothing changes as the map scrolls.
+// - Charred ground burns only in a county both pillaged and with its happiness red (under 25: your own counties, the
+//   only ones whose happiness the game shows): up to six barren fields (Light three) and on Medium one scar, each with
+//   a few small piles of fire of our own that catch, burn a while and die down somewhere else on the dark ground
+//   (cl_flames, each frame). No smoke, no light on the land, and no fire on the towns. Water and snow keep their colours. With the map's AI art off there are only the fires.
+enum { CL_NORMAL, CL_THRIVING, CL_STRUGGLING, CL_RUINED, CL_LEVEL = 3, CL_PILLAGED = 4 };
+// a cell's ground: open land, barren or reclaiming field, fallow, wheat or meadow, town / mountain / castle (no scars)
+enum { CK_OPEN, CK_SCORCH, CK_FALLOW, CK_CROP, CK_PLAIN };
+static BYTE g_clLook[64];       // each county's look as of this redraw
+typedef struct {
+	float cover_p, cover_r;     // share of open land scarred: pillaged, ruined
+	float dark, field, dust;    // how dark a scar's heart, a barren field's scorch, a neglected field's dust
+	float embers;               // embers per 4x4 block of a scar's heart (pillaged; ruined a third)
+	float grade;                // the county's colour (pillaged; ruined 0.4 of it)
+	int fires_open, fires_field;   // per burning county: scars on fire, barren fields on fire
+} cl_level;
+static const cl_level kClLevel[3] = {
+	{ 0 },
+	{ .17f, .12f, .65f, .55f, .6f, 0, .6f, 0, 3 },          // light
+	{ .29f, .21f, .80f, .72f, .8f, .006f, .9f, 1, 6 },   // medium
+};
+static const char *const kClName[3] = { "Off", "Light", "Medium" };
+#define CL_LV (&kClLevel[g_countyLooks >= 1 && g_countyLooks <= 2 ? g_countyLooks : 0])
+// The tile being stamped: its tint (0 none, else look | kind << 3 | county << 8), its place on the map (in 1x pixels)
+// and its eight neighbours (cl_neighbours: bits 0..7 a neighbour scars keep clear of, NE NW SE SW N S E W; bits 8 + 2k
+// a neighbour's colour class where it is below the cell's, 3 where not).
+static struct { int look, wx, wy, nb; } g_clTile;
+#define CL_KEY_LOOK(k)   ((k) & 7)
+#define CL_KEY_KIND(k)   (((k) >> 3) & 7)
+#define CL_KEY_COUNTY(k) ((k) >> 8)
+#define CL_NB_NONE 0xffff00     // no neighbours known: no keeping clear, no easing off
+static int g_clKeyMemo[0x8000];   // (cl_key)
+static WORD g_clKeyGen[0x8000], g_clGen = 1;
+
+static void cl_log_sets(void);
+static void cl_update(void)
+{
+	if (!++g_clGen) { memset(g_clKeyGen, 0, sizeof g_clKeyGen); g_clGen = 1; }
+	memset(g_clLook, 0, sizeof g_clLook);
+	if (!g_countyLooks || g_clNoWide) return;
+	int n = *(const int *)0x0056d5dc, me = *(const int *)0x0057c8cc;
+	if (n <= 0 || n >= 64) return;
+	for (int c = 1; c <= n; c++) {
+		const BYTE *k = (const BYTE *)0x0053f9b0 + c * 0x300;
+		int look = CL_NORMAL;
+		if (k[5] && k[5] == me) {
+			int h = (signed char)k[0x0c];
+			look = h < 25 ? CL_RUINED : h <= 50 ? CL_STRUGGLING : h >= 76 ? CL_THRIVING : CL_NORMAL;
+		}
+		for (int i = 0; i < 4; i++) if ((signed char)k[0x296 + i * 0x18] >= 3) look |= CL_PILLAGED;
+		g_clLook[c] = (BYTE)look;
+	}
+	for (int a = 1; a <= 150; a++) {   // the map's objects: type 1 an army, +0 its lord, +0x10 the county it is in, +0x168 men
+		const BYTE *o = (const BYTE *)0x0052f0b0 + a * 0x1a4;
+		int c = o[0x10];
+		if (o[8] != 1 || c < 1 || c > n || *(const int *)(o + 0x168) <= 0) continue;
+		if ((signed char)o[0] != (signed char)((const BYTE *)0x0053f9b5)[c * 0x300]) g_clLook[c] |= CL_PILLAGED;
+	}
+	cl_log_sets();
+	for (int c = 1; c <= n; c++)   // no county thrives with an enemy in it
+		if ((g_clLook[c] & CL_PILLAGED) && (g_clLook[c] & CL_LEVEL) == CL_THRIVING) g_clLook[c] &= ~CL_LEVEL;
+}
+static BOOL cl_charred(int look) { return (look & CL_LEVEL) == CL_RUINED || (look & CL_PILLAGED); }
+static BOOL cl_burns(int look) { return (look & CL_PILLAGED) && (look & CL_LEVEL) == CL_RUINED; }   // pillaged, and its happiness red (under 25; your own counties only)
+static int cl_gclass(int look) { return (look & CL_PILLAGED) ? 2 : (look & CL_LEVEL) == CL_RUINED ? 1 : 0; }
+static float cl_gstrength(int cls) { return cls == 2 ? CL_LV->grade : cls == 1 ? 0.4f * CL_LV->grade : 0; }
+
+// The ground file the game draws a cell with (the choice of h_cell_ground), and whether it is one scars keep off.
+static const BYTE *cl_set_buf(const BYTE *cell)
+{
+	int sel = cell[2] & 0x1c;
+	if (*(const int *)0x0053f264 == 1 && !(cell[2] & 0x20)) sel = 0;
+	switch (sel) {
+	case 0x00: return *(BYTE **)0x00568208;
+	case 0x04: return *(BYTE **)0x0053e914;
+	case 0x08: return *(BYTE **)0x0057d344;
+	case 0x0c: return *(BYTE **)0x0055409c;
+	case 0x10: return *(BYTE **)0x0056898c;
+	}
+	return NULL;
+}
+static BOOL cl_built(const BYTE *buf)   // mountains, towns, castles
+{
+	if (!buf) return FALSE;
+	for (int i = 0; i < MAX_TILE_SETS; i++)
+		if (g_tileSets[i].buf == buf)
+			return !_strnicmp(g_tileSets[i].name, "mtns", 4) || !_strnicmp(g_tileSets[i].name, "town", 4) ||
+				!_strnicmp(g_tileSets[i].name, "castle", 6);
+	return FALSE;
+}
+static void cl_log_sets(void)   // once, when the ground sets are all there: which file each selector draws
+{
+	static BOOL done;
+	if (done) return;
+	char line[256] = "";
+	int n = 0;
+	for (int sel = 0; sel <= 0x10; sel += 4) {
+		BYTE cell[3] = { 0, 0, (BYTE)sel };
+		const BYTE *buf = cl_set_buf(cell);
+		const char *name = "?";
+		for (int i = 0; i < MAX_TILE_SETS; i++) if (buf && g_tileSets[i].buf == buf) name = g_tileSets[i].name;
+		n += name[0] != '?';
+		snprintf(line + strlen(line), sizeof line - strlen(line), " %02x %s%s", sel, name, buf && cl_built(buf) ? " (no scars)" : "");
+	}
+	if (n < 5) return;
+	done = TRUE;
+	logf_("County looks: ground files by selector:%s", line);
+}
+static int cl_kind(int rec)
+{
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int st = cell[0], c = cell[7];
+	if (cell[1] & 0x20) return st == 0 || st >= 0x17 ? CK_SCORCH : st == 1 ? CK_FALLOW : CK_CROP;
+	if ((c > 0 && c < 64 && rec == *(const int *)(0x0053fa20 + c * 0x300)) || cl_built(cl_set_buf(cell))) return CK_PLAIN;
+	return CK_OPEN;
+}
+
+// The tint key of the cell of record rec, 0: none. Kept for the redraw (g_clGen, counted by cl_update): each cell is
+// asked for by its eight neighbours too.
+static int cl_key_new(int rec);
+static int cl_key(int rec)
+{
+	if (!g_countyLooks || rec <= 0 || rec >= 0x8000) return 0;
+	if (g_clKeyGen[rec] != g_clGen) { g_clKeyMemo[rec] = cl_key_new(rec); g_clKeyGen[rec] = g_clGen; }
+	return g_clKeyMemo[rec];
+}
+static int cl_key_new(int rec)
+{
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int county = cell[7], look = county > 0 && county < 64 ? g_clLook[county] : 0;
+	if (!look) return 0;
+	int kind = cl_kind(rec), lv = look & CL_LEVEL;
+	BOOL any = cl_gclass(look) || ((kind == CK_SCORCH || kind == CK_FALLOW) && lv == CL_STRUGGLING) ||
+		(kind == CK_CROP && (lv == CL_STRUGGLING || lv == CL_THRIVING));
+	return any ? look | kind << 3 | county << 8 : 0;
+}
+// Scars are drawn on it: open land of a ruined or pillaged county.
+static BOOL cl_scarred(int key) { return key && CL_KEY_KIND(key) == CK_OPEN && cl_charred(CL_KEY_LOOK(key)); }
+
+// The map's table of cells (0x55cea0: 65 columns by 129 rows of records; sea and shore 0xfff0000 and up). The game
+// draws row by row (FUN_0040526e), each row half a cell (15) below the last, every other one half a cell (30) to the
+// left: rows the first row drawn (0x5651b8) plus an odd number. -1 off the table.
+static int cl_cell_rec(int col, int row)
+{
+	return col < 0 || col > 0x40 || row < 0 || row > 0x80 ? -1 : *(const int *)(0x0055cea0 + col * 4 + row * 0x104);
+}
+static const int kClNbX[8] = { 1, -1, 1, -1, 0, 0, 2, -2 }, kClNbY[8] = { -1, -1, 1, 1, -2, 2, 0, 0 };   // half cells
+// The neighbours of the cell of record rec at column col, row row (key: its own tint key), as g_clTile.nb.
+static int cl_neighbours(int rec, int key, int col, int row)
+{
+	if (!key || cl_cell_rec(col, row) != rec) return CL_NB_NONE;
+	int left = (row - *(const int *)0x005651b8) & 1, mine = cl_gclass(CL_KEY_LOOK(key)), nb = 0;
+	for (int k = 0; k < 8; k++) {
+		int dy = kClNbY[k], c = col + (dy == 1 || dy == -1 ? (kClNbX[k] > 0 ? 1 - left : -left) : kClNbX[k] / 2);
+		int r = cl_cell_rec(c, row + dy), cls = 3;
+		if (r == -1) { nb |= 3 << (8 + 2 * k); continue; }   // off the map: as if like this cell
+		if (r >= 0xfff0000) { nb |= 1 << k; cls = 0; }      // sea, shore
+		else if (r > 0 && r < 0x8000) {
+			int nk = cl_key(r);
+			if (!cl_scarred(nk)) nb |= 1 << k;
+			cls = nk ? cl_gclass(CL_KEY_LOOK(nk)) : 0;
+		}
+		nb |= (cls < mine ? cls : 3) << (8 + 2 * k);
+	}
+	return nb;
+}
+
+static DWORD cl_hash(int x, int y, DWORD seed)
+{
+	DWORD h = (DWORD)x * 374761393u + (DWORD)y * 668265263u + seed * 2246822519u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static float cl_smooth(float e0, float e1, float x)
+{
+	float t = (x - e0) / (e1 - e0);
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return t * t * (3 - 2 * t);
+}
+static int cl_clamp(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5f); }
+
+// The noise texture: CL_NT x CL_NT map pixels (1x), repeating, made once (cl_tex_build, about 0.2 s). Each texel holds
+// four bytes: the scars' noise (warped value noise, octaves 60, 27, 12 and 5 pixels, plus grain), coal streaks, ash
+// and weed tufts.
+#define CL_NT 1024
+static DWORD *g_clTex;
+static float g_clN0 = 0, g_clNS = 1.0f / 255;   // scar byte b stands for g_clN0 + b * g_clNS
+static int g_clHist[256];                       // how many texels hold each scar byte
+typedef struct { int n; float *v; } cl_oct;
+static BOOL cl_oct_make(cl_oct *o, float cell, DWORD seed)
+{
+	o->n = max(1, (int)(CL_NT / cell + 0.5f));
+	o->v = malloc((size_t)o->n * o->n * sizeof(float));
+	if (!o->v) return FALSE;
+	for (int i = 0; i < o->n * o->n; i++) o->v[i] = (cl_hash(i % o->n, i / o->n, seed) & 0xffff) / 65535.0f;
+	return TRUE;
+}
+static float cl_oct_at(const cl_oct *o, float x, float y)   // x, y in texels; the lattice repeats with the texture
+{
+	float fx = (x + CL_NT) * o->n / CL_NT, fy = (y + CL_NT) * o->n / CL_NT;   // (x, y over -CL_NT: never below 0)
+	int ix = (int)fx, iy = (int)fy;
+	float tx = fx - ix, ty = fy - iy;
+	tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+	int x0 = ix % o->n, y0 = iy % o->n, x1 = x0 + 1 == o->n ? 0 : x0 + 1, y1 = y0 + 1 == o->n ? 0 : y0 + 1;
+	const float *r0 = o->v + y0 * o->n, *r1 = o->v + y1 * o->n;
+	return (r0[x0] + (r0[x1] - r0[x0]) * tx) * (1 - ty) + (r1[x0] + (r1[x1] - r1[x0]) * tx) * ty;
+}
+#define CL_OCTS 18
+static const float kClCell[CL_OCTS] = { 60, 27, 12, 5,  45, 17,  45, 17,  4, 2,  11, 4.5f, 2,  18, 7, 3,  6.5f, 3 };
+static const float kClWt[CL_OCTS] = { .5f, .27f, .15f, .08f,  .6f, .4f,  .6f, .4f,  .6f, .4f,  .5f, .3f, .2f,  .5f, .3f, .2f,  .6f, .4f };
+static void cl_tex_fields(const cl_oct *o, int x, int y, float f[5])   // base, grain, streak, ash, tuft at texel x, y
+{
+	float wx = 0, wy = 0, s;
+	for (int i = 4; i < 6; i++) wx += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y);
+	for (int i = 6; i < 8; i++) wy += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y);
+	float px = x + (wx - 0.5f) * 40, py = y + (wy - 0.5f) * 40;
+	s = 0; for (int i = 0; i < 4; i++) s += kClWt[i] * cl_oct_at(&o[i], px, py); f[0] = s;
+	s = 0; for (int i = 8; i < 10; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[1] = s;
+	s = 0; for (int i = 10; i < 13; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[2] = s;
+	s = 0; for (int i = 13; i < 16; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[3] = s;
+	s = 0; for (int i = 16; i < 18; i++) s += kClWt[i] * cl_oct_at(&o[i], (float)x, (float)y); f[4] = s;
+}
+static BOOL cl_tex_build(void)
+{
+	static BOOL failed;
+	if (g_clTex || failed) return g_clTex != NULL;
+	LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0); QueryPerformanceFrequency(&fq);
+	cl_oct o[CL_OCTS] = { { 0 } };
+	DWORD *tex = malloc((size_t)CL_NT * CL_NT * 4);
+	BOOL ok = tex != NULL;
+	for (int i = 0; i < CL_OCTS && ok; i++) ok = cl_oct_make(&o[i], kClCell[i], 100 + i);
+	if (ok) {
+		// each field stretched to 0..1 by its range, found on a sample of the texture (as the mock-up's fbm)
+		float lo[5], hi[5], f[5];
+		for (int k = 0; k < 5; k++) lo[k] = 1e9f, hi[k] = -1e9f;
+		for (int y = 0; y < CL_NT; y += 4)
+			for (int x = 0; x < CL_NT; x += 4) {
+				cl_tex_fields(o, x, y, f);
+				for (int k = 0; k < 5; k++) { if (f[k] < lo[k]) lo[k] = f[k]; if (f[k] > hi[k]) hi[k] = f[k]; }
+			}
+		for (int k = 0; k < 5; k++) if (hi[k] <= lo[k]) hi[k] = lo[k] + 1;
+		g_clN0 = -0.05f; g_clNS = 1.1f / 255;   // base + 0.10 * (grain - 0.5) lies in -0.05..1.05
+		memset(g_clHist, 0, sizeof g_clHist);
+		for (int y = 0; y < CL_NT; y++)
+			for (int x = 0; x < CL_NT; x++) {
+				cl_tex_fields(o, x, y, f);
+				float v[5];
+				for (int k = 0; k < 5; k++) { v[k] = (f[k] - lo[k]) / (hi[k] - lo[k]); v[k] = v[k] < 0 ? 0 : v[k] > 1 ? 1 : v[k]; }
+				int b0 = cl_clamp((v[0] + 0.10f * (v[1] - 0.5f) - g_clN0) / g_clNS);
+				g_clHist[b0]++;
+				tex[y * CL_NT + x] = (DWORD)b0 | (DWORD)cl_clamp(v[2] * 255) << 8 | (DWORD)cl_clamp(v[3] * 255) << 16 |
+					(DWORD)cl_clamp(v[4] * 255) << 24;
+			}
+	}
+	for (int i = 0; i < CL_OCTS; i++) free(o[i].v);
+	if (!ok) { free(tex); failed = TRUE; logf_("County looks: no memory for the noise texture"); return FALSE; }
+	QueryPerformanceCounter(&t1);
+	g_clTex = tex;
+	logf_("County looks: noise texture made in %.0f ms", (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
+	return TRUE;
+}
+// The scars' noise at 2x map point X, Y (bilinear between texels), and the other fields there (0..1, nearest texel;
+// ch 1 streak, 2 ash, 3 tuft; scale stretches the field, for another field from the same bytes).
+static float cl_tex_n(int X, int Y)
+{
+	int x = (X >> 1) & (CL_NT - 1), y = (Y >> 1) & (CL_NT - 1), x1 = (x + 1) & (CL_NT - 1), y1 = (y + 1) & (CL_NT - 1);
+	float tx = (X & 1) * 0.5f, ty = (Y & 1) * 0.5f;
+	float a = (float)(g_clTex[y * CL_NT + x] & 255), b = (float)(g_clTex[y * CL_NT + x1] & 255);
+	float c = (float)(g_clTex[y1 * CL_NT + x] & 255), d = (float)(g_clTex[y1 * CL_NT + x1] & 255);
+	return g_clN0 + g_clNS * ((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
+}
+static float cl_tex_f(int X, int Y, int ch, float scale)
+{
+	int x = (int)floorf(X * 0.5f * scale) & (CL_NT - 1), y = (int)floorf(Y * 0.5f * scale) & (CL_NT - 1);
+	return ((g_clTex[y * CL_NT + x] >> (8 * ch)) & 255) / 255.0f;
+}
+// The scar noise value above which this share of the map lies.
+static float cl_thr(float cover)
+{
+	static float memo[4][2];   // (cover, threshold) of the last few asked
+	static int next;
+	for (int i = 0; i < 4; i++) if (memo[i][0] == cover && cover > 0) return memo[i][1];
+	int total = CL_NT * CL_NT, want = (int)(cover * total), above = 0, b = 255;
+	for (; b > 0 && above + g_clHist[b] <= want; b--) above += g_clHist[b];
+	float t = g_clN0 + g_clNS * b;
+	memo[next][0] = cover; memo[next][1] = t; next = (next + 1) & 3;
+	return t;
+}
+// How far 2x point (u, v), taken from the cell's centre, is from neighbour k's diamond, in half cells: 0 on its edge.
+// The cells that aren't neighbours are 2 or more away, so anything that eases off by 1.6 is the same on both sides of
+// every edge.
+static float cl_delta(int k, float u, float v)
+{
+	return fabsf(u - kClNbX[k] * 60.0f) / 60 + fabsf(v - kClNbY[k] * 30.0f) / 30 - 1;
+}
+// The scar noise at 2x map point X, Y (u, v from the cell's centre), lowered near the neighbours scars keep clear of.
+static float cl_scar_n(int X, int Y, float u, float v, int nb)
+{
+	float f = 1;
+	for (int k = 0; k < 8; k++)
+		if (nb & (1 << k)) { float s = cl_smooth(0.3f, 1.6f, cl_delta(k, u, v)); if (s < f) f = s; }
+	return cl_tex_n(X, Y) - 0.32f * (1 - f);
+}
+// How much of the county's colour at (u, v): its own, easing to a lower neighbour's over the cell.
+static float cl_grade_at(int key, int nb, float u, float v)
+{
+	float g = cl_gstrength(cl_gclass(CL_KEY_LOOK(key))), out = g;
+	if (g <= 0) return 0;
+	for (int k = 0; k < 8; k++) {
+		int c = (nb >> (8 + 2 * k)) & 3;
+		if (c == 3) continue;
+		float gn = cl_gstrength(c), t = gn + (g - gn) * cl_smooth(0, 1, cl_delta(k, u, v));
+		if (t < out) out = t;
+	}
+	return out;
+}
+// The county's colour, k of it: darker, greyer, warmer.
+static void cl_grade(float *r, float *g, float *b, float k)
+{
+	float L = 0.3f * *r + 0.59f * *g + 0.11f * *b, s = 1 - 0.40f * k, d = 1 - 0.24f * k;
+	*r = (L + (*r - L) * s) * d * (1 + 0.06f * k);
+	*g = (L + (*g - L) * s) * d * (1 - 0.01f * k);
+	*b = (L + (*b - L) * s) * d * (1 - 0.12f * k);
+}
+// One 2x pixel of a tile's ground: c its colour, det its grain (its brightness less the area's), key as cl_key's,
+// X, Y its map position (2x), n the scar noise there (cl_scar_n; scarred ground only), gv the county's colour there.
+static DWORD cl_px(DWORD c, float det, int key, int X, int Y, float n, float gv)
+{
+	const cl_level *lv = CL_LV;
+	float r = (float)((c >> 16) & 255), g = (float)((c >> 8) & 255), b = (float)(c & 255), L = 0.3f * r + 0.59f * g + 0.11f * b;
+	int look = CL_KEY_LOOK(key), lvl = look & CL_LEVEL, kind = CL_KEY_KIND(key);
+	BOOL charred = cl_charred(look), pill = (look & CL_PILLAGED) != 0;
+	BOOL water = b > g && b > r, snow = min(r, min(g, b)) > 170 && max(r, max(g, b)) - min(r, min(g, b)) < 40;
+	float R = r, G = g, B = b;
+	if (kind == CK_OPEN && charred && !water && !snow) {   // burnt: a straw rim, burnt grass, coal in the heart, ash
+		float thr = cl_thr(pill ? lv->cover_p : lv->cover_r);
+		float d = cl_smooth(thr, thr + 0.16f, n), ring = cl_smooth(thr - 0.07f, thr + 0.02f, n) * 0.8f;
+		R += (L * 1.00f + 16 - R) * ring; G += (L * 0.84f + 8 - G) * ring; B += (L * 0.52f - B) * ring;
+		if (d > 0) {
+			float streak = cl_tex_f(X, Y, 1, 1), ashn = cl_smooth(0.55f, 0.78f, cl_tex_f(X, Y, 2, 1));
+			float coal = 0.7f + 0.6f * streak, cm = cl_smooth(0.25f, 0.85f, d), am = ashn * cl_smooth(0.55f, 1, d) * 0.35f;
+			float cr = L * 0.52f + 12 + det * 1.2f, cg = L * 0.38f + 8 + det * 1.2f, cb = L * 0.24f + 3 + det * 1.2f;
+			cr += ((L * 0.22f + 20) * coal + det * 1.4f - cr) * cm;
+			cg += ((L * 0.22f + 18) * coal + det * 1.4f - cg) * cm;
+			cb += ((L * 0.22f + 16) * coal + det * 1.4f - cb) * cm;
+			cr += (132 + det * 0.7f - cr) * am; cg += (128 + det * 0.7f - cg) * am; cb += (120 + det * 0.7f - cb) * am;
+			float a = d * 2.2f > lv->dark ? lv->dark : d * 2.2f;
+			R += (cr - R) * a; G += (cg - G) * a; B += (cb - B) * a;
+			float ep = lv->embers * (pill ? 1 : 0.3f);
+			if (ep > 0 && d > 0.6f && (cl_hash(X >> 2, Y >> 2, 11) % 100000) < (DWORD)(ep * 100000)) {   // an ember
+				float ex = (X & 3) - 1.5f, ey = (Y & 3) - 1.5f, e = (1 - (ex * ex + ey * ey) / 4.5f) * 0.9f;
+				if (e > 0) { R += (255 - R) * e; G += (140 - G) * e; B += (45 - B) * e; }
+			}
+		}
+	}
+	else if (kind == CK_SCORCH && charred) {   // a barren field burnt
+		float ashn = cl_smooth(0.5f, 0.78f, cl_tex_f(X + 311, Y + 97, 2, 0.8f)) * 0.5f, a = lv->field;
+		float cr = L * 0.2f + 30 + det * 1.3f, cg = L * 0.2f + 26 + det * 1.3f, cb = L * 0.2f + 22 + det * 1.3f;
+		cr += (128 + det - cr) * ashn; cg += (124 + det - cg) * ashn; cb += (116 + det - cb) * ashn;
+		R += (cr - R) * a; G += (cg - G) * a; B += (cb - B) * a;
+	}
+	else if ((kind == CK_FALLOW && (charred || lvl == CL_STRUGGLING)) || ((kind == CK_SCORCH || kind == CK_CROP) && lvl == CL_STRUGGLING)) {
+		float dust = lv->dust, a = 0.5f * dust;   // neglected: dried and dusty, weeds coming through in tufts
+		R += (L * 1.04f + 14 - R) * a; G += (L * 0.95f + 10 - G) * a; B += (L * 0.74f + 2 - B) * a;
+		float tuft = cl_smooth(0.64f, 0.74f, cl_tex_f(X, Y, 3, 1)) * cl_smooth(0.4f, 0.6f, cl_tex_f(X + 517, Y + 203, 2, 0.4f)) * 0.95f * dust;
+		float sh = (L - 100) * 0.45f;
+		R += (58 + sh - R) * tuft; G += (84 + sh - G) * tuft; B += (30 + sh - B) * tuft;
+	}
+	else if (kind == CK_CROP && lvl == CL_THRIVING) {   // richer
+		R = (L + (r - L) * 1.12f) * 1.05f; G = (L + (g - L) * 1.12f) * 1.05f; B = L + (b - L) * 1.12f;
+	}
+	if (gv > 0) cl_grade(&R, &G, &B, gv);
+	return (DWORD)(cl_clamp(R) << 16 | cl_clamp(G) << 8 | cl_clamp(B));
+}
+// Whether 2x pixel px, py of a tile is one the stamp draws (its diamond, as stamp_tile's rows).
+static BOOL cl_inside(int px, int py)
+{
+	int r = py >> 1, k = r < TILE_H / 2 ? r : TILE_H - 1 - r, w = 2 + 4 * k, x0 = (TILE_W - w) / 2, tx = px >> 1;
+	return tx >= x0 && tx < x0 + w;
+}
+// The tinted 2x pixels of frame "index" of a ground set (hd: its plain pixels) for the tile in g_clTile, from a cache
+// of recent tiles (a tile's tint depends on its place, so each cell has its own), and the county's colour over its 1x
+// pixels (g_clTileFx, for what stands on it: cl_overlay).
+#define CL_CACHE 1024
+typedef struct { const DWORD *hd; int look, wx, wy, nb; DWORD use; DWORD px[TILE_W * 2 * TILE_H * 2]; BYTE fx[TILE_W * TILE_H]; } cl_cached;
+static cl_cached *g_clCache[CL_CACHE];   // made as needed
+static DWORD g_clUse;
+static const BYTE *g_clTileFx;
+static void cl_forget(void) { for (int i = 0; i < CL_CACHE; i++) if (g_clCache[i]) g_clCache[i]->hd = NULL; }
+static const DWORD *cl_tile(const DWORD *hd)
+{
+	static BYTE none[TILE_W * TILE_H];
+	int look = g_clTile.look, wx = g_clTile.wx, wy = g_clTile.wy, nb = g_clTile.nb;
+	g_clTileFx = none;
+	if (!cl_tex_build()) return hd;
+	unsigned slot = (cl_hash(wx, wy, (DWORD)look * 31u + (DWORD)nb) ^ (DWORD)(UINT_PTR)hd) % CL_CACHE, alt = (slot + 1) % CL_CACHE;
+	for (int i = 0; i < 2; i++) {
+		cl_cached *e = g_clCache[i ? alt : slot];
+		if (e && e->hd == hd && e->look == look && e->wx == wx && e->wy == wy && e->nb == nb) {
+			e->use = ++g_clUse; g_clTileFx = e->fx; return e->px;
+		}
+	}
+	#define CL_FREE(i) (!g_clCache[i] || !g_clCache[i]->hd)
+	unsigned s = CL_FREE(slot) ? slot : CL_FREE(alt) ? alt : g_clCache[slot]->use <= g_clCache[alt]->use ? slot : alt;
+	#undef CL_FREE
+	if (!g_clCache[s] && !(g_clCache[s] = malloc(sizeof(cl_cached)))) return hd;
+	cl_cached *e = g_clCache[s];
+	e->hd = NULL;
+	// the ground's grain: brightness less its average over 5 x 5 pixels of the diamond (2x)
+	enum { TW = TILE_W * 2, TH = TILE_H * 2 };
+	static float lum[TH][TW], cnt[TH][TW], hs[TH][TW], hc[TH][TW];
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			DWORD c = hd[y * TW + x];
+			BOOL in = cl_inside(x, y);
+			lum[y][x] = in ? 0.3f * ((c >> 16) & 255) + 0.59f * ((c >> 8) & 255) + 0.11f * (c & 255) : 0;
+			cnt[y][x] = in ? 1.0f : 0;
+		}
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			float s = 0, n = 0;
+			for (int i = max(0, x - 2); i <= min(TW - 1, x + 2); i++) s += lum[y][i], n += cnt[y][i];
+			hs[y][x] = s; hc[y][x] = n;
+		}
+	BOOL scar = cl_scarred(look);
+	for (int y = 0; y < TH; y++)
+		for (int x = 0; x < TW; x++) {
+			DWORD c = hd[y * TW + x];
+			if (!cnt[y][x]) { e->px[y * TW + x] = c; continue; }
+			float s = 0, n = 0;
+			for (int j = max(0, y - 2); j <= min(TH - 1, y + 2); j++) s += hs[j][x], n += hc[j][x];
+			float det = lum[y][x] - s / n, u = x + 0.5f - TILE_W, v = y + 0.5f - TILE_H;
+			int X = 2 * wx + x, Y = 2 * wy + y;
+			float gv = cl_grade_at(look, nb, u, v);
+			e->px[y * TW + x] = cl_px(c, det, look, X, Y, scar ? cl_scar_n(X, Y, u, v, nb) : 0, gv);
+		}
+	for (int y = 0; y < TILE_H; y++)
+		for (int x = 0; x < TILE_W; x++)
+			e->fx[y * TILE_W + x] = (BYTE)cl_clamp(cl_grade_at(look, nb, 2 * x + 1.0f - TILE_W, 2 * y + 1.0f - TILE_H) * 255);
+	e->hd = hd; e->look = look; e->wx = wx; e->wy = wy; e->nb = nb; e->use = ++g_clUse;
+	g_clTileFx = e->fx;
+	return e->px;
+}
+
+// The county's colour over the map's 1x pixels, written with the ground (stamp_tile: every pixel of a cell's diamond,
+// 0 where it has none), for the sprites standing on it (tile_overlay greys them as the ground under them); and as of
+// the frame on screen (tile_publish).
+#define CL_FX (g_clFxS ? g_clFxS : g_clFx)
+static BYTE g_clMask[MAX_W * GAME_H];   // (presenter) this frame's map pixels, from tile_overlay: the fires go there only
+
+// The burning cells of this redraw (cl_fire_spot, from the ground pass), and the list as of the frame on
+// the screen (cl_publish, with the frame's rows; the presenter reads it while it builds the picture: cl_overlay).
+enum { CS_FIELD, CS_OPEN };
+#define CL_FIRES 96
+typedef struct { int x, y, rec, kind; } cl_spot;   // x, y: the cell's top left (game x, y; published: the frame's column)
+static cl_spot g_clFire[CL_FIRES], g_clSpotPend[CL_FIRES], g_clSpotPub[CL_FIRES];
+static int g_clFireN, g_clSpotPendN, g_clSpotPubN;
+static BOOL g_clSpotNew;
+static void cl_spots_done(int org)   // (after the game's map redraw) org: the frame's column of game x 0
+{
+	for (int i = 0; i < g_clFireN; i++) { g_clSpotPend[i] = g_clFire[i]; g_clSpotPend[i].x += org; }
+	g_clSpotPendN = g_clFireN;
+	g_clSpotNew = TRUE;
+}
+static void cl_publish(void)   // (the frame's copy to the screen surface, g_lock and g_composeLock held)
+{
+	if (!g_clSpotNew) return;
+	memcpy(g_clSpotPub, g_clSpotPend, g_clSpotPendN * sizeof(cl_spot));
+	g_clSpotPubN = g_clSpotPendN;
+	g_clSpotNew = FALSE;
+}
+// Value noise at (x, y) in lattice units: 0..1, smooth between the lattice points.
+static float cl_vnoise(float x, float y, DWORD seed)
+{
+	int ix = (int)floorf(x), iy = (int)floorf(y);
+	float fx = x - ix, fy = y - iy;
+	fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+	float a = (cl_hash(ix, iy, seed) & 1023) / 1023.0f, b = (cl_hash(ix + 1, iy, seed) & 1023) / 1023.0f;
+	float c = (cl_hash(ix, iy + 1, seed) & 1023) / 1023.0f, d = (cl_hash(ix + 1, iy + 1, seed) & 1023) / 1023.0f;
+	return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+// The fires: small flames of our own over the map's pixels (the game's fire frame carries its own murky smoke):
+// a few tongues that lick upward, white-yellow at the heart, orange, then red at the edges; 2x pixels.
+#define CL_FW 36
+#define CL_FH 44
+#define CL_FV 6        // fire pictures, each its own flicker
+typedef struct { DWORD bucket; int w, h; DWORD px[CL_FH][CL_FW]; } cl_flame;   // premultiplied, a in the top byte; the foot 4 rows up from the bottom
+static cl_flame g_clFlame[CL_FV];
+// One small pile of fire, as of now: a few tongues of their own height on a glowing bed (2x pixels).
+static void cl_flame_make(cl_flame *f, int var, DWORD now)
+{
+	static const float kTx[3] = { -0.5f, 0.0f, 0.48f }, kTh[3] = { 0.62f, 1.0f, 0.7f };
+	DWORD seed = cl_hash(var, 5, 11);
+	float tm = now * 0.001f + var * 1.7f;
+	float k = var < CL_FV / 2 ? 0.72f : 1.0f;   // half the pictures a smaller pile
+	int W = (int)(6 * k + 0.5f), H = (int)(14 * k + 0.5f), B = 2;
+	for (int y = 0; y < CL_FH; y++) {
+		int py = CL_FH - 1 - 4 - y;   // up from the foot
+		float v = py > 0 ? (float)py / H : 0;
+		for (int x = 0; x < CL_FW; x++) {
+			int px = x - CL_FW / 2;
+			DWORD out = 0;
+			if (px >= -W && px <= W && py >= -B && py < H) {
+				float u = (float)px / W;
+				float n = cl_vnoise(px * 0.6f + (seed & 63), py * 0.33f - tm * 3.8f, seed);
+				float n2 = cl_vnoise(px * 0.2f + (seed & 31), py * 0.15f - tm * 2.0f, seed ^ 77);
+				float heat = 0;
+				if (py >= 0)
+					for (int k = 0; k < 3; k++) {
+						float hk = kTh[k] * (0.75f + 0.4f * cl_vnoise(tm * 2.4f + k * 7.1f, (float)(seed & 15), seed ^ k));
+						float vk = v / hk;
+						if (vk >= 1) continue;
+						float sway = (n2 - 0.5f) * 0.6f * vk;
+						float wk = 0.42f * (1 - vk * vk * 0.85f) * (1 - vk * 0.4f) * (0.75f + 0.5f * n);
+						float d = fabsf(u - kTx[k] - sway) / (wk > 0.01f ? wk : 0.01f);
+						if (d >= 1) continue;
+						float h = (1 - d) * (1 - d * 0.4f) * (1 - vk) * (0.65f + 0.55f * n);
+						heat = heat + h - heat * h;
+					}
+				heat *= cl_smooth(-1.0f, 2.4f, py + 2.2f * (n2 - 0.5f) + 1.6f * (n - 0.5f));   // the foot: ragged, the flames grow out of it
+				if (heat > 1) heat = 1;
+				float al = 0.9f * cl_smooth(0.06f, 0.6f, heat), cr = 0, cg = 0, cb = 0;
+				if (heat > 0.04f) {
+					cr = 225 + 30 * cl_smooth(0.1f, 0.5f, heat); cg = 90 + 155 * cl_smooth(0.2f, 0.95f, heat); cb = 20 + 180 * cl_smooth(0.7f, 1.0f, heat);
+				}
+				float ey = (py + 1.0f) / (B + 1.7f), q = u * u * 0.9f + ey * ey;   // under it: soot, and embers in it
+				if (q < 1 && py < 3) {
+					float e = cl_vnoise(px * 1.0f + 3, py * 1.0f + tm * 0.5f, seed ^ 9), glow = cl_smooth(0.55f, 0.85f, e) * (1 - q) * (0.6f + 0.4f * sinf(tm * 5 + px));
+					float soot = 0.45f * (1 - q) * (1 - q);
+					// lay the embers' red and the soot under the flame (premultiplied "over")
+					float er = 200 * glow, eg = 55 * glow, eb = 10 * glow, ea = soot + glow * 0.6f;
+					if (ea > 0.9f) ea = 0.9f;
+					cr = cr * al + er * (1 - al); cg = cg * al + eg * (1 - al); cb = cb * al + eb * (1 - al);
+					al = al + ea * (1 - al);
+					if (al > 0.001f) { cr /= al; cg /= al; cb /= al; }
+				}
+				if (al > 0.02f)
+					out = (DWORD)cl_clamp(al * 255) << 24 | (DWORD)cl_clamp(cr * al) << 16 | (DWORD)cl_clamp(cg * al) << 8 | (DWORD)cl_clamp(cb * al);
+			}
+			f->px[y][x] = out;
+		}
+	}
+	f->bucket = now / 50;
+}
+// The fires: small piles of our own scattered over each burning cell's dark ground (the game's fire frame carries its
+// own murky smoke): a few on each, coming and going; back ones first. The pictures are made once every 50 ms.
+static void cl_flames(int sx, int sw, DWORD now)
+{
+	for (int v = 0; v < CL_FV; v++) if (g_clFlame[v].bucket != now / 50) cl_flame_make(&g_clFlame[v], v, now);
+	for (int i = 0; i < g_clSpotPubN; i++) {
+		const cl_spot *s = &g_clSpotPub[i];
+		int base = s->kind == CS_FIELD ? 3 : 1;
+		int n = base + (int)(cl_hash(s->rec, 1, 47) % 3), fx0[8], fy0[8], var[8], fade[8];   // a field 3 to 5 piles, a scar 1 to 3
+		for (int k = 0; k < n; k++) {   // each pile burns a while, dies down and catches somewhere else in the cell
+			DWORD life = 5000 + cl_hash(s->rec, k, 53) % 6000, t = now + cl_hash(s->rec, k, 59) % life, gen = t / life, at = t % life;
+			DWORD h = cl_hash(s->rec * 31 + (int)gen, k, 41);
+			float u, v;
+			int tries = 0;
+			BOOL ok = FALSE;
+			for (; tries < 24 && !ok; tries++) {   // a foot inside the cell, on charred (dark) ground as drawn
+				u = ((h & 1023) / 1023.0f) * 2 - 1; v = (((h >> 10) & 1023) / 1023.0f) * 2 - 1; h = cl_hash((int)h, k, 43);
+				if (fabsf(u) + fabsf(v) > 0.66f) continue;
+				int X = 2 * (s->x + 29 + (int)(u * 29) - sx), Y = 2 * (s->y + 15 + (int)(v * 15));
+				if (X < 2 || X >= 2 * sw - 2 || Y < 2 || Y >= 2 * GAME_H - 2) continue;
+				int dark = 0;
+				for (int dy = -2; dy <= 2; dy += 2) for (int dx = -2; dx <= 2; dx += 2) {
+					DWORD c = g_frame2x[(Y + dy) * (2 * sw) + X + dx];
+					dark += (3 * ((c >> 16) & 255) + 6 * ((c >> 8) & 255) + (c & 255)) < 850;   // luminance under 85
+				}
+				ok = dark >= 8;
+			}
+			fx0[k] = s->x + 29 + (int)(u * 29); fy0[k] = s->y + 15 + (int)(v * 15); var[k] = (int)((h >> 20) % CL_FV);
+			if (!ok) fx0[k] = -100000;   // nowhere charred enough: no pile
+			float in = at / 900.0f, out = (life - at) / 1400.0f, fd = in < out ? in : out;   // catches, then burns down
+			fade[k] = fd >= 1 ? 256 : (int)(256 * fd);
+		}
+		for (int a = 1; a < n; a++)   // back to front
+			for (int b = a; b > 0 && fy0[b] < fy0[b - 1]; b--) {
+				int t = fy0[b]; fy0[b] = fy0[b - 1]; fy0[b - 1] = t; t = fx0[b]; fx0[b] = fx0[b - 1]; fx0[b - 1] = t;
+				t = var[b]; var[b] = var[b - 1]; var[b - 1] = t; t = fade[b]; fade[b] = fade[b - 1]; fade[b - 1] = t;
+			}
+		for (int k = 0; k < n; k++) {
+			if (fx0[k] < -50000) continue;
+			const cl_flame *f = &g_clFlame[var[k]];
+			int X0 = 2 * (fx0[k] - sx) - CL_FW / 2, Y0 = 2 * fy0[k] + 4 - (CL_FH - 1);
+			for (int y = 0; y < CL_FH; y++) {
+				int Y = Y0 + y, fy = Y >> 1;
+				if (Y < 0 || fy < 24 || fy >= GAME_H) continue;
+				for (int x = 0; x < CL_FW; x++) {
+					DWORD p = f->px[y][x];
+					int X = X0 + x, fx = X >> 1, al = (p >> 24) * fade[k] >> 8;
+					if (!al || X < 0 || fx >= sw || !g_clMask[fy * sw + fx]) continue;
+					DWORD *q = g_frame2x + Y * (2 * sw) + X, c = *q;
+					int ia = 255 - al;
+					int r = ((c >> 16) & 255) * ia / 255 + (((p >> 16) & 255) * fade[k] >> 8), g = ((c >> 8) & 255) * ia / 255 + (((p >> 8) & 255) * fade[k] >> 8), bb = (c & 255) * ia / 255 + ((p & 255) * fade[k] >> 8);
+					*q = (DWORD)(min(255, r) << 16 | min(255, g) << 8 | min(255, bb));
+				}
+			}
+		}
+	}
+}
+// (Presenter, after tile_overlay's pass.) Over the map's pixels of the doubled picture (sw wide, from frame column sx):
+// the fires.
+static void cl_overlay(int sx, int sw)
+{
+	if (!g_countyLooks || !g_clSpotPubN) return;
+	cl_flames(sx, sw, GetTickCount());
+}
+// (Presenter.) A sprite's 2x pixel over ground with the county's colour, k 0..255 of it.
+static DWORD cl_grade_px(DWORD c, int k)
+{
+	static int t[256][6];   // cl_grade as c * own + L * lum, in 1/65536: own and lum for red, green, blue
+	static BOOL made;
+	if (!made) {
+		for (int i = 0; i < 256; i++) {
+			float kk = i / 255.0f, sat = 1 - 0.40f * kk, d = 1 - 0.24f * kk, w[3] = { 1 + 0.06f * kk, 1 - 0.01f * kk, 1 - 0.12f * kk };
+			for (int j = 0; j < 3; j++) { t[i][2 * j] = (int)(sat * d * w[j] * 65536); t[i][2 * j + 1] = (int)((1 - sat) * d * w[j] * 65536); }
+		}
+		made = TRUE;
+	}
+	int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, L = (77 * r + 151 * g + 28 * b) >> 8;
+	const int *f = t[k];
+	int R = (r * f[0] + L * f[1]) >> 16, G = (g * f[2] + L * f[3]) >> 16, B = (b * f[4] + L * f[5]) >> 16;
+	return (DWORD)((R > 255 ? 255 : R) << 16 | (G > 255 ? 255 : G) << 8 | (B > 255 ? 255 : B));
+}
+
 // The game redraws the whole county map every frame, mostly the same tiles and sprites in the same
 // places. During a map redraw (h_redraw_map) the stamps are only listed; afterwards, if the list is
 // the one of the last redraw and nothing else has written the HD layers since (g_layerGen), the
 // layers already hold this picture and the stamping is skipped; otherwise the list is stamped in
 // order, which ends the same as stamping each piece as it is drawn (each stamp checks the pixels the
 // frame holds at the end). Stamping every frame took 2 ms of the redraw's 2.1.
-typedef struct { const BYTE *buf; int index, x, y, sprite; } stamp_call;
+typedef struct { const BYTE *buf; int index, x, y, sprite, look, wx, wy, nb; } stamp_call;   // look, wx, wy, nb: g_clTile's (tiles)
 #define MAX_STAMPS 16384
 static stamp_call *g_stampCur, *g_stampPrev;
 static int g_stampN, g_stampPrevN = -1;
@@ -2144,7 +2863,12 @@ static BOOL g_czPendNew;            // (game thread) g_czPend is finished, its f
 static volatile LONG g_czReadyNew;  // (g_lock) g_czReady's frame was copied to the screen surface
 static volatile LONG g_czReadyChanged; // and a picture copied since the presenter's last differs
 static const cz_buf *g_czLastPub;   // (game thread) the last one copied: g_czReady or g_czShown, only read
-static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel)
+static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel): 1 out, CZ_MIDDLE half way
+#define CZ_MIDDLE 2                 // the middle level: the middle two thirds of the zoomed-out picture, at 1.5 times
+// (g_czMiddle: above, by g_countyZoom)
+// A point of the zoomed-out picture as it shows (p of n, from the field's corner) -> the zoomed-out picture's own,
+// in thirds of a pixel (the middle level), or whole pixels (out).
+static int cz_src3(int p, int n) { return g_czOut == CZ_MIDDLE ? (n / 6) * 3 + 2 * p : 3 * p; }
 static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is not shown
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
@@ -2187,9 +2911,10 @@ static void cz_publish(int y0, int y1)
 }
 static BOOL stamp_record(const BYTE *buf, int index, int x, int y, int sprite)
 {
-	if (g_czPass) { if (g_czStampN < MAX_STAMPS) g_czStamps[g_czStampN++] = (stamp_call){ buf, index, x, y, sprite }; return TRUE; }
+	if (g_czPass) { if (g_czStampN < MAX_STAMPS) g_czStamps[g_czStampN++] = (stamp_call){ buf, index, x, y, sprite, 0, 0, 0, 0 }; return TRUE; }
 	if (!g_stampRec) { g_layerGen++; return FALSE; }
-	if (g_stampN < MAX_STAMPS) g_stampCur[g_stampN++] = (stamp_call){ buf, index, x, y, sprite };
+	if (g_stampN < MAX_STAMPS) g_stampCur[g_stampN++] = (stamp_call){ buf, index, x, y, sprite, sprite ? 0 : g_clTile.look,
+		sprite ? 0 : g_clTile.wx, sprite ? 0 : g_clTile.wy, sprite ? 0 : g_clTile.nb };
 	else g_stampOverflow = TRUE;
 	return TRUE;
 }
@@ -2214,6 +2939,8 @@ static void stamp_tile(const BYTE *buf, int index, int x, int y)
 	if (rec[0] != TILE_W || rec[1] != TILE_H) return;
 	const BYTE *src = buf + *(const int *)(rec + 2);
 	const DWORD *hd = px + index * (TILE_W * 2 * TILE_H * 2);
+	const BYTE *fxs = NULL;
+	if (g_clTile.look) { hd = cl_tile(hd); fxs = g_clTileFx; }   // county looks: this county's tint, and its colour
 	int W = g_back->w;
 	tile_dirty(y, y + TILE_H);
 	for (int r = 0; r < TILE_H; r++) {
@@ -2224,7 +2951,9 @@ static void stamp_tile(const BYTE *buf, int index, int x, int y)
 		const BYTE *row = g_back->bits + fy * g_back->pitch;
 		for (int i = 0; i < w; i++, src++) {
 			int tx = x0 + i, fx = x + g_back->org + tx;
-			if (fx < 0 || fx >= W || row[fx] != *src) continue;
+			if (fx < 0 || fx >= W) continue;
+			if (g_countyLooks && !g_clNoWide && g_clFx && fx < MAX_W) g_clFx[fy * MAX_W + fx] = fxs ? fxs[r * TILE_W + tx] : 0;   // (under what stands on it too)
+			if (row[fx] != *src) continue;
 			const DWORD *h0 = hd + (2 * r) * (2 * TILE_W) + 2 * tx, *h1 = h0 + 2 * TILE_W;
 			DWORD *o0 = g_layer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
 			o0[0] = h0[0]; o0[1] = h0[1];
@@ -2306,7 +3035,7 @@ static BYTE *sprite_set_read(AFILE *f, int frame, long *bytes)
 // Seasonal art: lords2hd\sprites\<file>_<season>.bin, where there is one, stands in for <file>.bin in
 // that season (the Town Center's picture and overlays). The game keeps the season at 0x57c934 (1..4)
 // and loads the Town Center's files again each time it opens, so a new season shows from the next visit.
-// [Display] Seasons=0 (F10, Display: "Seasonal Town Center") keeps the original Town Center all year.
+// [Display] Seasons=0 (F10, Display: "Seasons: town, battles") keeps the original Town Center and battlefields all year.
 static const char *season_name(void)
 {
 	static const char *names[] = { "spring", "summer", "autumn", "winter" };
@@ -2323,7 +3052,7 @@ static DWORD g_bindGen;
 static void sprite_set_bind(const char *name, int frame, const void *buffer)
 {
 	g_bindGen++;
-	if (!g_hdTiles) return;
+	if (!g_hdTiles && (!g_artLite || frame >= 0)) return;
 	char key[40], base[32], file[48], path[MAX_PATH];
 	lstrcpynA(base, name, sizeof base);
 	char *dot = strrchr(base, '.');
@@ -2346,6 +3075,12 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 	if (g_darkTown && lstrcmpA(file, base)) {
 		snprintf(path, sizeof path, "%s\\lords2hd\\sprites\\%s_dark.bin", g_gameDir, file);
 		if (aexists(path)) lstrcatA(file, "_dark");
+	}
+	// The AI map art off (g_artLite): only the Town Center's seasonal art (its picture, animations and roofs, its
+	// side-panel icon, misc_cty's peasants); the buffer's earlier set is let go, as below.
+	if (!g_hdTiles && (!lstrcmpA(file, base) || (strncmp(base, "vill", 4) && strncmp(base, "iconvill", 8) && strcmp(base, "misc_cty")))) {
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == buffer) g_spriteSets[i].buf = NULL;
+		return;
 	}
 	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
@@ -2809,6 +3544,150 @@ static const DWORD *gp_ground(const BYTE *data, int index, int w, int h, const D
 	return state == GP_MIXED ? g_gpCell[r][c].mix : state == GP_BARE ? bare : plain;
 }
 
+// Soft edges for the side panel's icons (the cow, the logs, the grain...: misc_cty frames with transparent
+// pixels, drawn in the panel's column on the county map). Their HD art is opaque, and a stamp keeps only
+// the 2x2 blocks of the 1x outline, so on the HD plates (h_place_sprite) they showed the 1x staircase. Here
+// the outline at 2x is blurred into an alpha (SOFT_SIGMA, 2x pixels; a smoothstep a half step wide) and the
+// art's colours are bled past it, and each pixel is laid over the plate's own HD pixels: kept per panel
+// pixel (g_soUnder) when the layer still holds what the plate stamped, so stamping again gives the same
+// pixels. Outside the outline only pixels whose 1x colour is the plate's under them take the edge.
+#define SOFT_SIGMA 1.1f
+#define SOFT_W (640 - PANEL_X)
+typedef struct { BYTE *alpha; DWORD *col; } soft_frame; // 2w x 2h each; alpha NULL: the frame is solid
+static soft_frame *g_softFr[MAX_SPRITE_SETS];  // per set, per frame (made when first stamped)
+static const BYTE *g_softOf[MAX_SPRITE_SETS];  // the set data they were made from
+static DWORD g_softUsed[MAX_SPRITE_SETS];      // and that set's bind (new data can come back at the same address)
+static int g_softN[MAX_SPRITE_SETS];           // their number
+static DWORD *g_soUnder, *g_soOut;             // per panel pixel: the plate's 4 HD pixels, and what was written
+static BYTE *g_soUnderIdx, *g_soHas;           // the plate's 1x index (0: none kept), and "g_soOut is set"
+
+// The frame's alpha and colours (NULL when it has no transparent pixel or no memory). `n` frames in the set.
+static const soft_frame *soft_frame_get(int set, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h)
+{
+	int n = *(const int *)data;
+	if (g_softOf[set] != data || g_softUsed[set] != g_spriteSets[set].used) {
+		if (g_softFr[set]) {
+			for (int i = 0; i < g_softN[set]; i++) { free(g_softFr[set][i].alpha); free(g_softFr[set][i].col); }
+			free(g_softFr[set]);
+		}
+		g_softFr[set] = calloc(n, sizeof(soft_frame));
+		g_softOf[set] = g_softFr[set] ? data : NULL;
+		g_softUsed[set] = g_spriteSets[set].used;
+		g_softN[set] = g_softFr[set] ? n : 0;
+		if (!g_softFr[set]) return NULL;
+	}
+	soft_frame *f = &g_softFr[set][index];
+	if (f->alpha) return f;
+	if (f->col) return NULL; // (made before: solid)
+	int W = 2 * w, H = 2 * h, holes = 0;
+	for (int i = 0; i < w * h; i++) holes += !idx[i];
+	f->col = malloc(4);
+	if (!holes || !f->col) return NULL;
+	float *m = malloc(W * H * sizeof(float)), *t = malloc(W * H * sizeof(float));
+	BYTE *a = malloc(W * H), *known = malloc(W * H);
+	DWORD *col = malloc(W * H * 4);
+	if (!m || !t || !a || !known || !col) { free(m); free(t); free(a); free(known); free(col); return NULL; }
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) m[y * W + x] = idx[(y >> 1) * w + (x >> 1)] ? 1.0f : 0.0f;
+	float k[9], ks = 0;
+	for (int i = -4; i <= 4; i++) ks += k[i + 4] = expf(-(float)(i * i) / (2 * SOFT_SIGMA * SOFT_SIGMA));
+	for (int i = 0; i < 9; i++) k[i] /= ks;
+	// blurred across, then down; past the frame's edge as its edge pixel (an outline that reaches the edge stays solid there)
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * m[y * W + max(0, min(W - 1, x + i))];
+		t[y * W + x] = s;
+	}
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * t[max(0, min(H - 1, y + i)) * W + x];
+		float u = s - 0.5f + 0.5f; // a half step wide: (s - 0.5) / 0.5 * 0.5 + 0.5 = s
+		u = u < 0 ? 0 : u > 1 ? 1 : u;
+		a[y * W + x] = (BYTE)(u * u * (3 - 2 * u) * 255 + 0.5f);
+	}
+	// colours: the art inside the outline, bled outwards (6 steps, the average of the known neighbours)
+	for (int i = 0; i < W * H; i++) { known[i] = m[i] != 0; col[i] = known[i] ? hd[i] & 0xffffff : 0; }
+	for (int pass = 0; pass < 6; pass++) {
+		BYTE *nk = (BYTE *)t; // (t is free now: the new known flags)
+		memcpy(nk, known, W * H);
+		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+			if (known[y * W + x]) continue;
+			int r = 0, g = 0, b = 0, c = 0;
+			for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+				int xx = x + dx, yy = y + dy;
+				if (xx < 0 || yy < 0 || xx >= W || yy >= H || !known[yy * W + xx]) continue;
+				DWORD p = col[yy * W + xx];
+				r += p >> 16 & 0xff; g += p >> 8 & 0xff; b += p & 0xff; c++;
+			}
+			if (c) { col[y * W + x] = (r / c) << 16 | (g / c) << 8 | (b / c); nk[y * W + x] = 1; }
+		}
+		memcpy(known, nk, W * H);
+	}
+	free(m); free(t); free(known);
+	free(f->col);
+	f->alpha = a; f->col = col;
+	return f;
+}
+
+// stamp_sprite for a panel icon with soft edges. FALSE: not one (the usual stamp follows).
+static BOOL soft_stamp(int set, const char *setName, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h, int x, int y)
+{
+	if (_strnicmp(setName, "misc_cty", 8) || !county_map_on() || IN_BATTLE_NOW() || g_ownScroll || x < PANEL_X || x + w > 640) return FALSE;
+	const soft_frame *f = soft_frame_get(set, data, index, idx, hd, w, h);
+	if (!f) return FALSE;
+	if (!g_soUnder) {
+		g_soUnder = malloc(SOFT_W * GAME_H * 16); g_soOut = malloc(SOFT_W * GAME_H * 16);
+		g_soUnderIdx = calloc(SOFT_W, GAME_H); g_soHas = calloc(SOFT_W, GAME_H);
+		if (!g_soUnder || !g_soOut || !g_soUnderIdx || !g_soHas) {
+			free(g_soUnder); free(g_soOut); free(g_soUnderIdx); free(g_soHas);
+			g_soUnder = g_soOut = NULL; g_soUnderIdx = g_soHas = NULL;
+			return FALSE;
+		}
+	}
+	int W = 2 * w;
+	for (int r = 0; r < h; r++) {
+		int fy = y + r;
+		if (fy < 0 || fy >= GAME_H) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < w; c++) {
+			BYTE v = idx[r * w + c];
+			int fx = x + g_back->org + c;
+			if (fx < 0 || fx >= g_back->w || (v && row[fx] != v)) continue;
+			const BYTE *a0 = f->alpha + (2 * r) * W + 2 * c, *a1 = a0 + W;
+			BYTE al[4] = { a0[0], a0[1], a1[0], a1[1] };
+			if (!v && !(al[0] | al[1] | al[2] | al[3])) continue;
+			int p = fy * MAX_W + fx, q = fy * SOFT_W + (x + c - PANEL_X);
+			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
+			DWORD *u = g_soUnder + q * 4, *out = g_soOut + q * 4;
+			// the layer is not what was written here last: something else stamped it since (the plate)
+			if (!g_soHas[q] || o0[0] != out[0] || o0[1] != out[1] || o1[0] != out[2] || o1[1] != out[3]) {
+				g_soHas[q] = 0;
+				g_soUnderIdx[q] = g_sprValid[p] ? g_sprShadow[p] : 0;
+				u[0] = o0[0]; u[1] = o0[1]; u[2] = o1[0]; u[3] = o1[1];
+			}
+			BOOL under = g_soUnderIdx[q] && (v || g_soUnderIdx[q] == row[fx]);
+			if (!v && !under) continue; // an edge over something that is not the plate's HD: left as it is
+			const DWORD *h0 = hd + (2 * r) * W + 2 * c, *h1 = h0 + W;
+			const DWORD *c0 = f->col + (2 * r) * W + 2 * c, *c1 = c0 + W;
+			DWORD art[4] = { h0[0], h0[1], h1[0], h1[1] }, soft[4] = { c0[0], c0[1], c1[0], c1[1] }, res[4];
+			for (int k = 0; k < 4; k++) {
+				if (!under) { res[k] = art[k]; continue; } // no plate kept: as the plain stamp
+				int A = al[k];
+				DWORD s = soft[k], b = u[k];
+				res[k] = (((s >> 16 & 0xff) * A + (b >> 16 & 0xff) * (255 - A) + 127) / 255) << 16 |
+					(((s >> 8 & 0xff) * A + (b >> 8 & 0xff) * (255 - A) + 127) / 255) << 8 |
+					(((s & 0xff) * A + (b & 0xff) * (255 - A) + 127) / 255);
+			}
+			o0[0] = res[0]; o0[1] = res[1]; o1[0] = res[2]; o1[1] = res[3];
+			memcpy(out, res, 16);
+			g_soHas[q] = 1;
+			g_sprShadow[p] = v ? v : row[fx];
+			g_sprValid[p] = 1;
+			g_sprDirty[fy] = 1;
+		}
+	}
+	return TRUE;
+}
+
 // A set is let go: what was made from it too.
 static void gp_forget(const BYTE *data)
 {
@@ -2931,6 +3810,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		}
 		return;
 	}
+	if (soft_stamp(set, setName, data, index, idx, hd, w, h, x, y)) return; // the side panel's icons: soft edges
 	static int logged;
 	if (g_timing && logged < 60) {
 		int total = 0, hit = 0;
@@ -2958,7 +3838,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 			o0[0] = h0[0]; o0[1] = h0[1];
 			o1[0] = h1[0]; o1[1] = h1[1];
 			g_sprShadow[fy * MAX_W + fx] = v;
-			g_sprValid[fy * MAX_W + fx] = 1;
+			g_sprValid[fy * MAX_W + fx] = g_clMapDraw ? 3 : 1;
 			g_sprDirty[fy] = 1;
 			if (gnd) {
 				DWORD *q0 = g_gndLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *q1 = q0 + 2 * MAX_W;
@@ -3043,7 +3923,7 @@ static mini_paint_t o_mini_paint;
 static void __cdecl h_mini_paint(unsigned player, int x, int y, int mode)
 {
 	o_mini_paint(player, x, y, mode);
-	if (!g_sprLayer || !g_back || !g_layer) return; // g_layer: g_tilePal is loaded
+	if (!g_sprLayer || !g_back || !g_layer || !g_hdTiles) return; // g_layer: g_tilePal is loaded (and not only for g_artLite)
 	if (!g_miniHD) { mini_forget(x, y); return; }
 	g_layerGen++;
 	// The map's own palette, not the screen's: coming back from another screen the screen is still
@@ -3203,6 +4083,7 @@ static void screen_sprites(const PALETTEENTRY *pal, int sx, int sw)
 	if (!g_sprLayer || county_map_on() || IN_BATTLE_NOW()) return;
 	for (int i = 1; i < 256; i++) // (colours only, and not 0, which GAME_PAL forces black: g_sprPal may come from it)
 		if (pal[i].peRed != g_sprPal[i].peRed || pal[i].peGreen != g_sprPal[i].peGreen || pal[i].peBlue != g_sprPal[i].peBlue) return;
+	g_ovlSpr = 1;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *ss = SPR_S + y * MAX_W + sx, *sv = SPR_V + y * MAX_W + sx;
@@ -3324,6 +4205,8 @@ static void hv_start_read_ahead(const char *path)
 	struct hv_ahead *a = calloc(1, sizeof *a);
 	if (!a) return;
 	a->gen = InterlockedIncrement(&g_hvGen);
+	char modPath[MAX_PATH];
+	if (mods_hd_file(path, modPath, sizeof modPath) > 0) path = modPath;   // (a mod's HD frames: hv_open read them)
 	if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) { // a loose file
 		WIN32_FILE_ATTRIBUTE_DATA fa;
 		if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fa)) { free(a); return; }
@@ -3454,7 +4337,18 @@ static void *__stdcall h_SmackOpen(const char *name, DWORD flags, DWORD extra)
 	// the pack - Smacker is given the pack's handle at its place (SMACKFILEHANDLE, 0x1000) - in place
 	// of the game's own file.
 	HANDLE packed = INVALID_HANDLE_VALUE;
-	if (name && !(flags & 0x1000) && g_pak) {
+	// A mod's video: its disc-quality one (lords2hd\videos\) or the game's name, played from the mod's folder.
+	char modVid[MAX_PATH];
+	BOOL modded = FALSE;
+	if (name && !(flags & 0x1000) && g_modFileN) {
+		const char *base = strrchr(name, '\\'), *b2 = strrchr(name, '/');
+		base = max(base, b2); base = base ? base + 1 : name;
+		char path[MAX_PATH];
+		snprintf(path, sizeof path, "%s\\lords2hd\\videos\\%s", g_gameDir, base);
+		modded = mods_hd_file(path, modVid, sizeof modVid) > 0 || mods_game_file(base, modVid, sizeof modVid);
+		if (modded) { name = modVid; logf_("video %s: from a mod", base); }
+	}
+	if (name && !(flags & 0x1000) && g_pak && !modded) {
 		const char *base = strrchr(name, '\\'), *b2 = strrchr(name, '/');
 		base = max(base, b2); base = base ? base + 1 : name;
 		char path[MAX_PATH];
@@ -3649,8 +4543,19 @@ static HMMIO pak_sound(const char *loosePath, const char *base, DWORD flags)
 	if (a < STREAM_NAMES || a >= STREAM_NAMES + 2 * 16) {
 		const char *dot = strrchr(base, '.');
 		if (dot && !lstrcmpiA(dot, ".wav") && g_logLoads) logf_("sound opened: %s", base);
+		if (dot && !lstrcmpiA(dot, ".wav") && g_modFileN && !(flags & (MMIO_WRITE | MMIO_READWRITE | MMIO_CREATE))) {
+			// a mod's sound: its restored one (lords2hd\sound\, with Lords2Resounded on), else the game's name
+			char modPath[MAX_PATH];
+			snprintf(alt, sizeof alt, "%s\\lords2hd\\sound\\%s", g_gameDir, base);
+			if ((g_resounded && mods_hd_file(alt, modPath, sizeof modPath) > 0) || mods_game_file(base, modPath, sizeof modPath)) {
+				HMMIO h = o_mmioOpenA(modPath, info, flags);
+				if (h) return h;
+			}
+		}
 		if (dot && !lstrcmpiA(dot, ".wav") && g_resounded) { // Off: the game's own voices
 			snprintf(alt, sizeof alt, "%s\\lords2hd\\sound\\%s", g_gameDir, base);
+			char modPath[MAX_PATH];
+			if (mods_hd_file(alt, modPath, sizeof modPath) < 0) return o_mmioOpenA(name, info, flags);   // (under a mod's sound)
 			if (GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES) {
 				HMMIO h = o_mmioOpenA(alt, info, flags);
 				if (h) {
@@ -4177,11 +5082,15 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	DWORD waveT = GetTickCount();
 	g_waveActive = FALSE;
 	wave_tables();
-	if (!g_layer || !g_hdTiles || (!county_map_on() && !overview) || (zoom != 0 && !overview)) return;
+	if (!g_layer || (!g_hdTiles && !g_artLite) || (!county_map_on() && !overview) || (zoom != 0 && !overview)) return;
+	BOOL looks = g_countyLooks && g_hdTiles && !g_clNoWide && zoom == 0 && sw <= MAX_W;   // county looks: the fires, sprites' colour
+	int mapR = sw - (GAME_W - 0x1de);                          // (the map's right edge: the side panel is the last 162 columns)
 	BYTE ok[256];
 	for (int i = 0; i < 256; i++)
 		ok[i] = pal[i].peRed >> 2 == g_tilePal[i * 3] && pal[i].peGreen >> 2 == g_tilePal[i * 3 + 1] &&
 			pal[i].peBlue >> 2 == g_tilePal[i * 3 + 2];
+	memcpy(g_tlOk, ok, sizeof ok);
+	g_ovlSpr = 2; g_ovlTl = TRUE;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *sh = TL_S + y * MAX_W + sx, *va = TL_V + y * MAX_W + sx;
@@ -4191,6 +5100,10 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		const BYTE *gs = g_gndLayer ? g_gndShadow + y * MAX_W + sx : NULL, *gv = gs ? g_gndValid + y * MAX_W + sx : NULL;
 		const DWORD *g0 = gs ? g_gndLayer + (2 * y) * (2 * MAX_W) + 2 * sx : NULL, *g1 = g0 ? g0 + 2 * MAX_W : NULL;
 		DWORD *o0 = g_frame2x + (2 * y) * (2 * sw), *o1 = o0 + 2 * sw;
+		BYTE *mk = looks ? g_clMask + y * sw : NULL;
+		if (mk) memset(mk, 0, sw);
+		if (y < 24 || y > 0x1da) mk = NULL;   // (the map's rows and columns only: not the bars or the side panel's sprites)
+		const BYTE *cf = mk && CL_FX ? CL_FX + y * MAX_W + sx : NULL;
 		for (int x = 0; x < sw; x++) {
 			if (!ok[fr[x]]) continue;
 			BOOL spr = sv[x] && fr[x] == ss[x];
@@ -4199,14 +5112,22 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 			if (spr) {
 				o0[2 * x] = s0[2 * x]; o0[2 * x + 1] = s0[2 * x + 1];
 				o1[2 * x] = s1[2 * x]; o1[2 * x + 1] = s1[2 * x + 1];
+				if (mk && x < mapR && sv[x] == 3) mk[x] = 1;   // (one of the map's: not a window over it)
+				if (cf && cf[x] && x < mapR && sv[x] == 3) {   // county looks: as the ground under it
+					o0[2 * x] = cl_grade_px(o0[2 * x], cf[x]); o0[2 * x + 1] = cl_grade_px(o0[2 * x + 1], cf[x]);
+					o1[2 * x] = cl_grade_px(o1[2 * x], cf[x]); o1[2 * x + 1] = cl_grade_px(o1[2 * x + 1], cf[x]);
+				}
 			}
 			else if (gv && gv[x] && fr[x] == gs[x]) { // the Town Center's ground, where a peasant was rubbed out
 				o0[2 * x] = g0[2 * x]; o0[2 * x + 1] = g0[2 * x + 1];
 				o1[2 * x] = g1[2 * x]; o1[2 * x + 1] = g1[2 * x + 1];
 			}
 			else if (va[x] && fr[x] == sh[x]) {
-				o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
-				o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
+				if (g_hdTiles) { // (g_artLite: the original ground stays, under the foam)
+					o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
+					o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
+				}
+				if (mk && x < mapR) mk[x] = 1;
 				if (g_shoreWaves && zoom == 0 && g_waveD) {
 					int X = 2 * (x + sx), Y = 2 * y;
 					const BYTE *w0 = TL_W + Y * (2 * MAX_W) + X, *w1 = w0 + 2 * MAX_W;
@@ -4222,6 +5143,7 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		}
 	}
 	g_waveActive = waved;
+	if (looks) cl_overlay(sx, sw);
 }
 
 // Sharp text: each letter is enlarged by the EPX rule from its own shape into a layer of 2x palette
@@ -4282,8 +5204,9 @@ static void tile_publish(int y0, int y1)
 	if (!g_layerS) {
 		DWORD *l = malloc((size_t)MAX_W * 2 * GAME_H * 2 * 4);
 		BYTE *s = calloc(MAX_W, GAME_H), *v = calloc(MAX_W, GAME_H), *w = g_waveD ? calloc(MAX_W * 2, GAME_H * 2) : NULL;
-		if (!l || !s || !v || (g_waveD && !w)) { free(l); free(s); free(v); free(w); return; }
-		g_layerShadowS = s; g_layerValidS = v; g_waveDS = w;
+		BYTE *f = g_clFx ? calloc(MAX_W, GAME_H) : NULL;
+		if (!l || !s || !v || (g_waveD && !w) || (g_clFx && !f)) { free(l); free(s); free(v); free(w); free(f); return; }
+		g_layerShadowS = s; g_layerValidS = v; g_waveDS = w; g_clFxS = f;
 		MemoryBarrier();
 		g_layerS = l;
 		tile_dirty(0, GAME_H);
@@ -4299,6 +5222,7 @@ static void tile_publish(int y0, int y1)
 		}
 		memcpy(g_layerShadowS + (size_t)y * MAX_W, g_layerShadow + (size_t)y * MAX_W, cw);
 		memcpy(g_layerValidS + (size_t)y * MAX_W, g_layerValid + (size_t)y * MAX_W, cw);
+		if (g_clFxS) memcpy(g_clFxS + (size_t)y * MAX_W, g_clFx + (size_t)y * MAX_W, cw);
 	}
 }
 
@@ -4328,9 +5252,9 @@ static void text_publish(int y0, int y1)
 	if (!g_txt || !g_back) return;
 	int W = g_txtW, H = g_txtH;
 	if (!g_txtS) {
-		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H); // (set last, as in spr_publish)
-		if (!l || !s || !v) { free(l); free(s); free(v); return; }
-		g_txtShadowS = s; g_txtValidS = v;
+		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H), *b = calloc(W, H); // (set last, as in spr_publish)
+		if (!l || !s || !v || !b) { free(l); free(s); free(v); free(b); return; }
+		g_txtShadowS = s; g_txtValidS = v; g_txtBgS = b;
 		MemoryBarrier();
 		g_txtS = l;
 		rows_dirty(g_txtDirty, 0, H);
@@ -4341,6 +5265,7 @@ static void text_publish(int y0, int y1)
 		memcpy(g_txtS + y * W * 4, g_txt + y * W * 4, W * 4);
 		memcpy(g_txtShadowS + y * W, g_txtShadow + y * W, W);
 		memcpy(g_txtValidS + y * W, g_txtValid + y * W, W);
+		memcpy(g_txtBgS + y * W, g_txtBg + y * W, W);
 	}
 }
 
@@ -4374,7 +5299,8 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 		g_txt = malloc(W * H * 4);
 		g_txtShadow = malloc(W * H);
 		g_txtValid = calloc(W, H);
-		if (!g_txt || !g_txtShadow || !g_txtValid) { g_hdText = FALSE; return; }
+		g_txtBg = calloc(W, H);
+		if (!g_txt || !g_txtShadow || !g_txtValid || !g_txtBg) { g_hdText = FALSE; return; }
 		g_txtW = W; g_txtH = H;
 	}
 	if (W != g_txtW || H > g_txtH) return; // (a back buffer of another size: the layers are not its)
@@ -4396,7 +5322,7 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 			int f = fy * W + fx;
 			BYTE old = before[r * w + c], now = g_back->bits[fy * g_back->pitch + fx];
 			BYTE *t = g_txt + f * 4;
-			if (!(g_txtValid[f] && g_txtShadow[f] == old)) t[0] = t[1] = t[2] = t[3] = old;
+			if (!(g_txtValid[f] && g_txtShadow[f] == old)) { t[0] = t[1] = t[2] = t[3] = old; g_txtBg[f] = old; }
 			for (int i = 0; i < 4; i++) if (s[i]) t[i] = colour >= 0 ? (BYTE)colour : now;
 			g_txtShadow[f] = now;
 			g_txtValid[f] = 1;
@@ -4518,17 +5444,82 @@ static void scroll_overlays_lay(int sw)
 		}
 	}
 }
+// The game's hover box (FUN_00476e95 draws it at 0x4eb268/0x4eb270 while 0x4eac00 holds its text, outlined by
+// FUN_00403cf4 in colour 0x3f): hovering the side panel puts it to the cursor's left, reaching over the field, and
+// the zoomed-out county map covered that part (a player's picture: "ed next", its number below the box). Found in the
+// frame by its outline, its pixels as composed are kept before the map goes on (tip_catch) and put back (tip_lay).
+#define TIP_MAX_W 240
+#define TIP_MAX_H 64
+static DWORD g_tipKeep[(2 * TIP_MAX_W) * (2 * TIP_MAX_H)];
+static int g_tipC0, g_tipY, g_tipW, g_tipH;   // frame column, row and size of the box kept (g_tipW 0: none)
+// The box's size from its outline: its top row and left column of colour 0x3f from frame column c0, row y. FALSE: no box there.
+static BOOL tip_find(const BYTE *f8, int sw, int c0, int y, int *w, int *h)
+{
+	if (c0 < 0 || y < 0 || c0 >= sw || y >= GAME_H || f8[y * sw + c0] != 0x3f) return FALSE;
+	int a = 0, b = 0;
+	while (c0 + a < sw && a < TIP_MAX_W && f8[y * sw + c0 + a] == 0x3f) a++;
+	while (y + b < GAME_H && b < TIP_MAX_H && f8[(y + b) * sw + c0] == 0x3f) b++;
+	if (a < 16 || b < 8 || f8[(y + b - 1) * sw + c0 + a - 1] != 0x3f) return FALSE;
+	*w = a; *h = b;
+	return TRUE;
+}
+static void tip_catch(int sx, int sw)
+{
+	g_tipW = 0;
+	if (!*(int *)0x0053f250 || !*(int *)0x004eac00) return;
+	int c0 = *(int *)0x004eb268 + g_off - sx, y = *(int *)0x004eb270, w, h;
+	if (!tip_find(g_frame8, sw, c0, y, &w, &h)) return;
+	for (int r = 0; r < 2 * h; r++) memcpy(g_tipKeep + r * (2 * w), g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, 2 * w * 4);
+	g_tipC0 = c0; g_tipY = y; g_tipW = w; g_tipH = h;
+}
+static void tip_lay(int sw)
+{
+	int w = g_tipW, c0 = g_tipC0, y = g_tipY;
+	if (!w) return;
+	for (int r = 0; r < 2 * g_tipH; r++) memcpy(g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, g_tipKeep + r * (2 * w), 2 * w * 4);
+	g_tipW = 0;
+}
+static BYTE g_txtMark[MAX_W * GAME_H]; // text_overlay's: the letters shown (1 drawn soft, 2 as they are)
+static BYTE g_txtNear[MAX_W * GAME_H]; // ... the pixels next to a soft one (= its g_txtGen)
+static BYTE g_txtGen;
+static BYTE g_txtIn2[2 * MAX_W * 2 * GAME_H], g_txtCol2[2 * MAX_W * 2 * GAME_H]; // ... at 2x: the letter's own pixels, their colours
+static short g_txtRow0[GAME_H], g_txtRow1[GAME_H];
+// The soft edges at 2x: a letter's share of each pixel's 5x5 neighbourhood, weighted (1, 10, 22, 10, 1 each
+// way, about sigma 0.8: g_txtK2), sharpened (a straight edge stays where it was, the steps of a curve are
+// smoothed): g_txtAlpha, 0..255, by that weighted count.
+#define TXT_KSUM (44 * 44)
+static const int g_txtK1[5] = { 1, 10, 22, 10, 1 };
+static BYTE g_txtAlpha[TXT_KSUM + 1];
+static void txt_alpha_init(void)
+{
+	for (int n = 0; n <= TXT_KSUM; n++) {
+		float a = ((float)n / TXT_KSUM - 0.5f) * 1.5f + 0.5f;
+		a = a < 0 ? 0 : a > 1 ? 1 : a;
+		g_txtAlpha[n] = (BYTE)(a * a * (3 - 2 * a) * 255 + 0.5f);
+	}
+}
 static void text_overlay(int sx, int sw)
 {
+	int spr = g_ovlSpr;
+	BOOL tl = g_ovlTl;
+	g_ovlSpr = 0; g_ovlTl = FALSE;
 	if (!g_txt || !g_hdText) return;
 	int W = g_txtW;
 	if (sx < 0 || sx + sw > W || GAME_H > g_txtH || W != g_back->w) return; // (layers made for another back buffer size)
 	// what the frame on screen had (see text_publish); the live layer until the first copy
 	const BYTE *g_txt_ = g_txtS ? g_txtS : g_txt, *shadow = g_txtS ? g_txtShadowS : g_txtShadow, *valid = g_txtS ? g_txtValidS : g_txtValid;
+	const BYTE *bgL = g_txtS ? g_txtBgS : g_txtBg;
+	if (!bgL) return;
+	// 1. Each letter pixel the frame still shows: what was under the letter (the HD art there, else the
+	// colour doubled), the letter's own sub-pixels left for 2. Remembered ones (2) are drawn as they are.
+	int y0 = GAME_H, y1 = -1;
+	if (++g_txtGen == 0) { memset(g_txtNear, 0, sizeof g_txtNear); g_txtGen = 1; }
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
+		BYTE *mk = g_txtMark + y * sw;
 		int f0 = y * W + sx;
 		DWORD *o0 = g_frame2x + (2 * y) * (2 * sw), *o1 = o0 + 2 * sw;
+		g_txtRow0[y] = (short)sw; g_txtRow1[y] = -1;
 		for (int x = 0; x < sw; x++) {
 			int f = f0 + x;
 			if (!valid[f] || fr[x] != shadow[f]) continue;
@@ -4541,10 +5532,104 @@ static void text_overlay(int sx, int sw)
 				if (around < 2) continue;
 			}
 			const BYTE *t = g_txt_ + f * 4;
-			o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
-			o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+			if (valid[f] == 2) {
+				o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
+				o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+				mk[x] = 2;
+				continue;
+			}
+			mk[x] = 1;
+			for (int ny = max(y - 1, 0); ny <= min(y + 1, GAME_H - 1); ny++)
+				for (int nx = max(x - 1, 0); nx <= min(x + 1, sw - 1); nx++) g_txtNear[ny * sw + nx] = g_txtGen;
+			for (int q = 0; q < 4; q++) {
+				int I = (2 * y + (q >> 1)) * (2 * sw) + 2 * x + (q & 1);
+				g_txtIn2[I] = t[q] != bgL[f];
+				g_txtCol2[I] = t[q];
+			}
+			if (x < g_txtRow0[y]) g_txtRow0[y] = (short)x;
+			g_txtRow1[y] = (short)x;
+			if (y < y0) y0 = y;
+			y1 = y;
+			BYTE b = bgL[f];
+			if (fr[x] == b) continue; // (the frame shows what was under it: its HD pixels are there already)
+			DWORD u[4];
+			int i = y * MAX_W + sx + x;
+			if (spr && (spr == 1 || g_tlOk[b]) && SPR_V[i] && SPR_S[i] == b) {
+				const DWORD *s = SPR_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else if (tl && g_tlOk[b] && TL_V[i] && TL_S[i] == b) {
+				const DWORD *s = TL_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else u[0] = u[1] = u[2] = u[3] = g_lut[b];
+			o0[2 * x] = u[0]; o0[2 * x + 1] = u[1];
+			o1[2 * x] = u[2]; o1[2 * x + 1] = u[3];
 		}
 	}
+	if (y1 < 0) { memset(g_txtMark, 0, (size_t)sw * GAME_H); return; }
+	// 2. The letters, laid over that with soft edges (g_txtAlpha), in the letter's colour (past its edge,
+	// its neighbours'). Between two of the letter's own colours the edge stays hard. Pixels next to a letter
+	// take its edge too. Only the pixels next to a soft letter pixel (g_txtNear).
+	if (!g_txtAlpha[TXT_KSUM]) txt_alpha_init();
+	int W2 = 2 * sw, H2 = 2 * GAME_H;
+	for (int Y = max(2 * y0 - 2, 0); Y <= min(2 * y1 + 3, H2 - 1); Y++) {
+		int by = Y >> 1, b0 = sw, b1 = -1;
+		for (int r = max(by - 1, y0); r <= min(by + 1, y1); r++)
+			if (g_txtRow1[r] >= 0) { b0 = min(b0, g_txtRow0[r]); b1 = max(b1, g_txtRow1[r]); }
+		const BYTE *nearRow = g_txtNear + by * sw, *mkRow = g_txtMark + by * sw, *inRow = g_txtIn2 + Y * W2, *colRow = g_txtCol2 + Y * W2;
+		DWORD *oRow = g_frame2x + Y * W2;
+		for (int bx = max(b0 - 1, 0); bx <= min(b1 + 1, sw - 1); bx++) {
+			if (nearRow[bx] != g_txtGen || mkRow[bx] == 2) continue;
+			int vs[6]; // the letter pixels summed down columns 2 bx - 2 .. 2 bx + 3 (5 rows, weighted)
+			if (Y >= 2 && Y < H2 - 2 && bx >= 1 && bx < sw - 1) { // (inside the frame: no edges to mind)
+				const BYTE *c = g_txtIn2 + (Y - 2) * W2 + 2 * bx - 2;
+				for (int k = 0; k < 6; k++)
+					vs[k] = c[k] + 10 * c[W2 + k] + 22 * c[2 * W2 + k] + 10 * c[3 * W2 + k] + c[4 * W2 + k];
+			}
+			else for (int k = 0; k < 6; k++) {
+				int X = 2 * bx - 2 + k, v = 0;
+				if (X >= 0 && X < W2)
+					for (int dy = -2; dy <= 2; dy++)
+						if (Y + dy >= 0 && Y + dy < H2 && g_txtIn2[(Y + dy) * W2 + X]) v += g_txtK1[dy + 2];
+				vs[k] = v;
+			}
+			if (!(vs[0] | vs[1] | vs[2] | vs[3] | vs[4] | vs[5])) continue;
+			for (int h = 0; h < 2; h++) {
+				int X = 2 * bx + h;
+				const int *v = vs + h; // v[0..4]: X - 2 .. X + 2
+				int n = v[0] + 10 * v[1] + 22 * v[2] + 10 * v[3] + v[4];
+				if (!n) continue;
+				int a = g_txtAlpha[n];
+				BOOL self = inRow[X];
+				if (self && a == 255) { oRow[X] = g_lut[colRow[X]]; continue; }
+				if (!a) continue;
+				DWORD c;
+				if (self) c = g_lut[colRow[X]];
+				else { // past the edge: its neighbours' colours, weighted as the kernel
+					int r = 0, g = 0, b = 0, ws = 0;
+					for (int dy = -2; dy <= 2; dy++) {
+						int YY = Y + dy;
+						if (YY < 0 || YY >= H2) continue;
+						for (int dx = -2; dx <= 2; dx++) {
+							int XX = X + dx;
+							if (XX < 0 || XX >= W2 || !g_txtIn2[YY * W2 + XX]) continue;
+							int w = g_txtK1[dx + 2] * g_txtK1[dy + 2];
+							DWORD q = g_lut[g_txtCol2[YY * W2 + XX]];
+							r += w * (q >> 16 & 255); g += w * (q >> 8 & 255); b += w * (q & 255); ws += w;
+						}
+					}
+					c = (DWORD)((r / ws) << 16 | (g / ws) << 8 | b / ws);
+				}
+				DWORD u = oRow[X];
+				int na = 255 - a;
+				oRow[X] = (DWORD)((((u >> 16 & 255) * na + (c >> 16 & 255) * a + 127) / 255) << 16 |
+					(((u >> 8 & 255) * na + (c >> 8 & 255) * a + 127) / 255) << 8 | ((u & 255) * na + (c & 255) * a + 127) / 255);
+			}
+		}
+	}
+	for (int Y = 2 * y0; Y <= 2 * y1 + 1; Y++) memset(g_txtIn2 + Y * W2, 0, W2);
+	memset(g_txtMark, 0, (size_t)sw * GAME_H);
 }
 
 static volatile LONG g_forcePresent; // the window needs repainting even if the frame is the same
@@ -4556,7 +5641,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 17
+#define MENU_TABS 19
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -4639,8 +5724,11 @@ static const DWORD kReclaimMenSites[] = { 0x0044c15a, 0x0044c167, 0x0044c16e, 0x
 static const DWORD kReclaimStageSites[3] = { 0x0044c19f, 0x0044c1c1, 0x0044c1e3 };
 static DWORD reclaim_stage(int k, int work) { return (DWORD)((k * work + 3) / 4); } // as Jen's: 200, 400, 600 for 800
 // The F10 choices (the ini takes any value from 1 to the most)
-static const int kDoorInSteps[] = { 1000, 2500, 5000, 10000, 20000, 50000, 100000 };
-static const int kDoorOutSteps[] = { 5000, 10000, 20000, 40000, 80000, 100000 };
+// Every 5000 up to 80000 (a player asked for finer steps than Jen's), then 100000.
+static const int kDoorInSteps[] = { 1000, 2500, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000,
+	65000, 70000, 75000, 80000, 100000 };
+static const int kDoorOutSteps[] = { 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000, 65000, 70000,
+	75000, 80000, 100000 };
 static const int kReclaimWorkSteps[] = { 200, 400, 800, 1600, 3200 };
 static const int kReclaimMenSteps[] = { 100, 200, 400, 800 };
 static const int kPopSteps[] = { 0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000 };   // (0: the game's own)
@@ -4728,7 +5816,7 @@ static BOOL reclaim_hold(int work, int men)
 #define GAME_SPEED ((int *)0x0053f230)
 // Black Death (FUN_00448f6f, the plague in a county): a county under 100 people is spared it. Off (Jen's Disabled):
 // every county is (the jge after "under 100?" nopped; the event still comes up, as Jen's). Milder (Jen's 50% Reduced):
-// the people it takes (40, 30, 20 or 30 in a hundred by difficulty, DAT_0053fbab) halved, and the county's DAT_0053f9bb
+// the people it takes (40, 30, 20 or 30 in a hundred by season, 0x57c934: winter, spring, summer, autumn; DAT_0053fbab) halved, and the county's DAT_0053f9bb
 // loses 10 instead of 20, capped at 63 instead of 25.
 static const JenSite kPlagueOff[] = { { 0x00448f83, 6, { 0x0F, 0x8D, 0x23, 0x00, 0x00, 0x00 }, { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 } } };
 static const JenSite kPlagueMild[] = {
@@ -4977,7 +6065,8 @@ static void jen_econ_sync(BOOL on)
 		if (ok) g_jeNow.army = army;
 		logf_("army size: %s%d", ok ? "" : "failed: unexpected code; ", army);
 	}
-	int lim = g_jeNow.army, icon1 = on && g_jenIcons ? lim / 5 : ICON_1, icon2 = on && g_jenIcons ? lim * 2 / 5 : ICON_2;
+	int lim = g_jeNow.army, icon1 = on && g_jenIcons ? lim * g_jenIcons / 5 : ICON_1,
+		icon2 = on && g_jenIcons ? lim * (g_jenIcons + 1) / 5 : ICON_2;   // (1 to 3: from 1/5 and 2/5 up to 3/5 and 4/5)
 	if (g_jeOk[JE_ICONS] && (icon1 != g_jeNow.icon1 || icon2 != g_jeNow.icon2)) {
 		BOOL ok = dwords_put(&kIconSites[0], 1, g_jeNow.icon1, icon1) && dwords_put(&kIconSites[1], 1, g_jeNow.icon2, icon2);
 		g_jeOk[JE_ICONS] = ok;
@@ -5225,11 +6314,12 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS,
+	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_COUNT };
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_MODS, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY; M_MODS: System, the mods that are on, mods.h)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -5255,7 +6345,12 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 13
 #define TAB_COSTS 14
 #define TAB_FIXES 15
-#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress), after the Mods panel's in the list
+#define TAB_DEBUG 16   // F10's Experimental tab: the 2.5D battlefield (work in progress) and the saves (save_*), after the Mods panel's in the list
+#define TAB_ALERTS 17  // F10's campaign alerts (alerts_*), after Experimental in the list
+static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
+static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
+static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
+#define TAB_COUNTY 18  // F10's County map: the overlay, the hover box and the ledger (co_*), after Alerts in the list
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -5264,12 +6359,12 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
-	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
+	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
@@ -5282,7 +6377,9 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, -1 },
+	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
+	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5319,7 +6416,7 @@ static const char *menu_desc(int i, int line)
 		{ "What the merchant pays for one (it asks for that plus", "a share, unless the buy price is set). Single player only" }, // UC_SELL
 		{ "What the merchant asks for one (never below its sell", "price) from you and the AI lords. Single player only" },        // UC_BUY
 	};
-	if (i >= M_JEN_SPEED && i < M_COUNT) return kDesc2[i - M_JEN_SPEED][line != 0];
+	if (i >= M_JEN_SPEED && i <= M_JEN_COST_LAST) return kDesc2[i - M_JEN_SPEED][line != 0];
 	if (menu_design(i)) return line ? "skirmish castles. From the next siege; single player only" : "The map its sieges are fought on: its own or one of the";
 	return i >= M_JEN_RATION && i < M_JEN_DESIGN ? kDesc[i - M_JEN_RATION][line != 0] : NULL;
 }
@@ -5365,11 +6462,27 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
+	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
+		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS || tab == TAB_COUNTY;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
+// Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
+// wider line is as narrow as it can be (on a tie, the fewer on the first).
+static int menu_tab_split(const int *w, int m, int gap)
+{
+	int best = m, bestW = 0x7fffffff;
+	for (int s = 1; s < m; s++) {
+		int a = (s - 1) * gap, b = (m - s - 1) * gap;
+		for (int i = 0; i < m; i++) { if (i < s) a += w[i]; else b += w[i]; }
+		if (max(a, b) < bestW) { bestW = max(a, b); best = s; }
+	}
+	return best;
+}
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
-static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
+static BOOL alerts_row(int i) { return i >= M_AL_GOTO && i <= M_AL_PAUSE; }
+static BOOL menu_new(int i) { return menu18_row(i) || alerts_row(i); } // marked "new"
+static void alerts_value(int i, char *v, int n);   // (below, with the alerts)
+static void alerts_change(int i);
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
 // Run as administrator Off, in a game no restart can apply it to (g_daNoWrite): the System tab says why.
@@ -5378,6 +6491,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 {
 	*restart = FALSE;
 	if (menu18_row(i)) { menu18_value(i, v, n, restart); return; }
+	if (alerts_row(i)) { alerts_value(i, v, n); return; }
 	if (menu_design(i)) { // a castle kind's siege map
 		int k = i - M_JEN_DESIGN, c = g_jenDesign[k];
 		snprintf(v, n, "%s%s", c ? kCdName[kCdChoices[k][c - 1]] : "Original", cd_ok() ? "" : " (unavailable)");
@@ -5389,7 +6503,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_SCREENS: snprintf(v, n, "%s", g_showScreens ? "On" : "Off"); *restart = g_showScreens && !g_hdScreens; break;
 	case M_TILES: snprintf(v, n, "%s", g_showTiles ? "On" : "Off"); *restart = g_showTiles && !g_hdTiles; break;
 	case M_TEXT: snprintf(v, n, "%s", g_hdText ? "On" : "Off"); break;
-	case M_WAVES: snprintf(v, n, "%s", g_shoreWaves ? "On" : "Off"); break;
+	case M_WAVES: snprintf(v, n, "%s", g_shoreWaves ? "On" : "Off"); *restart = g_shoreWaves && !g_hdTiles && !g_artLite; break; // (the AI map art off: the ground is loaded at the start for the foam)
 	case M_LIMIT: snprintf(v, n, "%s", g_frameLimit ? "120 a second" : "Off (as the original)"); break;
 	case M_TUTORIAL: snprintf(v, n, "%s", !*(int *)0x0053f24c ? "Off" : g_tutorialOnce ? "Once" : "Every time"); break; // Off: the game's own option (0x53f24c)
 	case M_WASD: snprintf(v, n, "%s", g_wasdOn ? "On" : "Off"); break;
@@ -5404,6 +6518,17 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		snprintf(v, n, "%s", g_runAsAdminSet ? "On" : menu_system_cant_apply() ? "Off (can't apply here)" : "Off");
 		*restart = g_runAsAdminSet != g_runAsAdmin && !menu_system_cant_apply();
 		break;
+	case M_MODS: { // the mods that are on (lords2hd.ini [Mods], read at the start); in a multiplayer game, whether they load
+		char list[200];
+		mods_list_text(list, sizeof list);
+		// (the value column holds about 28 characters before the scroll's edge)
+		if (!g_modN) { snprintf(v, n, "None (see README)"); break; }
+		if (g_modFileN && *(int *)0x00553030 && !mods_mp_ok())
+			snprintf(v, n, "Off: %s", mp_rules_why() & RU_WHY_MODS ? "others' mods differ" : "multiplayer");
+		else if (lstrlenA(list) > 26) snprintf(v, n, "%d: %.20s...", g_modN, list);
+		else snprintf(v, n, "%s", list);
+		break;
+	}
 	case M_RENDERER: // a restart: once the GPU has drawn into the window, Windows no longer shows the CPU's drawing there
 		snprintf(v, n, "%s", g_gpuWantedSet ? (g_gpuWanted && !gpu_drawing() ? "Graphics card (failed)" : "Graphics card") : "Processor");
 		*restart = g_gpuWantedSet != g_gpuWanted;
@@ -5412,7 +6537,10 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_MINIPOP: snprintf(v, n, "%s", g_miniPop ? "On" : "Off"); break;
 	case M_WHEEL: snprintf(v, n, "%s", g_wheelZoom == 2 ? "Up to 4x" : g_wheelZoom ? "Up to 2x (normal size)" : "Off"); break;
 	case M_COUNTY: snprintf(v, n, "%s", g_countyZoom ? "On" : "Off"); break;
-	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); break;
+	case M_CO_VIEW: snprintf(v, n, "%s", kCoViewName[g_coView]); break;
+	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
+	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
+	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
 		int f = i - M_BF_PATH;
@@ -5424,6 +6552,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
+	case M_CLOOKS: snprintf(v, n, "%s%s", kClName[g_countyLooks >= 0 && g_countyLooks <= 2 ? g_countyLooks : 0], g_countyLooks && g_clNoWide ? " (needs widescreen: Wide=1)" : g_countyLooks && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
@@ -5462,10 +6591,12 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_JEN_RESMUL: snprintf(v, n, "%dx%s%s", g_jenResMul, g_jenResMul == 1 ? " (original)" : "", g_jeOk[JE_RESMUL] ? "" : " (unavailable)"); break;
 	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", g_jenArmy, g_jenArmy == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
 	case M_JEN_ICONS:
-		if (g_jenIcons) snprintf(v, n, "On (2 men from %d, 3 from %d)%s", g_jenArmy / 5, g_jenArmy * 2 / 5, g_jeOk[JE_ICONS] ? "" : " (unavailable)");
+		if (g_jenIcons) snprintf(v, n, "%d/5 and %d/5 (2 men from %d, 3 from %d)%s", g_jenIcons, g_jenIcons + 1, g_jenArmy * g_jenIcons / 5, g_jenArmy * (g_jenIcons + 1) / 5, g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		else snprintf(v, n, "Off (original: 300 and 600)%s", g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
+	case M_QSAVE: snprintf(v, n, "%s%s", g_saveKeys ? "On (F6 save, F7 load)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
+	case M_BSAVE: snprintf(v, n, "%s%s", g_saveBattle ? "On (battle)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
 	}
 }
 // An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
@@ -5490,17 +6621,19 @@ static const char *const kSystemNoWrite[] = {   // and after it, when Off can't 
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
+	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks",
+	"Go there on letters", "Message history", "Enemy army warning", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
-	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price" };
+	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles",
+	"Overlay", "Info on hover", "Ledger and keys", "Mods" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -5535,6 +6668,7 @@ static void resound_sample(void)
 }static void menu_change(int i)
 {
 	if (menu18_row(i)) { menu18_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
+	if (alerts_row(i)) { alerts_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	switch (i) {
 	case M_UPSCALE: g_upscaleCR = (g_upscaleCR + 1) % 3; WritePrivateProfileStringA("Display", "Upscale", g_upscaleCR == 2 ? "fsr" : g_upscaleCR ? "catmullrom" : "bilinear", g_iniPath); break;
 	case M_SCREENS: g_showScreens = !g_showScreens; ini_set("Display", "HDScreens", g_showScreens); break;
@@ -5560,6 +6694,8 @@ static void resound_sample(void)
 	case M_ARMY: g_armyPanel = !g_armyPanel; ini_set("Display", "ArmyPanel", g_armyPanel); break;
 	case M_LETTERS: g_letters = !g_letters; ini_set("Display", "Letters", g_letters); break;
 	case M_RESOUND: g_resounded = !g_resounded; ini_set("Display", "Resounded", g_resounded); resound_sample(); break;
+	case M_QSAVE: g_saveKeys = !g_saveKeys; ini_set("Game", "QuickSaveKeys", g_saveKeys); break;
+	case M_BSAVE: g_saveBattle = !g_saveBattle; ini_set("Game", "BattleSave", g_saveBattle); break;
 	case M_RUNASADMIN: g_runAsAdminSet = !g_runAsAdminSet; ini_set("Display", "RunAsAdmin", g_runAsAdminSet); break;
 	case M_RENDERER:
 		g_gpuWantedSet = !g_gpuWantedSet;
@@ -5575,6 +6711,9 @@ static void resound_sample(void)
 		g_countyZoom = !g_countyZoom; ini_set("Display", "CountyZoom", g_countyZoom);
 		if (!g_countyZoom) InterlockedExchange(&g_czOut, 0);
 		break;
+	case M_CO_VIEW: g_coView = (g_coView + 1) % CO_VIEWS; ini_set("Display", "CountyOverlay", g_coView); break;
+	case M_CO_HOVER: g_coHover = !g_coHover; ini_set("Display", "CountyHover", g_coHover); break;
+	case M_CO_KEYS: g_coKeys = !g_coKeys; ini_set("Display", "CountyLedger", g_coKeys); break;
 	case M_SEASONS: g_seasons = !g_seasons; ini_set("Display", "Seasons", g_seasons); seasons_rebind(); break; // the Town Center from its next visit (season_name), its peasants at once
 	case M_DARKTOWN: g_darkTown = !g_darkTown; ini_set("Display", "DarkTownCenter", g_darkTown); seasons_rebind(); break; // likewise
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: {
@@ -5586,6 +6725,7 @@ static void resound_sample(void)
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
+	case M_CLOOKS: g_countyLooks = (g_countyLooks + 1) % 3; ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -5594,8 +6734,8 @@ static void resound_sample(void)
 	case M_JEN_MPMSG: g_mpMsgFix = !g_mpMsgFix; ini_set("Game", "MpMessageFix", g_mpMsgFix); mpmsg_apply(g_jenMods && g_mpMsgFix); break;
 	case M_JEN_FIELDS: g_jenFieldLoss = !g_jenFieldLoss; ini_set("Game", "FieldDestruction", g_jenFieldLoss); break;
 	case M_JEN_PILLAGE: g_jenPillage = !g_jenPillage; ini_set("Game", "Pillaging", g_jenPillage); break;
-	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, 7); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
-	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, 6); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
+	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, (int)ARRAYSIZE(kDoorInSteps)); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
+	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, (int)ARRAYSIZE(kDoorOutSteps)); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
 	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
@@ -5614,7 +6754,7 @@ static void resound_sample(void)
 		if (g_jenResMul > 1 && !g_jenUncap) { g_jenUncap = TRUE; ini_set("Game", "UncappedResources", 1); }
 		break;
 	case M_JEN_ARMY: g_jenArmy = step_next(g_jenArmy, kArmySteps, 7); ini_set("Game", "ArmySize", g_jenArmy); break;
-	case M_JEN_ICONS: g_jenIcons = !g_jenIcons; ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
+	case M_JEN_ICONS: g_jenIcons = (g_jenIcons + 1) % 4; ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: g_unitSel = (g_unitSel + 1) % UNITS; break;
 	}
 	if (menu_unit_row(i)) unit_step(g_unitSel, menu_unit_stat(i));
@@ -5623,7 +6763,7 @@ static void resound_sample(void)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if (i >= M_JEN || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
+	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -5665,6 +6805,7 @@ static void menu_toggle(void)
 		g_battleZoomSet = GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
 	}
 	InterlockedExchange(&g_menuOpen, !g_menuOpen);
+	if (!g_menuOpen) g_menuHist = FALSE;   // (the message history, alerts: closed with it)
 	if (g_menuOpen) InterlockedExchange(&g_ovl[0].on, 0); // the army scroll goes while the panel is up (army_panel_keep)
 	menu_redraw();
 }
@@ -5680,6 +6821,7 @@ static void menu_set_tab(int tab) // (Tab / Shift+Tab step over a tab that isn't
 static void menu_show_panel(int panel)
 {
 	if (g_menuOpen) g_tabOf[menu_panel()] = g_menuTab;
+	g_menuHist = FALSE;   // (from the message history: the settings)
 	if (panel < PANEL_HD || panel > PANEL_BATTLE) panel = PANEL_HD;
 	if (menu_panel() != panel) g_menuSel = 0;
 	g_menuMods = panel == PANEL_MODS; g_menuBattle = panel == PANEL_BATTLE;
@@ -5701,10 +6843,11 @@ static BOOL menu_key(int vk)
 	}
 	// F10: the patch's settings; F9: the battle settings; F11: Jen With a B's Mods (while on). Another panel's key
 	// switches to it; its own closes it. (The game has no F9: none of its key handlers reads 0x78.)
-	if (vk == VK_F10) { if (g_menuOpen && menu_panel() == PANEL_HD) menu_toggle(); else menu_show_panel(PANEL_HD); return TRUE; }
+	if (vk == VK_F10) { if (g_menuOpen && menu_panel() == PANEL_HD && !g_menuHist) menu_toggle(); else menu_show_panel(PANEL_HD); return TRUE; }
 	if (vk == VK_F9 && !mod_down(VK_CONTROL)) { if (g_menuOpen && g_menuBattle) menu_toggle(); else menu_show_panel(PANEL_BATTLE); return TRUE; }
 	if (vk == VK_F11 && (g_jenMods || (g_menuOpen && g_menuMods))) { if (g_menuOpen && g_menuMods) menu_toggle(); else menu_show_panel(PANEL_MODS); return TRUE; }
 	if (!g_menuOpen) return FALSE;
+	if (g_menuHist) { if (vk == VK_ESCAPE || vk == 'H') menu_toggle(); return TRUE; }   // the message history: H or Esc closes it
 	int n = menu_tab_count(g_menuTab);
 	switch (vk) {
 	case VK_ESCAPE: menu_toggle(); break;
@@ -5737,6 +6880,7 @@ static const char kBattleLink[] = "Battle settings: press F9 or click here";
 // A click while the panel is open: window and game coordinates.
 static void menu_click(int wx, int wy, int gx, int gy)
 {
+	if (g_menuHist) { if (!g_msDrawn || !al_hist_click(gx, gy)) menu_toggle(); return; }   // the message history: outside closes it
 	BOOL sc = g_msDrawn;
 	POINT p = { sc ? gx : wx, sc ? gy : wy };
 	const RECT *tabs = sc ? g_menuTabRect : g_menuTabRectW, *rows = sc ? g_menuRow : g_menuRowW, *box = sc ? &g_menuBox : &g_menuBoxW;
@@ -5856,15 +7000,15 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		}
 	}
 	SetRectEmpty(&g_helpBtnW[0]); SetRectEmpty(&g_helpBtnW[1]);
-	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its one row: why (one paragraph, rows 2 to 4)
+	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its two rows: why (one paragraph, rows 3 to 5)
 		char note[400] = "";
 		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNote[k]); }
-		int top = ty + th + rowH / 2 + rowH;
+		int top = ty + th + rowH / 2 + rowH * 2;
 		RECT r = { bx + pad, top, bx + bw - pad, top + rowH * 3 };
 		SelectObject(dc, small);
 		SetTextColor(dc, RGB(80, 56, 30));
 		DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
-		if (menu_system_cant_apply()) { // rows 5 to 7: why Off does nothing here
+		if (menu_system_cant_apply()) { // rows 6 to 8: why Off does nothing here
 			note[0] = 0;
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNoWrite[k]); }
 			OffsetRect(&r, 0, rowH * 3);
@@ -5916,7 +7060,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -5924,7 +7068,8 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
-			: g_menuTab == TAB_DEBUG ? "Experimental: from the next battle; field battles only, sieges later"
+			: g_menuTab == TAB_DEBUG ? "2.5D: next battle; County looks: at once. Saves: single player"
+			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
@@ -6053,6 +7198,11 @@ static void bl_gpu_release(void);
 static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw);   // (the zoom on the card)
 static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
 static void tl_gpu_release(void);
+static BOOL ml_any(void);   // multiplayer lobby info (ml_poll): the lobby boxes and banners
+static void ml_gpu(ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh);
+static void ml_gpu_release(void);
+static void ml_cpu(HDC dc, int vw, int vh);
+static void ml_frame_check(const DWORD *src, int sw, int sh);
 static void gpu_fail(const char *why, HRESULT hr)
 {
 	logf_("GPU drawing off (%s, %08lx): the CPU draws", why, (unsigned long)hr);
@@ -6065,6 +7215,7 @@ static void gpu_teardown(int state)
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
 	bl_gpu_release();
 	tl_gpu_release();
+	ml_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -6220,6 +7371,39 @@ static void gpu_pass(int ps, ID3D11ShaderResourceView *srv, int sw, int sh, ID3D
 static void perf_draw(HDC dc, int vw, int vh);
 static void gpu_record(ID3D11Texture2D *back, const RECT *v);
 
+// ---- Battle result hold ([Display] BattleResultHold, seconds; single player) -----------------------------------
+// After a battle the game shows its result scroll (screen 0x2b; the battle report beside it), plays a video in it
+// (screen 0x22), and goes on once a counter, DAT_00568470, passes 5000. FUN_004782c5 adds one every pass of the main
+// loop (FUN_004b99c0), the battle's steps add more (FUN_00477dfc); a click (FUN_0042ff10) sets it to 5001, and so does
+// the end of the video (FUN_0042e060). The main loop runs thousands of passes a second now, so the scroll went as soon
+// as its video ended (a player: too quick to read the losses). Now, for BattleResultHold seconds after the video (or
+// after the scroll opened, if it plays none) the counter is put back to 0 before each pass, and the video's end doesn't
+// count as a click; then it is set past 5000, so the scroll goes then (the game's own count took another 10 s or so,
+// as fast as the PC runs the loop). A click still closes it at once (the counter is then past 5000 before the pass:
+// left alone). 0 = the game's own.
+#define RESULT_COUNT (*(int *)0x00568470)
+static BOOL fix_on(BOOL fix);
+static int g_resultHold = 6;     // seconds
+static DWORD g_resultSince;      // when the scroll opened or its video ended (0: not open, or the video playing)
+typedef void (__cdecl *result_tick_fn)(void);
+static result_tick_fn o_result_tick, o_video_end;   // FUN_004782c5, FUN_0042e060
+static BOOL result_screen(void) { BYTE s = *(BYTE *)0x004eac50; return (s == 0x2b || s == 0x22) && *(int *)0x0057c8fc == 2; }
+static void result_hold(DWORD now)
+{
+	if (!result_screen() || *(BYTE *)0x004eac50 == 0x22) { g_resultSince = 0; return; }   // (the video: counted from its end)
+	if (!g_resultSince) { g_resultSince = now ? now : 1; logf_("battle result scroll: held %d s from now (count %d)", g_resultHold, RESULT_COUNT); }
+	if (!fix_on(g_resultHold > 0) || RESULT_COUNT > 5000) return;
+	RESULT_COUNT = now - g_resultSince < (DWORD)g_resultHold * 1000 ? 0 : 5001;
+	if (RESULT_COUNT > 5000) logf_("battle result scroll: %d s up, it goes", g_resultHold);
+}
+static void __cdecl h_result_tick(void) { result_hold(GetTickCount()); o_result_tick(); }
+// The video's end on the result scroll: not a click (the counter as it was; the hold then runs from now).
+static void result_video_end(int before)
+{
+	if (fix_on(g_resultHold > 0) && result_screen() && before <= 5000 && RESULT_COUNT == 0x1389) RESULT_COUNT = before;
+}
+static void __cdecl h_video_end(void) { int before = RESULT_COUNT; o_video_end(); result_video_end(before); }
+
 // ---- Battle speed keys ([Game] BattleSpeedKeys=1, single player) --------------------------------------------
 // The game runs a battle in logic steps. Each frame FUN_004bb978 (h_logic_steps) says how many to run: 0 or 1, one
 // once 10 * (10 - game speed / 10) + 2 ms have passed since the last (the game speed slider, DAT_0053f230: 12 ms at
@@ -6249,15 +7433,28 @@ static const char *bspeed_name(void) { return kBsName[bspeed_on() ? g_bsLevel : 
 static char g_bsNoteText[48];      // the note's words (the speed, or a Modern order: battle_note)
 // (the note shows on the battlefield whether or not the speed keys are on: Modern's orders use it too)
 static BOOL bnote_field(void) { BYTE s = *(BYTE *)0x004eac50; return *(int *)0x0057c8fc == 2 && *(int *)0x0052af94 == 3 && s >= 0x28 && s <= 0x2a; }
-static BOOL bspeed_note_on(void) { return g_bsNoteT && GetTickCount() - g_bsNoteT < BS_NOTE_MS && bnote_field(); }
+static BOOL g_noteAnywhere;      // the note shows on any screen (save_note), not only on the battlefield
+static DWORD g_noteMs = BS_NOTE_MS;   // how long it shows
+static BOOL bspeed_note_on(void) { return g_bsNoteT && GetTickCount() - g_bsNoteT < g_noteMs && (g_noteAnywhere || bnote_field()); }
 static void battle_note(const char *s)   // a short note at the top of the battlefield, for BS_NOTE_MS
 {
+	g_noteAnywhere = FALSE; g_noteMs = BS_NOTE_MS;
 	snprintf(g_bsNoteText, sizeof g_bsNoteText, "%s", s);
 	g_bsNoteT = GetTickCount();
 	if (!g_bsNoteT) g_bsNoteT = 1;   // (0 = no note)
 	InterlockedExchange(&g_forcePresent, 1);
 	mark_dirty();
 }
+// The same note on any screen (the county map too), for ms: a save or load said (save_*)
+static void save_note(const char *s, DWORD ms)
+{
+	battle_note(s);
+	g_noteAnywhere = TRUE; g_noteMs = ms;
+}
+static BOOL save_key(WPARAM vk, LPARAM lp);   // (below, by the saves)
+static BOOL hold_key(WPARAM vk, LPARAM lp);   // H: hold position (below, by EngageFix)
+static BOOL hold_char(WPARAM ch);
+static BOOL g_holdEatChar;      // the H typed after it: not the game's
 // The game's steps this frame (FUN_004bb978's count) -> the steps to run. Called every frame, paused too.
 static int bspeed_steps(int n)
 {
@@ -6378,9 +7575,11 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	else gpu_pass(mode ? GP_CR : GP_BIL, sv, sw, sh, bv, v->left, v->top, vw, vh, 0);
 	tSub2 = perf_now();
 	BOOL note = bspeed_note_on();
-	if (g_statsOn || note) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
-		// (the battle speed's note, in the middle: the whole width)
-		int ow = note ? vw : min(vw, max(640, vw * 6 / 10)), oh = min(vh, max(120, vh / 7));
+	int al = alerts_overlay();   // campaign alerts: 1 the banner at the top, 2 the message history (the whole picture)
+	BOOL dif = dif_help_on();
+	if (g_statsOn || note || al || dif) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
+		// (the battle speed's note and the alerts' banner, in the middle: the whole width; the difficulty's help: the top 2/5)
+		int ow = note || al || dif ? vw : min(vw, max(640, vw * 6 / 10)), oh = al == 2 ? vh : dif ? max(min(vh, max(120, vh / 7)), vh * 2 / 5) : min(vh, max(120, vh / 7));
 		if (ow != g_gpu.ovlW || oh != g_gpu.ovlH) {
 			if (g_gpu.ovlDC) { DeleteDC(g_gpu.ovlDC); DeleteObject(g_gpu.ovlBmp); g_gpu.ovlDC = NULL; }
 			BITMAPINFOHEADER ob = { sizeof ob, ow, -oh, 1, 32, BI_RGB };
@@ -6393,10 +7592,13 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 			for (int i = 0; i < ow * oh; i++) g_gpu.ovlBits[i] = 0xff00ff;
 			if (g_statsOn) perf_draw(g_gpu.ovlDC, vw, vh);
 			if (note) bspeed_note_draw(g_gpu.ovlDC, vw, vh);
+			if (al) alerts_overlay_draw(g_gpu.ovlDC, vw, vh);
+			if (dif) dif_help_draw(g_gpu.ovlDC, vw, vh);
 			GdiFlush();
 			if (gpu_upload(g_gpu.ovl, g_gpu.ovlBits, ow, oh, ow)) gpu_pass(GP_KEY, g_gpu.ovlV, ow, oh, bv, v->left, v->top, ow, oh, 0);
 		}
 	}
+	if (ml_any()) ml_gpu(bv, v, vw, vh);   // multiplayer lobby boxes and banners
 	ID3D11ShaderResourceView *none = NULL;
 	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
 	if (g_timing && perf_now() - tSub0 > 30) logf_("gpu: slow draw: back buffer %.1f, passes %.1f, overlay %.1f ms (view %dx%d, source %dx%d)", tSub1 - tSub0, tSub2 - tSub1, perf_now() - tSub2, vw, vh, sw, sh);
@@ -6567,10 +7769,13 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 {
 	int vw = v->right - v->left, vh = v->bottom - v->top;
 	BITMAPINFOHEADER bi = { sizeof bi, sw, -sh, 1, 32, BI_RGB };
-	BOOL cr = g_upscaleCR, menu = g_menuOpen, shot = g_shotViewWanted, stats = g_statsOn, note = bspeed_note_on();
+	BOOL cr = g_upscaleCR, menu = g_menuOpen, shot = g_shotViewWanted, stats = g_statsOn, note = bspeed_note_on(), ml = ml_any();
+	if (ml) ml_frame_check(src, sw, sh);   // multiplayer lobby: is this the setup panel?
 	perf_mark(PS_COMPOSE);
 	if (g_gpuWanted && g_gpu.state >= 0 && gpu_present(v, src, sw, sh)) return;
-	if (!cr && !menu && !shot && !stats && !note) {
+	int al = alerts_overlay();
+	BOOL dif = dif_help_on();
+	if (!cr && !menu && !shot && !stats && !note && !al && !ml && !dif) {
 		SetStretchBltMode(dc, gdiMode);
 		if (gdiMode == HALFTONE) SetBrushOrgEx(dc, 0, 0, NULL);
 		StretchDIBits(dc, v->left, v->top, vw, vh, 0, 0, sw, sh, src, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
@@ -6608,6 +7813,9 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	if (menu && !menu_as_scroll()) menu_draw(g_outDC, vw, vh, v->left, v->top);
 	if (stats) perf_draw(g_outDC, vw, vh);
 	if (note) bspeed_note_draw(g_outDC, vw, vh);
+	if (al) alerts_overlay_draw(g_outDC, vw, vh);
+	if (dif) dif_help_draw(g_outDC, vw, vh);
+	if (ml) ml_cpu(g_outDC, vw, vh);   // multiplayer lobby boxes and banners
 	GdiFlush();
 	if (shot && InterlockedExchange(&g_shotViewWanted, 0)) { // testing: the picture as on screen
 		char path[MAX_PATH];
@@ -7041,14 +8249,14 @@ static BOOL cz_wheel(WPARAM wp, LPARAM lp)
 	if (!g_countyZoom || !g_battleZoom || !g_off || !g_wideScreen || g_scale != SCALE_SMOOTH || !county_map_on() || !map_screen(*(BYTE *)0x004eac50) || MAP_ZOOM_NOW() != 0 ||
 		menu_doubled() || g_menuOpen || map_message_up()) { acc = 0; return FALSE; }
 	acc += (short)HIWORD(wp);
-	LONG to = g_czOut;
-	if (acc <= -WHEEL_DELTA) to = 1;
-	if (acc >= WHEEL_DELTA) to = 0;
+	LONG to = g_czOut;   // normal (0), the middle level (CZ_MIDDLE), out (1): a notch a level
+	if (acc <= -WHEEL_DELTA) to = to == 0 && g_czMiddle ? CZ_MIDDLE : 1;
+	if (acc >= WHEEL_DELTA) to = to == 1 && g_czMiddle ? CZ_MIDDLE : 0;
 	if (acc <= -WHEEL_DELTA || acc >= WHEEL_DELTA) acc = 0;
 	if (to != g_czOut) {
-		if (to) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown)
+		if (to && !g_czOut) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown; the middle level and out show the same one)
 		InterlockedExchange(&g_czOut, to);
-		if (g_clickLog) logf_("county zoom: %s", to ? "out" : "in");
+		if (g_clickLog) logf_("county zoom: %s", to == CZ_MIDDLE ? "middle" : to ? "out" : "in");
 		InterlockedExchange(&g_forcePresent, 1);
 		mark_dirty();
 	}
@@ -9556,6 +10764,21 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
 	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
+	if (g_czOut == CZ_MIDDLE) {   // its middle two thirds, 1.5 times: each picture pixel from the four nearest
+		int fy = cz_src3(y, cz->h), ya = fy / 3, wy = fy % 3, yb = min(ya + 1, cz->h - 1);
+		const BYTE *sa = cz->pix + (CZ_M + 24 + ya) * pitch + CZ_M, *sb = cz->pix + (CZ_M + 24 + yb) * pitch + CZ_M;
+		const DWORD *ha = h ? cz->hd + ya * cz->w : NULL, *hb = h ? cz->hd + yb * cz->w : NULL;
+		for (int x = x0; x < x1; x++) {
+			int fx = cz_src3(x, cz->w), xa = fx / 3, wx = fx % 3, xb = min(xa + 1, cz->w - 1);
+			DWORD c[4] = { ha && ha[xa] ? ha[xa] : g_lut[sa[xa]], ha && ha[xb] ? ha[xb] : g_lut[sa[xb]],
+				hb && hb[xa] ? hb[xa] : g_lut[sb[xa]], hb && hb[xb] ? hb[xb] : g_lut[sb[xb]] };
+			int w[4] = { (3 - wx) * (3 - wy), wx * (3 - wy), (3 - wx) * wy, wx * wy };
+			DWORD r = 0, g = 0, b = 0;
+			for (int k = 0; k < 4; k++) { r += (c[k] >> 16 & 0xff) * w[k]; g += (c[k] >> 8 & 0xff) * w[k]; b += (c[k] & 0xff) * w[k]; }
+			d[x] = (r + 4) / 9 << 16 | (g + 4) / 9 << 8 | (b + 4) / 9;
+		}
+		return;
+	}
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -9742,8 +10965,8 @@ static BOOL present(void)
 		double ct = perf_now(); // Timing=1: each step's share (compose_log)
 		double_frame(sw); ct_add(0, &ct);
 		if (sw == GAME_W && g_showScreens) hd_overlay(pal);
-		if (g_showTiles) screen_sprites(pal, sx, sw); ct_add(1, &ct);
-		if (g_showTiles) tile_overlay(pal, sx, sw); ct_add(2, &ct);
+		if (g_showTiles || g_artLite) screen_sprites(pal, sx, sw); ct_add(1, &ct);   // (g_artLite: only what it loaded)
+		if (g_showTiles || g_artLite) tile_overlay(pal, sx, sw); ct_add(2, &ct);
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
@@ -9753,9 +10976,12 @@ static BOOL present(void)
 		if (czOver && !(czRef && cz_over_find(czRefPix, sx, sw))) { czOn = czOver = FALSE; InterlockedExchange(&g_czShowing, 0); }
 		g_czHdPal = cz_map_pal(pal);
 		scroll_overlays_catch(sx, sw);
+		if (czOn && !czOver) tip_catch(sx, sw); else g_tipW = 0;   // (the hover box: over the zoomed-out map too)
 		if (czOver) cz_field_over(cz, sw);
 		else if (czOn) cz_field(cz, sw, czWin);
+		co_tint(sx, sw, czOn && !czOver && !czWin ? (int)(cz - g_czB) : czOn ? -2 : -1);   // the county overlay (under the army scroll)
 		scroll_overlays_lay(sw);
+		tip_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		video_overlay(pal, sx, sw);
@@ -9769,6 +10995,7 @@ static BOOL present(void)
 		// drew over its painting, with the game's columns from extra / 2 above its bar, room_col)
 		if (room) qty_fields_draw(g_room.out, roomW, g_room.extra / 2);
 		else qty_fields_draw(g_frame2x, sw, g_off - sx - g_winShift);
+		if (!room) co_boxes(sx, sw);   // the county views' legend, hover box and ledger
 		LeaveCriticalSection(&g_lock);
 		// Below 4x, as at 1080p (2.25x), a plain stretch of the 2x frame drops rows and columns
 		// unevenly: use GDI's smooth mode, affordable at those sizes. Larger stays fast.
@@ -10225,7 +11452,9 @@ static void copy_rect(Surface *dst, int dx, int dy, Surface *src, int sx, int sy
 		tl_publish();
 		spr_publish(dy, dy + h);
 		tile_publish(dy, dy + h);
+		cl_publish();
 		cz_publish(dy, dy + h);
+		co_publish(dy, dy + h);
 	}
 }
 
@@ -10685,6 +11914,36 @@ static void bc_sent(UINT msg, int x, int y);
 static BOOL bc_waits(void);
 static void bc_list(char *s, int n);
 static BOOL bc_char(WPARAM ch);
+
+// Escape before the main menu has shown: the game quits on it (its window procedure sets 0x5aeb68 outside a game),
+// while every other key skips the intro (0x4eabb4, "a key was pressed", read on the intro's screen 0x22). There
+// Escape is kept from the game and does what the other keys do: players press it to skip the videos.
+// On the menu (where the game quits on Escape, as the original) an Escape pressed within 1.5 s of the last one that
+// skipped a video is taken too: a player pressing it through the videos is not thrown out by the press that lands on
+// the menu. (The key's own time: the menu takes a moment to load, and a press waits in the queue meanwhile.)
+// (0x4eac50 the screen: 0x1c and 0x1f the main menu; 0x52af94 3: in a game.) TRUE: the message is taken.
+static BOOL esc_before_menu(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+	static BOOL menuSeen, skipped;
+	static DWORD skipAt;   // the last skipping press's time (GetMessageTime)
+	BYTE screen = *(BYTE *)0x004eac50;
+	if (!menuSeen && (screen == 0x1c || screen == 0x1f || *(int *)0x0052af94 == 3)) menuSeen = TRUE;
+	if (!((msg == WM_KEYDOWN || msg == WM_KEYUP) && wp == VK_ESCAPE) && !(msg == WM_CHAR && wp == 27)) return FALSE;
+	DWORD t = (DWORD)GetMessageTime();
+	if (menuSeen) {
+		if (!skipped || t - skipAt >= 1500) return FALSE;
+		if (msg == WM_KEYDOWN) logf_("Esc on the main menu just after skipping the videos: not quitting");
+		return TRUE;
+	}
+	if (msg == WM_KEYDOWN && !(lp & 0x40000000)) {   // (not the key's repeats)
+		logf_("Esc before the main menu (screen 0x%x): skips, as any other key", screen);
+		*(BYTE *)0x004eabb4 = 1;
+		skipped = TRUE; skipAt = t;
+	}
+	(void)hwnd;
+	return TRUE;
+}
+
 static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
 	int n = msg - WM_REMOTE;
@@ -10805,7 +12064,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		WPARAM w = MAKEWPARAM(0, (short)((int)wp * WHEEL_DELTA)); LPARAM l = MAKELPARAM((WORD)(short)p.x, (WORD)(short)p.y);
 		BOOL county = cz_wheel(w, l), ours = county || wz_wheel(w, l);
 		logf_("remote wheel %d at %ld,%ld: %s, zoom level %ld, county map %s", (int)wp, (long)p.x, (long)p.y, ours ? "zoom" : "the game's",
-			(long)g_wzLevel, g_czOut ? "zoomed out" : "normal");
+			(long)g_wzLevel, g_czOut == CZ_MIDDLE ? "middle" : g_czOut ? "zoomed out" : "normal");
 		return 0;
 	}
 	if (n == 13) { // testing: save the next frame 1x as lords2hd-shot1x.bmp
@@ -10846,14 +12105,20 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		return 0;
 	}
+	if (n == 58) return alerts_remote(wp, lp);   // testing: campaign alerts (alerts_remote)
 	if (n == 7) { // hold the mouse at screen edges: 1 left, 2 right, 4 top, 8 bottom, 0 = let go
 		g_fakeEdge = (int)wp;
 		return 0;
 	}
 	if (n == 4) {
+		if (esc_before_menu(hwnd, WM_KEYDOWN, wp, 0)) return 0;   // (as window_proc)
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
+		if (hold_key(wp, 0)) { g_holdEatChar = FALSE; return 0; }   // (as bspeed_key)
+		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
+		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
+		if (co_key(WM_KEYDOWN, wp)) return 0;   // (as window_proc)
 		if (qty_key((int)wp, FALSE, FALSE)) return 0;   // (as window_proc)
 		if (bc_key(wp, FALSE)) return 0;
 		CallWindowProcA(g_gameProc, hwnd, WM_KEYDOWN, wp, 1);
@@ -10896,11 +12161,13 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (ab_mouse(n == 2 ? WM_LBUTTONDOWN : WM_LBUTTONUP, px, py, pw)) return 0;
 	}
 	if (bc_button(mouse[n], fx, fy)) return 0;   // Modern: A's click
+	if (co_mouse(mouse[n], fx, fy)) return 0;   // the county ledger (as window_proc)
 	{
 		static BOOL btnDown;
 		int btn = cycle_button_at(fx, fy);
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
+		if (alerts_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
 		if (n == 2) army_click_off_field(fx, fy);   // (as window_proc)
 		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
@@ -11668,17 +12935,21 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		msg == 0x0246 || msg == 0x0247)) // (WM_POINTERDOWN, WM_POINTERUP: touch and pen)
 		clicklog_msg(msg, wp, lp);
 	if (g_remote) {
-		if (msg > WM_REMOTE && msg <= WM_REMOTE + 0x20) return remote_message(hwnd, msg, wp, lp);
+		if ((msg > WM_REMOTE && msg <= WM_REMOTE + 0x20) || msg == WM_REMOTE + 58) return remote_message(hwnd, msg, wp, lp);
 		if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
 		if (msg == WM_ACTIVATEAPP && lp != 0x4C32) wp = TRUE; // the game would pause, thinking it is in the background (0x4C32: a test's real one)
 		if (msg == WM_ACTIVATE) wp = WA_ACTIVE;
 		if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) return 0; // only the driver's mouse
 	}
+	if (esc_before_menu(hwnd, msg, wp, lp)) return 0;   // Escape during the intro: skips it, not quitting the game
 	// The settings panel: F10 opens it; while open, keys and the mouse are its own.
 	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && menu_key((int)wp)) return 0;
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
+	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
+	if (msg == WM_KEYDOWN && hold_key(wp, lp)) return 0;   // H: hold position
+	if (msg == WM_CHAR && hold_char(wp)) return 0;
 	// A number typed into a quantity field (qty_key): the keys it takes, and their WM_CHAR, aren't the game's
 	static BOOL qtyAte;
 	if (msg == WM_KEYDOWN) {
@@ -11696,6 +12967,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wp)) InterlockedExchange(&g_wasd, 0);
 	if (msg == WM_KEYDOWN && (wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 	if (msg == WM_CHAR && (wp == ',' || wp == '.') && (*(BYTE *)0x004eac50 == 0 || *(BYTE *)0x004eac50 == 16) && *(int *)0x0052af94 == 3 && g_cycleOn) return 0;
+	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && alerts_key(msg, wp)) return 0;   // campaign alerts: G, H, Esc over the history
+	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && co_key(msg, wp)) return 0;   // the county views' O, L and Esc
 	if (msg == WM_RBUTTONUP && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; } // the release of the right-click that closed it
 	if (g_menuOpen) {
 		if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR) return 0;
@@ -11728,11 +13001,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			if (msg == WM_LBUTTONDOWN) g_fieldDrag = battle_zoom_on() && g_lastOnField;
 		}
 		if (bc_button(msg, x, y)) return 0;   // Modern: A's click
+		if (co_mouse(msg, x, y)) return 0;   // the county ledger: its clicks aren't the game's
 		// the < > buttons on the name plate: theirs, not the game's
 		static BOOL btnDown;
 		int btn = cycle_button_at(x, y);
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
+		if (alerts_mouse(msg, x, y)) return 0;   // campaign alerts: a letter's "go there", the banner, the history
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
 		if (msg == WM_LBUTTONDOWN) army_click_off_field(x, y);   // the menu bar or side panel: the army is let go first
 		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
@@ -11866,6 +13141,615 @@ static BOOL cycle_key(int dir)
 	}
 	logf_("cycle: %s %d", armies ? "army" : "county", list[k]);
 	return TRUE;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Campaign alerts (F10, Alerts; every switch off by default). All of it is local display: what this code changes in the
+// game is the view and the selected county (FUN_0043278b and 0x57c93c, as cycle_key and a click do), the letter shown
+// (closed, FUN_00476768, as a click on it does), the logic steps while auto-pause holds (single player), and the
+// invasion tip's flag (B101 below). Only what the player can already see is used: their own counties' figures, the
+// letters they were sent, and armies standing on cells the map shows (the fog of war as FUN_00408438 draws it).
+// Nothing is saved: the history starts empty at each start, load and new game.
+//
+// The game's letters: a ring of 50 entries of 0x18 bytes at 0x568480, written at 0x543fd0 (FUN_00472bc5, FUN_00472df5),
+// read at 0x553ec4 (FUN_00472e46): +4 the sender, +8 the message (its L2.eng group: headline 0, text 1), +0x11 its
+// kind, +0x12 a county for the kinds that name one. The one shown: message 0x53e910 (0 none), kind 0x5440a4, county
+// 0x55ce54, countdown 0x57c954 (2000 in the frame it was taken); its scroll at x 0x553060, y 0x553064, w 0x553024,
+// h 0x552ff8 (FUN_0047309e sets them each frame, moved for the wide map by scroll_shift).
+#define AL_RING_N 50
+#define AL_RING(i, off) ((const BYTE *)0x00568480 + (i) * 0x18 + (off))
+#define AL_READ (*(int *)0x00553ec4)
+#define AL_WRITE (*(int *)0x00543fd0)
+#define AL_MSG_ID (*(int *)0x0053e910)
+#define AL_MSG_KIND (*(int *)0x005440a4)
+#define AL_MSG_CTY (*(int *)0x0055ce54)
+#define AL_MSG_TICK (*(int *)0x0057c954)
+#define AL_ME (*(int *)0x0057c8cc)
+#define AL_SCREEN (*(BYTE *)0x004eac50)
+#define AL_TIP_INVASION 0xd3                       // the "Invasions:" tip
+#define AL_TIP_ARMED (*(int *)0x00553210)          // set by FUN_004abb36 when your army enters a county not yours
+#define AL_TIP_SHOWN(id) (((BYTE *)0x004f0298)[id])
+#define AL_ENG ((const BYTE *)0x00591580)          // L2.eng as the game loaded it (FUN_004018d7 reads up to 0x5aea40)
+#define AL_ENG_SIZE (0x005aea41 - 0x00591580)
+#define AL_HIST 12        // letters and warnings kept (the lines the history scroll holds)
+#define AL_TEXT 96
+#define AL_BANNER_MS 10000
+enum { AL_LETTER, AL_ENEMY, AL_FOOD };
+typedef struct { int year, season, county, rec, what, important; char text[AL_TEXT]; } al_entry;
+static al_entry g_alH[AL_HIST];   // oldest first
+static int g_alHN;
+static al_entry g_alBanner;       // the last new warning or important letter (text[0] 0: none)
+static DWORD g_alBannerT;
+#define AL_HIST_OPEN (g_menuOpen && g_menuHist)   // the history scroll is up
+static int g_alCrossed;           // the county your army last entered that wasn't yours (FUN_004abb36): the invasion tip's
+static int g_alRead = -1;         // the ring's read index as last seen
+static BYTE g_alArmyAt[151];      // each army's county when it was last found next to yours (0: not)
+static BOOL g_alSeeded;           // the armies' places taken once since the reset (no warnings for what was there then)
+static int g_alYS = -1, g_alFoodYS = -1, g_alFoodWait, g_alMe;
+static RECT g_alLabel;            // the "go there" label on the letter (game coordinates) and the letter it is on
+static int g_alLabelId;
+// What the presenter draws (copied under g_alLock) and where it put the banner and the rows (game coordinates).
+static SRWLOCK g_alLock = SRWLOCK_INIT;
+static struct { int kind; char banner[AL_TEXT + 32]; } g_alView;
+static RECT g_alBannerRect;
+static RECT g_alRowRect[AL_HIST]; // the history scroll's lines (game coordinates, newest first), their entries, how many
+static int g_alRowOf[AL_HIST], g_alHistRows;
+
+static BOOL g_alTipHooked;       // the tips' ladder hooked (B101)
+static int al_counties(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+// The map itself, or a letter or tip over it (the screen under a tip in 0x4f0350).
+static BOOL al_map_screen(void) { BYTE s = AL_SCREEN; return s == 0 || s == 16 || (s == 0x27 && (*(int *)0x004f0350 == 0 || *(int *)0x004f0350 == 16)); }
+static const char *const kAlSeason[4] = { "Spring", "Summer", "Autumn", "Winter" };
+
+// String "index" of group "group" of a loaded L2.eng (FUN_004018d7's walk: a 0 after a letter or after a 0 ends a
+// string, and the codes below 0x20 before the next one are skipped), copied as plain text: NULL off the file.
+static const char *al_eng(char *dst, int n, const BYTE *file, int size, int group, int index)
+{
+	if (n < 1) return NULL;
+	dst[0] = 0;
+	if (!file || group < 0 || 11 + group * 4 >= size) return NULL;
+	int off = file[8 + group * 4] | file[9 + group * 4] << 8 | file[10 + group * 4] << 16;
+	if (off < 1 || off >= size) return NULL;
+	int p = off;
+	while (index > 0 && p < size) { if (!file[p] && (file[p - 1] > 0x1f || !file[p - 1])) index--; p++; }
+	while (p < size && file[p] < 0x20) p++;
+	int k = 0;
+	for (; p < size && file[p] && k < n - 1; p++) dst[k++] = file[p] < 0x20 || file[p] == '#' || file[p] == '_' ? ' ' : (char)file[p];
+	while (k > 0 && dst[k - 1] == ' ') k--;
+	dst[k] = 0;
+	return dst;
+}
+// The county a letter is about: the kinds whose scroll shows the county named by its county byte (FUN_0047309e: 0
+// and 1 when it isn't 0, 2 a county greeting your army, 3 unrest, 13 a county taken, 15 events, 16 hungry troops, 18 a
+// castle built), and the invasion tip the county your army crossed into; none for letters with buttons (10, 11, 12,
+// 17), victory and defeat (14) and the rest. 0: none.
+static int al_letter_county(int id, int kind, int county, int crossed, int counties)
+{
+	if (id == AL_TIP_INVASION) county = crossed;
+	else if (!(kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 13 || kind == 15 || kind == 16 || kind == 18)) return 0;
+	return county >= 1 && county <= counties ? county : 0;
+}
+// Letters that stop auto-pause's clock: an invasion, a county lost, unrest turning into revolt.
+static BOOL al_letter_important(int id) { return id == 0xaa || id == 0x73 || id == 0x74 || (id >= 0x97 && id <= 0x9a); }
+// A letter's line in the history: its headline, or the start of its text where the scroll shows the county's name
+// instead (headline "FREE"), and the county; a headline ending in "of" or "in" ("Invasion of") takes the name.
+static void al_letter_text(char *s, int n, const BYTE *file, int size, int id, int countyName)
+{
+	char head[AL_TEXT], name[48] = "";
+	if (countyName) al_eng(name, sizeof name, file, size, 100, *(int *)0x0053f034 * 0x14 + countyName);
+	al_eng(head, sizeof head, file, size, id, 0);
+	if (!head[0] || !strncmp(head, "FREE", 4)) {
+		char body[200];
+		al_eng(body, sizeof body, file, size, id, 1);
+		int cut = 0, len = (int)strlen(body);
+		for (int i = 0; i < len && i < 60 && !cut; i++) if (body[i] == '.' || body[i] == '!' || body[i] == '?') cut = i + 1;
+		if (!cut) { cut = len < 56 ? len : 56; while (cut > 0 && cut < len && body[cut] != ' ') cut--; if (!cut) cut = len < 56 ? len : 56; }
+		BOOL ends = cut > 0 && (body[cut - 1] == '.' || body[cut - 1] == '!' || body[cut - 1] == '?');
+		snprintf(head, sizeof head, "%.*s%s", cut, body, ends || !cut ? "" : "...");
+	}
+	int hl = (int)strlen(head);
+	BOOL joins = hl > 3 && (!strcmp(head + hl - 3, " of") || !strcmp(head + hl - 3, " in"));
+	if (name[0]) snprintf(s, n, joins ? "%s %s" : "%s - %s", head, name);
+	else snprintf(s, n, "%s", head);
+}
+// Seasons of food a county has in store at this season's rations, the first food it eats to run out (what it eats
+// of each a season: the Ration panel's "Eaten"); the harvest still to come is not counted. -1: it eats nothing.
+static int al_food_seasons(int grain, int cattle, int grainEaten, int cattleEaten)
+{
+	int best = -1;
+	if (grainEaten > 0) best = (grain > 0 ? grain : 0) / grainEaten;
+	if (cattleEaten > 0) { int c = (cattle > 0 ? cattle : 0) / cattleEaten; if (best < 0 || c < best) best = c; }
+	return best;
+}
+static void al_view_update(void);
+static void al_push(int what, int county, int rec, int important, const char *text, BOOL banner)
+{
+	if (g_alHN == AL_HIST) { memmove(g_alH, g_alH + 1, (AL_HIST - 1) * sizeof *g_alH); g_alHN--; }
+	al_entry *e = &g_alH[g_alHN++];
+	e->year = *(int *)0x00553edc; e->season = *(int *)0x0057c934;   // the year and the season (1 spring) as the top bar shows them
+	e->county = county; e->rec = rec; e->what = what; e->important = important;
+	snprintf(e->text, sizeof e->text, "%s", text);
+	if (banner) { g_alBanner = *e; g_alBannerT = GetTickCount(); }
+	logf_("alerts: %s%s (county %d)", what == AL_ENEMY ? "enemy army: " : what == AL_FOOD ? "food: " : "letter: ", text, county);
+	al_view_update();
+}
+static void al_reset(const char *why)
+{
+	g_alHN = 0; g_alBanner.text[0] = 0; g_alCrossed = 0; g_alLabelId = 0;
+	if (AL_HIST_OPEN) menu_toggle();
+	memset(g_alArmyAt, 0, sizeof g_alArmyAt); g_alSeeded = FALSE;
+	g_alFoodYS = -1; g_alFoodWait = 0; g_alRead = -1;
+	if (why) logf_("alerts: history cleared (%s)", why);
+	al_view_update();
+}
+static BOOL al_banner_held(void)   // auto-pause keeps an important banner up until it is answered
+{
+	return g_alPause && g_alBanner.text[0] && g_alBanner.important && !*(int *)0x00553030;
+}
+static BOOL al_banner_on(void) { return g_alBanner.text[0] && (al_banner_held() || GetTickCount() - g_alBannerT < AL_BANNER_MS); }
+static void al_banner_off(void) { if (g_alBanner.text[0]) { g_alBanner.text[0] = 0; al_view_update(); } }
+// The picture's part for the presenter (game thread).
+static void al_view_update(void)
+{
+	AcquireSRWLockExclusive(&g_alLock);
+	g_alView.kind = al_banner_on() && *(int *)0x0057c8fc == 0 ? 1 : 0;
+	snprintf(g_alView.banner, sizeof g_alView.banner, "%s%s", g_alBanner.text,
+		g_alBanner.text[0] && (g_alBanner.county || g_alBanner.rec) && g_alGoTo ? "   (G: go there)" : "");
+	ReleaseSRWLockExclusive(&g_alLock);
+	if (AL_HIST_OPEN) menu_redraw();   // (a new line while the history is up)
+	InterlockedExchange(&g_forcePresent, 1);
+	mark_dirty();
+}
+static int alerts_overlay(void) { return g_alView.kind; }   // (the history is the F10 scroll: menu_scroll_draw)
+
+// Moves the map to a county (its town, 0x53fa20) or a cell, and selects the county, as a click there does. At the
+// kingdom overview (zoom 2) as a click on that spot of it (FUN_004350a1: back to the normal view there).
+static BOOL al_goto(int county, int rec)
+{
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || g_menuOpen) return FALSE;
+	if (county < 1 || county > al_counties()) county = 0;
+	if (!rec && county) rec = *(int *)(0x0053fa20 + county * 0x300);
+	if (rec <= 0) return FALSE;
+	if (MAP_ZOOM_NOW() == 2) {
+		int hover = *(int *)0x005533b0, at = *(int *)0x00568974;
+		*(int *)0x005533b0 = 1; *(int *)0x00568974 = rec;
+		((void (__cdecl *)(void))0x004350a1)();
+		*(int *)0x005533b0 = hover; *(int *)0x00568974 = at;
+	}
+	else ((int (__cdecl *)(int))0x0043278b)(rec);
+	if (county) { *(int *)0x0057c93c = county; *(int *)0x00567d0c = 1; }
+	logf_("alerts: go there: county %d, cell %d (zoom %d)", county, rec, MAP_ZOOM_NOW());
+	InterlockedExchange(&g_forcePresent, 1);
+	mark_dirty();
+	return TRUE;
+}
+// The letter shown, when it is about a county: closed (as a click on it) and the map moved there.
+static int al_letter_now(void)
+{
+	if (!AL_MSG_ID || !al_map_screen()) return 0;
+	return al_letter_county(AL_MSG_ID, AL_MSG_KIND, AL_MSG_CTY, g_alCrossed, al_counties());
+}
+static BOOL al_goto_letter(void)
+{
+	int c = al_letter_now();
+	if (!c) return FALSE;
+	logf_("alerts: letter %d closed to go to county %d", AL_MSG_ID, c);
+	((void (__cdecl *)(void))0x00476768)();
+	g_alLabelId = 0;
+	return al_goto(c, 0);
+}
+// The history (H): a page of the F10 settings scroll, so it is drawn as the game's scrolls are; the menu's keys and
+// clicks then come to it (menu_key: H or Esc closes it; menu_click: al_hist_click).
+static void al_hist_toggle(void)
+{
+	if (AL_HIST_OPEN) menu_toggle();
+	else { g_menuHist = TRUE; if (!g_menuOpen) menu_toggle(); else menu_redraw(); }
+	logf_("alerts: history %s (%d entries)", AL_HIST_OPEN ? "opened" : "closed", g_alHN);
+}
+#define AL_SCROLL_ROWS AL_HIST
+// Its lines, newest first, in the scroll's small lettering: the season and year, then the letter or warning; red
+// (as the panel's links) where a click goes there. Called by menu_scroll_draw with the scroll's place and size.
+static void al_hist_draw(int x0, int y0, int w, int h)
+{
+	typedef void (__cdecl *text_t)(const char *, int, int, void *, int);
+	typedef void (__cdecl *ctext_t)(const char *, int, int, int, void *, int);
+	text_t text = (text_t)0x00402637;
+	ctext_t ctext = (ctext_t)0x004025d7;
+	void (__cdecl *line)(int, int, int, int, int) = (void *)0x00403a8f;
+	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
+	void *title = (void *)0x005b2fa0, *small = (void *)0x005c9a90;
+	const int ink = 0x3f, red = 0xf9;
+	ctext("Messages", x0, y0 + 18, w, title, ink);
+	line(x0 + 24, y0 + 52, x0 + w - 24, y0 + 52, ink);
+	g_alHistRows = 0;
+	if (!g_alHN) ctext("No letters or warnings yet", x0, y0 + 74, w, small, ink);
+	int dw = 0, anyGo = 0;
+	for (int s = 0; s < 4; s++) { char d[24]; snprintf(d, sizeof d, "%s 0000", kAlSeason[s]); dw = max(dw, width(d, small)); }
+	int tx = x0 + 32 + dw + 12, room = x0 + w - 28 - tx;
+	for (int i = g_alHN - 1; i >= 0 && g_alHistRows < AL_SCROLL_ROWS; i--) {
+		const al_entry *e = &g_alH[i];
+		int k = g_alHistRows++, y = y0 + 62 + k * 15;
+		BOOL go = g_alGoTo && (e->county || e->rec);
+		char d[24], s[AL_TEXT + 4];
+		snprintf(d, sizeof d, "%s %d", e->season >= 1 && e->season <= 4 ? kAlSeason[e->season - 1] : "", e->year);
+		snprintf(s, sizeof s, "%s", e->text);
+		if (width(s, small) > room)   // too long for the scroll: cut, with "..."
+			for (int n = (int)strlen(e->text); n > 1; n--) {
+				snprintf(s, sizeof s, "%.*s...", n - 1, e->text);
+				if (width(s, small) <= room) break;
+			}
+		text(d, x0 + 32, y, small, go ? red : ink);
+		text(s, tx, y, small, go ? red : ink);
+		SetRect(&g_alRowRect[k], x0 + 16, y - 2, x0 + w - 16, y + 13);
+		g_alRowOf[k] = i;
+		anyGo |= go;
+	}
+	ctext(anyGo ? "Click a red line to go there; H or Esc closes" : "H or Esc closes", x0, y0 + h - 38, w, (void *)0x005cbfb0, ink);
+}
+static BOOL al_goto(int county, int rec);
+static BOOL al_hist_click(int gx, int gy)
+{
+	POINT p = { gx, gy };
+	for (int k = 0; k < g_alHistRows; k++) {
+		if (!PtInRect(&g_alRowRect[k], p)) continue;
+		int i = g_alRowOf[k];
+		if (i >= 0 && i < g_alHN && g_alGoTo && (g_alH[i].county || g_alH[i].rec)) {
+			int c = g_alH[i].county, r = g_alH[i].rec;
+			menu_toggle();   // (closed first: al_goto waits while the panel is up)
+			al_goto(c, r);
+		}
+		return TRUE;
+	}
+	return PtInRect(&g_menuBox, p);
+}
+
+// The label on a letter about a county, drawn on the scroll by the game's text routine (so it is sharp, as the
+// letter's own text): "Go there (G)" in red above the scroll's foot. Called right after the scroll is drawn.
+static void alerts_letter_drawn(void)
+{
+	g_alLabelId = 0;
+	if (!g_alGoTo || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0) return;
+	int c = al_letter_now();
+	if (!c) return;
+	int x = *(int *)0x00553060, y = *(int *)0x00553064, w = *(int *)0x00553024, h = *(int *)0x00552ff8;
+	if (w < 0x80 || h < 0x60) return;
+	static const char kLabel[] = "Go there (G)";
+	int tx = x + 0x20, ty = y + h - 0x26, caps = *(int *)0x0058fe2c;
+	*(int *)0x0058fe2c = 0;   // (the letter's capitals in their own colour: not here)
+	*(int *)0x005cd404 = 0;   // the routine adds each letter's width to it
+	const char *was = *(const char **)0x005c9270;
+	*(const char **)0x005c9270 = kLabel;
+	((void (__cdecl *)(const char *, int, int, void *, int))0x00402637)(kLabel, tx, ty, (void *)0x005af8f0, 0xf9);
+	*(int *)0x005aeb84 = 0;
+	*(const char **)0x005c9270 = was;
+	*(int *)0x0058fe2c = caps;
+	int tw = *(int *)0x005cd404;
+	if (tw <= 0 || tw > w) tw = 7 * (int)(sizeof kLabel - 1);
+	SetRect(&g_alLabel, tx - 6, ty - 5, tx + tw + 6, ty + 17);
+	g_alLabelId = AL_MSG_ID;
+}
+
+static BOOL alerts_key(UINT msg, WPARAM vk)
+{
+	static BOOL eat;   // the character of a key taken
+	if (msg == WM_CHAR) { if (!eat) return FALSE; eat = FALSE; return vk == 0 || vk == 27 || toupper((int)vk) == 'G' || toupper((int)vk) == 'H'; }
+	if (msg != WM_KEYDOWN || g_menuOpen || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0) return FALSE;   // (the history up: menu_key)
+	if (!al_map_screen()) return FALSE;
+	if (vk == 'H' && g_alHist) { al_hist_toggle(); eat = TRUE; return TRUE; }
+	if (vk == 'G' && g_alGoTo) {
+		if (al_goto_letter()) { eat = TRUE; return TRUE; }
+		if (al_banner_on() && (g_alBanner.county || g_alBanner.rec)) {
+			al_goto(g_alBanner.county, g_alBanner.rec); al_banner_off(); eat = TRUE; return TRUE;
+		}
+	}
+	return FALSE;
+}
+static BOOL alerts_mouse(UINT msg, int gx, int gy)
+{
+	static BOOL ate;   // a press taken: its release too
+	if (msg == WM_LBUTTONUP && ate) { ate = FALSE; return TRUE; }
+	if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK) return FALSE;
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || g_menuOpen) return FALSE;
+	POINT p = { gx, gy };
+	if (!al_map_screen()) return FALSE;
+	if (g_alLabelId && g_alLabelId == AL_MSG_ID && PtInRect(&g_alLabel, p) && al_goto_letter()) { ate = TRUE; return TRUE; }
+	if (al_banner_on()) {
+		AcquireSRWLockExclusive(&g_alLock);
+		BOOL in = PtInRect(&g_alBannerRect, p);
+		ReleaseSRWLockExclusive(&g_alLock);
+		if (in) {
+			if (g_alGoTo) al_goto(g_alBanner.county, g_alBanner.rec);
+			al_banner_off();
+			ate = TRUE;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+// Auto-pause ([Game] AlertPause, single player): no logic steps on the county map while an important letter waits
+// in the ring or is shown, or an important warning's banner is up, so the computer lords' armies wait until it is
+// read. Only while the map, or a letter over it, is the screen (elsewhere the letters wait anyway).
+static BOOL alerts_hold_steps(void)
+{
+	if (!g_alPause || *(int *)0x00553030 || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || !al_map_screen()) return FALSE;
+	if (al_banner_held()) return TRUE;
+	if (AL_MSG_ID && al_letter_important(AL_MSG_ID)) return TRUE;
+	for (int i = AL_READ, guard = 0; i != AL_WRITE && guard < AL_RING_N; i = (i + 1) % AL_RING_N, guard++) {
+		if (i < 0 || i >= AL_RING_N) break;
+		int id = *(const int *)AL_RING(i, 8);
+		if (id && al_letter_important(id)) return TRUE;
+	}
+	return FALSE;
+}
+
+// A letter just taken from the ring (its first frame).
+static void al_letter_seen(void)
+{
+	int id = AL_MSG_ID, county = al_letter_county(id, AL_MSG_KIND, AL_MSG_CTY, g_alCrossed, al_counties());
+	if (id >= 200 && id < 232 && id != AL_TIP_INVASION) return;   // the tutorial's tips: not news (the invasion tip names a county)
+	char s[AL_TEXT];
+	al_letter_text(s, sizeof s, AL_ENG, AL_ENG_SIZE, id, county);
+	if (!s[0]) snprintf(s, sizeof s, "Message %d", id);
+	al_push(AL_LETTER, county, 0, al_letter_important(id), s, FALSE);
+}
+// Enemy armies next to your counties: another lord's army (not your ally's) standing on a cell the map shows, in one
+// of your counties or one that borders one (two counties border where their cells touch, 0x522f90 + i * 8: byte 7 the
+// county, byte 2 bit 0x20 explored, byte 5 the first object there, chained at 0x52f0b4). A warning when one arrives:
+// first found there, or moved on to another such county. No sizes: only that it is there.
+static void al_enemy_scan(void)
+{
+	int me = AL_ME, n = al_counties();
+	if (me < 1 || me > 7 || !n) return;
+	const BYTE *cell = (const BYTE *)0x00522f90;
+	BOOL mine[64] = { 0 }, nearby[64] = { 0 }, fog = *(int *)0x0053f264 == 1;
+	for (int c = 1; c <= n; c++) mine[c] = ((const BYTE *)0x0053f9b5)[c * 0x300] == me;
+	for (int r = 0; r < 64; r++)
+		for (int q = 0; q < 64; q++) {
+			int a = cell[(r * 64 + q) * 8 + 7];
+			if (a < 1 || a > n) continue;
+			if (mine[a]) nearby[a] = TRUE;
+			for (int d = 0; d < 2; d++) {
+				int r2 = r + d, q2 = q + !d;
+				if (r2 >= 64 || q2 >= 64) continue;
+				int b = cell[(r2 * 64 + q2) * 8 + 7];
+				if (b < 1 || b > n || b == a) continue;
+				if (mine[a]) nearby[b] = TRUE;
+				if (mine[b]) nearby[a] = TRUE;
+			}
+		}
+	int ally = ((const BYTE *)0x0057bf81)[me * 0x160];
+	BYTE seen[151] = { 0 };
+	for (int i = 0; i < 64 * 64; i++) {
+		const BYTE *e = cell + i * 8;
+		int c = e[7];
+		if (c < 1 || c > n || !nearby[c] || (fog && !(e[2] & 0x20))) continue;
+		for (int o = e[5], guard = 0; o > 0 && o <= 150 && guard < 160; o = *(const short *)(0x0052f0b4 + o * 0x1a4), guard++) {
+			const BYTE *a = (const BYTE *)0x0052f0b0 + o * 0x1a4;
+			int owner = (signed char)a[0];
+			if (a[8] != 1 || owner < 1 || owner == me || (ally && owner == ally)) continue;
+			seen[o] = (BYTE)c;
+			if (g_alArmyAt[o] == c) continue;
+			g_alArmyAt[o] = (BYTE)c;
+			if (!g_alSeeded || !g_alEnemy) continue;
+			char name[48], s[AL_TEXT];
+			al_eng(name, sizeof name, AL_ENG, AL_ENG_SIZE, 100, *(int *)0x0053f034 * 0x14 + c);
+			if (mine[c]) snprintf(s, sizeof s, "Enemy army in your county %s", name);
+			else snprintf(s, sizeof s, "Enemy army next to your lands, in %s", name);
+			al_push(AL_ENEMY, c, i * 8, TRUE, s, TRUE);
+		}
+	}
+	for (int o = 1; o <= 150; o++) if (!seen[o]) g_alArmyAt[o] = 0;
+	g_alSeeded = TRUE;
+}
+// Food running out, once a season: your counties whose stores last one season or less at this season's rations.
+static void al_food_check(void)
+{
+	int me = AL_ME, n = al_counties(), worst = 0, worstS = 99, k = 0;
+	char s[AL_TEXT] = "Food running out:";
+	for (int c = 1; c <= n; c++) {
+		if (((const BYTE *)0x0053f9b5)[c * 0x300] != me) continue;
+		int left = al_food_seasons(*(int *)(0x0053fb30 + c * 0x300), *(int *)(0x0053fb34 + c * 0x300),
+			*(int *)(0x0053fb28 + c * 0x300), *(int *)(0x0053fb2c + c * 0x300));
+		if (left < 0 || left > 1) continue;
+		if (left < worstS) worstS = left, worst = c;
+		if (k++ < 3) {
+			char name[48];
+			al_eng(name, sizeof name, AL_ENG, AL_ENG_SIZE, 100, *(int *)0x0053f034 * 0x14 + c);
+			int l = (int)strlen(s);
+			snprintf(s + l, sizeof s - l, "%s %s (%s)", k > 1 ? "," : "", name, left ? "1 season" : "this season");
+		}
+	}
+	if (!worst) return;
+	if (k > 3) { int l = (int)strlen(s); snprintf(s + l, sizeof s - l, " and %d more", k - 3); }
+	al_push(AL_FOOD, worst, 0, FALSE, s, TRUE);
+}
+static void alerts_frame(void)
+{
+	static int tick;
+	if (*(int *)0x0052af94 != 3) { if (g_alYS >= 0) { g_alYS = -1; al_reset("left the county game"); } return; }
+	// Seasons played (FUN_00448440 counts them; 0 at a new game) and the year: either going back is a load.
+	int ys = *(int *)0x00553240, year = *(int *)0x00553edc;
+	static int lastYear;
+	if (ys < g_alYS || (g_alYS >= 0 && year < lastYear) || AL_ME != g_alMe) al_reset(AL_ME != g_alMe ? "another lord" : "an earlier season: a load");
+	g_alYS = ys; g_alMe = AL_ME; lastYear = year;
+	if (!(g_alGoTo || g_alHist || g_alEnemy || g_alFood || g_alPause || g_alTipFix)) return;
+	if (AL_READ != g_alRead) {   // a letter taken from the ring this frame
+		BOOL first = g_alRead >= 0;
+		g_alRead = AL_READ;
+		if (first && AL_MSG_ID && AL_MSG_TICK == 2000) al_letter_seen();
+	}
+	if (*(int *)0x0057c8fc != 0 && AL_HIST_OPEN) menu_toggle();   // (a battle: closed)
+	if (g_alBanner.text[0] && !al_banner_on()) al_banner_off();
+	int kind = al_banner_on() && *(int *)0x0057c8fc == 0 ? 1 : 0;
+	if (kind != g_alView.kind) al_view_update();
+	if (*(int *)0x0057c8fc != 0) return;   // the county map only
+	if ((++tick & 15) == 0 && (g_alEnemy || g_alSeeded)) al_enemy_scan();
+	if (g_alFood && ys != g_alFoodYS) {   // a new season: its figures are settled a moment later
+		if (g_alFoodYS < 0) g_alFoodYS = ys;   // (none for the season the game was loaded in)
+		else if (++g_alFoodWait > 120) { g_alFoodYS = ys; g_alFoodWait = 0; al_food_check(); }
+	}
+}
+
+// The banner and the history, by GDI on the presenter's picture (vw x vh), parchment as the F10 panel's labels.
+// What the difficulty does, on the new game's screen (a player asked what it changes). The game never says: its
+// Difficulty (0x53f290, played as 0x53f23c) gives the computer lords free gold (FUN_0049d638, tables 0x4dc1e0 and
+// 0x4dc230) and free people, cattle and grain, cheaper wages (FUN_004ad52b) and more weapons (FUN_0049bd99); neutral
+// counties raise bigger militias (FUN_004a6c68), a conquered county loses more happiness (FUN_004a72fe), and you start
+// with fewer ready fields (FUN_00467a36). Nothing makes them play better (see docs/difficulty.md). While its list is open
+// (FUN_00433998: 0x5530f0 = 9, the option in 0x55306c, 4 = Difficulty) the four levels show over the carved stone
+// above the options. [Display] DifficultyHelp=1.
+// (g_difHelp: at the top, by g_countyZoom)
+static const char *const kDifHelp[] = {
+	"What the difficulty changes (the computer lords get richer, not cleverer):",
+	"easy: little free gold (at most 250 a turn); they pay a third of their men in wages; you start with 8 ready fields a county.",
+	"normal: 400 to 600 free gold a turn, free people, cattle and grain; wages a fifth; neutral militias 40; 6 ready fields.",
+	"hard: 700 to 1100 gold a turn, twice the goods; wages a tenth; 40 more weapons; militias 50; 4 ready fields.",
+	"impossible: 1200 to 1800 gold a turn, three times the goods; wages a tenth; 60 more weapons; militias 60; 4 fields.",
+	"A county you take loses 10, 30, 50 or 70 happiness. Your wages are a quarter of your men.",
+	"Battles: it doesn't change how they fight; F9's Enemy tactics does.",
+};
+static BOOL dif_help_on(void)
+{
+	return g_difHelp && *(int *)0x005530f0 == 9 && *(int *)0x0055306c == 4 && *(int *)0x0057c8fc == 0;
+}
+static void dif_help_draw(HDC dc, int vw, int vh)
+{
+	// the carved stone: game x 64 .. 367, y 8 .. 172 (as client_to_game_ maps the picture: al_to_game)
+	int x0 = MulDiv(64 + g_off - g_showX, vw, g_showW), x1 = MulDiv(367 + g_off - g_showX, vw, g_showW);
+	RECT b = { x0, MulDiv(8, vh, GAME_H), x1, MulDiv(172, vh, GAME_H) };
+	int fh = max(11, vh / 53), pad = fh / 2, edge = max(2, fh / 8);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+	FillRect(dc, &e, be); FillRect(dc, &b, bp);
+	DeleteObject(be); DeleteObject(bp);
+	SetBkMode(dc, TRANSPARENT);
+	RECT t = { b.left + pad, b.top + pad / 2, b.right - pad, b.bottom - pad / 2 };
+	int sel = *(int *)0x0053f290;
+	for (int i = 0; i < (int)(sizeof kDifHelp / sizeof kDifHelp[0]) && t.top < t.bottom; i++) {
+		SetTextColor(dc, i == 0 || i >= 5 ? RGB(60, 40, 20) : i - 1 == sel ? RGB(150, 20, 10) : RGB(40, 30, 20));
+		RECT r = t;
+		int h = DrawTextA(dc, kDifHelp[i], -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);
+		t.top += h + (i == 0 || i == 4 ? pad / 2 : pad / 4);
+	}
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
+static void al_to_game(const RECT *v, RECT *g, int vw, int vh)   // picture -> game coordinates (client_to_game_'s map)
+{
+	g->left = g_showX - g_off + MulDiv(v->left, g_showW, vw); g->right = g_showX - g_off + MulDiv(v->right, g_showW, vw);
+	g->top = MulDiv(v->top, GAME_H, vh); g->bottom = MulDiv(v->bottom, GAME_H, vh);
+}
+static void alerts_overlay_draw(HDC dc, int vw, int vh)
+{
+	AcquireSRWLockExclusive(&g_alLock);
+	int kind = g_alView.kind;
+	int fh = max(14, vh / 34), pad = fh / 2, edge = max(2, fh / 8);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	SetBkMode(dc, TRANSPARENT);
+	SetRectEmpty(&g_alBannerRect);
+	if (kind == 1 && g_alView.banner[0]) {
+		const char *s = g_alView.banner;
+		SIZE sz;
+		GetTextExtentPoint32A(dc, s, (int)strlen(s), &sz);
+		RECT b = { (vw - sz.cx) / 2 - pad, vh * 6 / 100, (vw + sz.cx) / 2 + pad, vh * 6 / 100 + sz.cy + pad };
+		RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+		FillRect(dc, &e, be);
+		FillRect(dc, &b, bp);
+		SetTextColor(dc, RGB(120, 20, 10));
+		TextOutA(dc, b.left + pad, b.top + pad / 2, s, (int)strlen(s));
+		al_to_game(&e, &g_alBannerRect, vw, vh);
+	}
+	DeleteObject(be); DeleteObject(bp);
+	SelectObject(dc, o);
+	DeleteObject(f);
+	ReleaseSRWLockExclusive(&g_alLock);
+}
+
+// F10 rows (TAB_ALERTS).
+static void alerts_value(int i, char *v, int n)
+{
+	BOOL on = i == M_AL_GOTO ? g_alGoTo : i == M_AL_HIST ? g_alHist : i == M_AL_ENEMY ? g_alEnemy : i == M_AL_FOOD ? g_alFood
+		: i == M_AL_TIPFIX ? g_alTipFix : g_alPause;
+	snprintf(v, n, "%s", !on ? "Off" : i == M_AL_GOTO ? "On (G)" : i == M_AL_HIST ? "On (H)" : i == M_AL_FOOD ? "On (1 season left)"
+		: i == M_AL_PAUSE ? "On (single player)" : i == M_AL_TIPFIX && !g_alTipHooked ? "On (unavailable)" : "On");
+}
+static void alerts_change(int i)
+{
+	switch (i) {
+	case M_AL_GOTO: g_alGoTo = !g_alGoTo; ini_set("Game", "AlertGoTo", g_alGoTo); break;
+	case M_AL_HIST: g_alHist = !g_alHist; ini_set("Game", "AlertHistory", g_alHist); break;
+	case M_AL_ENEMY: g_alEnemy = !g_alEnemy; ini_set("Game", "AlertEnemy", g_alEnemy); break;
+	case M_AL_FOOD: g_alFood = !g_alFood; ini_set("Game", "AlertFood", g_alFood); g_alFoodYS = -1; break;
+	case M_AL_TIPFIX: g_alTipFix = !g_alTipFix; ini_set("Game", "InvasionTipFix", g_alTipFix); break;
+	case M_AL_PAUSE: g_alPause = !g_alPause; ini_set("Game", "AlertPause", g_alPause); break;
+	}
+	al_view_update();
+}
+
+// B101 (open-lords2's bugs.md): the "Invasions:" tip was lost. The tips' ladder (FUN_00476aa7) ends with an arm that
+// has no screen test: it clears the flag your army's crossing set (0x553210) and asks for the tip, and the game refuses
+// it while another tip is up (FUN_00476da9 on screen 0x27), so it waited for the next crossing. Fixed: the flag is set
+// again while the tip hasn't been shown (0x4f0298 + 0xd3), and it comes once the other tip is closed.
+typedef void (__cdecl *tip_update_t)(void);
+static tip_update_t o_tip_update;
+static void __cdecl h_tip_update(void)
+{
+	int armed = AL_TIP_ARMED;
+	o_tip_update();
+	if (g_alTipFix && armed && !AL_TIP_ARMED && !AL_TIP_SHOWN(AL_TIP_INVASION)) {
+		AL_TIP_ARMED = armed;
+		static int logged;
+		if (logged < 3) logged++, logf_("alerts: invasion tip refused (screen %d): asked again later", AL_SCREEN);
+	}
+}
+// An army enters a county (FUN_004abb36(army, county)): the county yours crossed into, for the invasion tip's label.
+typedef void (__cdecl *enter_county_t)(int, unsigned);
+static enter_county_t o_enter_county;
+static void __cdecl h_enter_county(int army, unsigned county)
+{
+	if (army > 0 && army <= 150 && county >= 1 && county < 64 && (signed char)((const BYTE *)0x0052f0b0)[army * 0x1a4] == AL_ME &&
+		((const BYTE *)0x0053f9b5)[county * 0x300] != AL_ME)
+		g_alCrossed = (int)county;
+	o_enter_county(army, county);
+}
+static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, void *orig);
+static void alerts_install(void)
+{
+	static const BYTE kTipPrologue[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };    // push ebp; mov ebp,esp; push ebx; push esi; push edi
+	static const BYTE kEnterPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };  // push ebp; mov ebp,esp; sub esp,4
+	g_alTipHooked = o_tip_update || hook_code((BYTE *)0x00476aa7, kTipPrologue, sizeof kTipPrologue, h_tip_update, &o_tip_update);
+	if (!o_enter_county) hook_code((BYTE *)0x004abb36, kEnterPrologue, sizeof kEnterPrologue, h_enter_county, &o_enter_county);
+}
+
+// Testing (remote message 58): w = command | kind << 8, l = message | county << 16.
+//   1 post a letter (FUN_00472bc5, to you), 2 look for enemy armies and food now, 3 G, 4 H, 5 log the state,
+//   6 your army's crossing into county l (as FUN_004abb36 notes it), 7 the invasion tip's flag set (as a crossing).
+static LRESULT alerts_remote(WPARAM wp, LPARAM lp)
+{
+	int cmd = (int)(wp & 0xff), kind = (int)(wp >> 8 & 0xff), id = (int)(lp & 0xffff), county = (int)(lp >> 16 & 0xffff);
+	switch (cmd) {
+	case 1: ((void (__cdecl *)(int, int, int, int, int, int, int, int))0x00472bc5)(0, AL_ME, id, 0, kind, county, 0, 0); break;
+	case 2: { BOOL e = g_alEnemy; g_alEnemy = TRUE; if (!g_alSeeded) al_enemy_scan(); memset(g_alArmyAt, 0, sizeof g_alArmyAt); al_enemy_scan(); g_alEnemy = e;
+		BOOL f = g_alFood; g_alFood = TRUE; al_food_check(); g_alFood = f; break; }
+	case 3: alerts_key(WM_KEYDOWN, 'G'); alerts_key(WM_CHAR, 0); break;
+	case 4: if (AL_HIST_OPEN) menu_toggle(); else { alerts_key(WM_KEYDOWN, 'H'); alerts_key(WM_CHAR, 0); } break;
+	case 6: g_alCrossed = id; break;
+	case 7: AL_TIP_ARMED = 1; break;
+	}
+	logf_("alerts remote %d: letter %d kind %d county %d screen %d (under %d), label %d at %ld,%ld-%ld,%ld, banner '%s', history %s %d, hold %d, "
+		"zoom %d, view %d,%d, selected %d, crossed %d, tip armed %d shown %d", cmd, AL_MSG_ID, AL_MSG_KIND, AL_MSG_CTY, AL_SCREEN,
+		*(int *)0x004f0350, g_alLabelId, g_alLabel.left, g_alLabel.top, g_alLabel.right, g_alLabel.bottom, g_alBanner.text,
+		AL_HIST_OPEN ? "open" : "closed", g_alHN, alerts_hold_steps(), MAP_ZOOM_NOW(), *(int *)0x005651b4, *(int *)0x005651b8,
+		*(int *)0x0057c93c, g_alCrossed, AL_TIP_ARMED, AL_TIP_SHOWN(AL_TIP_INVASION));
+	for (int i = 0; i < g_alHN && cmd == 5; i++) logf_("  history %d: %s %d county %d cell %d: %s", i, g_alH[i].season >= 1 && g_alH[i].season <= 4 ? kAlSeason[g_alH[i].season - 1] : "?",
+		g_alH[i].year, g_alH[i].county, g_alH[i].rec, g_alH[i].text);
+	(void)county;
+	return 0;
 }
 // Two arrow buttons on the side panel's name plate, either side of the county's name, or at the
 // foot of the army panel (army_panel_keep) when one of the player's armies is selected: clicking
@@ -12320,7 +14204,12 @@ static BOOL shield_loaded(const char *name, BYTE *buffer, int n, long offset)
 static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, long offset)
 {
 	int n = castle_design_read(__builtin_return_address(0), name, buffer, size); // (a siege's map: Jen's castle design)
-	if (n < 0) n = o_load_file(name, buffer, size, offset);
+	char modPath[MAX_PATH];   // (a mod's file is read in its place; everything below still goes by the game's name)
+	int mapFile = n < 0 ? maps_pl8_file(name) : -1;   // (map07-map10.pl8 for maps from mods: made up, see mods.h)
+	if (mapFile >= 0) n = maps_pl8_read(mapFile, buffer, size, offset);
+	if (n < 0) n = o_load_file(mods_game_file(name, modPath, sizeof modPath) ? modPath : name, buffer, size, offset);
+	maps_dat_overlay(name, buffer, n, offset);
+	n = maps_eng(name, buffer, n, (int)size, offset);
 	base01_note_load(name, buffer, n, offset);
 	shield_loaded(name, buffer, n, offset);
 	BOOL tiles = !_strnicmp(name, "base", 4) || !_strnicmp(name, "roads", 5) || !_strnicmp(name, "mtns", 4) ||
@@ -12340,6 +14229,78 @@ static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, lo
 	if (g_logLoads) logf_("load %s -> %p, %d bytes", name, buffer, n);
 	note_load(name);
 	return n;
+}
+
+// The game's file-size function (0x004af70c: long size(name), cdecl), used before BATTLES.ENG and the TROOPS lists
+// (and a save) are read whole: a mod's file has its own size, cut to the game's buffer (mods_size_cap).
+#define FILE_SIZE ((BYTE *)0x004af70c)
+static const BYTE kFileSizePrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }; // push ebp; mov ebp,esp; sub esp,8
+typedef long (__cdecl *file_size_t)(const char *);
+static file_size_t o_file_size;
+static long __cdecl h_file_size(const char *name)
+{
+	char modPath[MAX_PATH];
+	if (!mods_game_file(name, modPath, sizeof modPath)) return o_file_size(name);
+	long n = o_file_size(modPath), cap = mods_size_cap(name);
+	if (cap && n > cap) { logf_("mods: %s is %ld bytes, the game has room for %ld: cut", name, n, cap); n = cap; }
+	return n;
+}
+
+// The game's does-this-file-exist (0x004af767: bool exists(name), cdecl): yes for a mod's file and for the made-up
+// map07-map10.pl8 of maps from mods (the map list shows a slot only when its .pl8 exists).
+#define FILE_EXISTS ((BYTE *)0x004af767)
+typedef int (__cdecl *file_exists_t)(const char *);
+static file_exists_t o_file_exists;
+static int __cdecl h_file_exists(const char *name)
+{
+	char modPath[MAX_PATH];
+	if (maps_pl8_file(name) >= 0 || mods_game_file(name, modPath, sizeof modPath)) return 1;
+	return (BYTE)o_file_exists(name) != 0;   // (the game's returns its answer in AL only)
+}
+
+// The new game screen's map list (0x0046a101: void, made each time the screen opens): the made-up files' empty slots
+// out of it (maps_list_filter).
+#define MAP_LIST ((BYTE *)0x0046a101)
+typedef void (__cdecl *map_list_t)(void);
+static map_list_t o_map_list;
+static void __cdecl h_map_list(void)
+{
+	if (!o_map_list) return;   // (maps_mp_sync calls it too)
+	o_map_list();
+	int before = *(int *)0x00554018;
+	maps_list_filter();
+	logf_("map list: %d maps (%d left out: empty slots of the made-up map files)%s", *(int *)0x00554018, before - *(int *)0x00554018,
+		maps_on() ? "" : g_mapN ? "; maps from mods off in this game" : "");
+}
+
+// In a multiplayer session the map list was made before the players' mods were compared (at the start, or with the
+// host alone): when maps from mods go off for the game (a player has other mods) or on again, the list is made again,
+// and a map from a mod that was picked gives way to the list's first, the way a click picks one (FUN_00433905: its
+// minimap, its map, the counties and players that go with it). The rules freeze when the game starts, so this only
+// happens on the new game screen. (The game's thread: window_proc.)
+static void maps_mp_sync(void)
+{
+	static int was = -1;
+	if (!g_mapN || !o_map_list) return;
+	int on = maps_on();
+	if (was < 0 || !*(int *)0x00553030 || on == was) { was = on; return; }
+	was = on;
+	logf_("maps from mods: %s in this multiplayer game, the map list made again", on ? "on" : "off");
+	h_map_list();
+	const BYTE *list = (const BYTE *)0x0050a460;
+	int n = *(int *)0x00554018, sel = *(int *)0x0053f034;
+	if (on || n <= 0 || sel < L2MAP_FIRST || sel >= L2MAP_FIRST + L2MAP_SLOTS || !g_maps[sel - L2MAP_FIRST].data) return;
+	for (int i = 0; i < n; i++) if (list[i] == sel) return;   // (a map the player installed in that slot: it stays)
+	*(int *)0x0053e90c = 0;   // the list's first row shown
+	*(int *)0x0057cacc = 0;   // the row picked
+	*(int *)0x0053f034 = list[0];
+	((void (__cdecl *)(unsigned))0x0046a037)(list[0]);
+	((int (__cdecl *)(int))0x00467770)(list[0]);
+	((void (__cdecl *)(int))0x004298c1)(0);
+	((void (__cdecl *)(int))0x004ae5e2)(*(int *)0x0053e8a4);
+	((void (__cdecl *)(void))0x00433cc1)();
+	*(int *)0x0057c948 = 1; *(int *)0x0055ce94 = 1; *(int *)0x0057d340 = 2;   // (redrawn, as after a click)
+	logf_("maps from mods: the picked map %d was one, now map %d", sel, list[0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -12867,6 +14828,7 @@ static void draw_msg(draw_msg_t orig)
 	g_drawingLeft = wide;
 	BOOL spans = wide && msg_spans_begin();
 	orig();
+	if (orig == o_msg_a) alerts_letter_drawn();   // (on the scroll, so in its spans)
 	if (spans) msg_spans_end();
 	g_drawingLeft = FALSE;
 }
@@ -13051,7 +15013,9 @@ typedef void (__cdecl *tutorial_t)(int);
 static tutorial_t o_tutorial;
 static void __cdecl h_tutorial(int id)
 {
-	if (g_tutorialOnce && id >= 200 && id < 232) {
+	// The game refuses a tip while another is up (screen 0x27): with the invasion tip fix (B101, alerts_*) it isn't
+	// marked as seen then, or it would never come (the fix asks for it again once the other is closed).
+	if (g_tutorialOnce && id >= 200 && id < 232 && !(g_alTipFix && *(BYTE *)0x004eac50 == 0x27)) {
 		char v[32];
 		GetPrivateProfileStringA("Tutorial", "Seen", "0", v, sizeof v, g_iniPath);
 		DWORD seen = strtoul(v, NULL, 16), bit = 1u << (id - 200);
@@ -13111,6 +15075,7 @@ static BOOL g_letters = TRUE;
 static char g_letterLast[4][200]; // the letter last put into each field
 typedef void (__cdecl *edit_text_t)(char *, int, int, int);
 static edit_text_t o_edit_text;
+static void sf_edit_begun(const char *text, int max, int width, int mode);   // (the screen fixes, B79)
 static void __cdecl h_edit_text(char *text, int max, int a, int b)
 {
 	static const DWORD field[4] = { 0x0053f2b8, 0x0053f380, 0x0053f448, 0x0053f510 };
@@ -13135,6 +15100,7 @@ static void __cdecl h_edit_text(char *text, int max, int a, int b)
 		break;
 	}
 	o_edit_text(text, max, a, b);
+	sf_edit_begun(text, max, a, b);
 }
 
 // The army panel: while one of the player's armies is selected (screen 16) a narrow scroll stands
@@ -13321,11 +15287,24 @@ static void menu_scroll_draw(void)
 	BYTE savedScreen = *(BYTE *)0x004eac50;
 	if (savedScreen == 0x1c || savedScreen == 0x1f) *(BYTE *)0x004eac50 = 0;
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, MS_W / 16, MS_H / 16);
+	if (g_menuHist) { // the message history (alerts, H): its own lines on the same scroll, no tabs or rows
+		for (int k = 0; k < MENU_TABS; k++) SetRectEmpty(&g_menuTabRect[k]);
+		g_menuRows = 0;
+		SetRectEmpty(&g_menuLink); SetRectEmpty(&g_menuReset); SetRectEmpty(&g_menuBattleLink);
+		SetRectEmpty(&g_helpBtn[0]); SetRectEmpty(&g_helpBtn[1]);
+		al_hist_draw(x0, y0, MS_W, MS_H);
+		SetRect(&g_menuBox, x0, y0, x0 + MS_W, y0 + MS_H);
+		*(BYTE *)0x004eac50 = savedScreen;
+		g_ownScroll = FALSE;
+		return;
+	}
 	ctext(menu_title(), x0, y0 + 18, MS_W, title, ink);
 	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
+	int sepY = y0 + 64;   // the line under the tabs
 	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
-	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used.
-		int tw[MENU_TABS], total = 0, sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
+	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
+	  // that is too wide (F10's seven, with Alerts and County map), they go on two lines, as even as their widths allow.
+		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
 		void *tf = body;
 		for (int pass = 0; pass < 2; pass++) {
 			sum = 0;
@@ -13334,19 +15313,33 @@ static void menu_scroll_draw(void)
 			if (gap >= 8) break;
 			tf = small;
 		}
-		gap = max(gap, 4);
-		total = sum + (shown - 1) * gap;
-		int tx = x0 + (MS_W - total) / 2;
-		for (int k = 0; k < MENU_TABS; k++) {
-			if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
-			int w = tw[k], cx = tx + w / 2;
-			ctext(kMenuTab[k], cx - w / 2 - 4, y0 + 44, w + 8, tf, k == g_menuTab ? red : ink);
-			if (k == g_menuTab) { line(cx - w / 2, y0 + 57, cx + w / 2, y0 + 57, red); line(cx - w / 2, y0 + 58, cx + w / 2, y0 + 58, red); }
-			SetRect(&g_menuTabRect[k], cx - w / 2 - gap / 2, y0 + 42, cx + w / 2 + gap / 2, y0 + 61);
-			tx += w + gap;
+		int ws[MENU_TABS], m = 0;   // the shown tabs' widths, in order
+		for (int k = 0; k < MENU_TABS; k++) if (menu_tab_shown(k)) ws[m++] = tw[k];
+		int first = gap >= 8 ? m : menu_tab_split(ws, m, 8);   // how many on the first line
+		int lines = first < m ? 2 : 1;
+		if (lines == 2) sepY = y0 + 69;
+		for (int L = 0; L < lines; L++) {
+			int a = L ? first : 0, b = L ? m : first, lsum = 0;
+			for (int i = a; i < b; i++) lsum += ws[i];
+			int lg = b - a > 1 ? max(4, min(18, (room - lsum) / (b - a - 1))) : 18;
+			int ty = lines == 1 ? y0 + 44 : y0 + 39 + L * 15, ul = lines == 1 ? 13 : 12;
+			int tx = x0 + (MS_W - (lsum + (b - a - 1) * lg)) / 2;
+			for (int k = 0, slot = 0; k < MENU_TABS; k++) {
+				if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
+				int i = slot++;
+				if (i < a || i >= b) continue;
+				int w = tw[k], cx = tx + w / 2;
+				ctext(kMenuTab[k], cx - w / 2 - 4, ty, w + 8, tf, k == g_menuTab ? red : ink);
+				if (k == g_menuTab) {
+					line(cx - w / 2, ty + ul, cx + w / 2, ty + ul, red);
+					if (lines == 1) line(cx - w / 2, ty + ul + 1, cx + w / 2, ty + ul + 1, red);
+				}
+				SetRect(&g_menuTabRect[k], cx - w / 2 - lg / 2, ty - 2, cx + w / 2 + lg / 2, lines == 1 ? ty + 17 : ty + 13);
+				tx += w + lg;
+			}
 		}
 	}
-	line(x0 + 24, y0 + 64, x0 + MS_W - 24, y0 + 64, ink);
+	line(x0 + 24, sepY, x0 + MS_W - 24, sepY, ink);
 	int n = menu_tab_count(g_menuTab);
 	if (g_menuSel >= n) g_menuSel = 0;
 	g_menuRows = n;
@@ -13386,18 +15379,28 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 3 rows
-		ctext("Experimental (work in progress), from the next battle", x0, y0 + 188, MS_W, small, ink);
-		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 202, MS_W, small, ink);
+	if (g_menuTab == TAB_DEBUG) { // under its 5 rows: the 2.5D two, County looks, then the saves
+		ctext("2.5D: next battle, field battles only; high ground: 1 player", x0, y0 + 174, MS_W, small, ink);
+		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 188, MS_W, small, ink);
+		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
+		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
+		ctext("Your own counties only; auto-pause in single player only", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_COUNTY) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
+		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
+		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
-		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
+		ctext("Seasons, darker look: from the next town visit or battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_SYSTEM) { // under its one row (it ends at y0 + 89): why
-		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 100 + k * 13, MS_W, small, ink);
-		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 186)
-			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
+	if (g_menuTab == TAB_SYSTEM) { // under its two rows (they end at y0 + 104): why
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 115 + k * 13, MS_W, small, ink);
+		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 201)
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 162 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
@@ -13790,6 +15793,7 @@ static BOOL cz_pick(int arg, int *res)
 	int X, Y;
 	if (g_czMouse.on && g_czMouse.gx == mx && g_czMouse.gy == my) X = g_czMouse.x, Y = g_czMouse.y;
 	else X = 2 * (mx + g_extra) + 1, Y = 2 * my - 24 + 1;
+	if (g_czOut == CZ_MIDDLE) X = cz_src3(X, v.w) / 3, Y = cz_src3(Y - 24, v.h) / 3 + 24;   // (its place in the zoomed-out picture)
 	int sv[8] = { MAP_COLUMNS, MAP_FIRST_X, MAP_FIRST_COL, *(int *)0x005651b8, *(int *)0x00553244, *(int *)0x0056d67c, mx, my };
 	MAP_COLUMNS = v.nc; MAP_FIRST_X = v.fx; MAP_FIRST_COL = v.fc; *(int *)0x005651b8 = v.fr; *(int *)0x00553244 = v.fy;
 	*(int *)0x0056d67c = v.nr; *(int *)0x004e65fc = X; *(int *)0x004e65f4 = Y;
@@ -13814,6 +15818,89 @@ static int __cdecl h_pick_cell(int arg)
 	return r;
 }
 
+// County looks: which cells burn (see cl_update). The ground pass notes the burning cells with where they are
+// (cl_fire_spot); cl_flames draws their fires over the picture.
+// Picked from the whole map, not from what is on the screen, so they stay where they are as the map scrolls: the
+// barren fields of each burning county (cl_burns) with the lowest hashes, up to the level's count, and on Medium the
+// cell whose scar noise at its centre is highest, if well over the line. Picked again when a county's look
+// changes, and every 256 redraws (fields change with the seasons).
+static int g_clPickOpen[64];
+static BYTE g_clBurnField[0x8000];   // the barren fields on fire (cl_pick): a few in each charred county
+#define CL_BURN_MAX 8
+static void cl_pick(void)
+{
+	static BYTE last[64];
+	static int lastLevel = -1, count;
+	if (!memcmp(last, g_clLook, sizeof last) && lastLevel == g_countyLooks && (++count & 255)) return;
+	memcpy(last, g_clLook, sizeof last); lastLevel = g_countyLooks; count = 1;
+	DWORD bh[64][CL_BURN_MAX];
+	int brec[64][CL_BURN_MAX], bn[64] = { 0 };
+	float bestN[64];
+	memset(g_clPickOpen, 0, sizeof g_clPickOpen); memset(g_clBurnField, 0, sizeof g_clBurnField);
+	for (int c = 0; c < 64; c++) bestN[c] = -1;
+	BOOL tex = g_hdTiles && cl_tex_build();
+	int first = *(const int *)0x005651b8;
+	for (int row = 0; row <= 0x80; row++)
+		for (int col = 0; col <= 0x40; col++) {
+			int rec = cl_cell_rec(col, row);
+			if (rec <= 0 || rec >= 0x8000) continue;
+			const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+			int c = cell[7];
+			if (c <= 0 || c >= 64 || !cl_charred(g_clLook[c])) continue;
+			if ((cell[1] & 0x20) && cell[0] == 0) {   // a barren field: the burning county's lowest hashes burn
+				if (!cl_burns(g_clLook[c])) continue;
+				DWORD h = cl_hash(rec, 0, 9);
+				int cap = CL_LV->fires_field;
+				if (cap > CL_BURN_MAX) cap = CL_BURN_MAX;
+				if (bn[c] < cap || (cap > 0 && h < bh[c][cap - 1])) {
+					int k = bn[c] < cap ? bn[c]++ : cap - 1;
+					while (k > 0 && bh[c][k - 1] > h) { bh[c][k] = bh[c][k - 1]; brec[c][k] = brec[c][k - 1]; k--; }
+					bh[c][k] = h; brec[c][k] = rec;
+				}
+				continue;
+			}
+			int key = cl_key(rec);
+			if (!tex || !cl_scarred(key) || !cl_burns(g_clLook[c])) continue;
+			int nb = cl_neighbours(rec, key, col, row), wx = col * 60 - 30 * ((row - first) & 1), wy = row * 15;
+			float n = cl_scar_n(2 * wx + TILE_W, 2 * wy + TILE_H, 0.5f, 0.5f, nb);
+			if (n > bestN[c]) bestN[c] = n, g_clPickOpen[c] = n > cl_thr((g_clLook[c] & CL_PILLAGED) ? CL_LV->cover_p : CL_LV->cover_r) + 0.05f ? rec : 0;
+		}
+	for (int c = 1; c < 64; c++) for (int k = 0; k < bn[c]; k++) g_clBurnField[brec[c][k]] = 1;
+	if (g_timing)
+		for (int c = 1; c < 64; c++)
+			if (cl_charred(g_clLook[c])) logf_("County looks: county %d (look %d) burns %d fields, scar %d", c, g_clLook[c], bn[c], g_clPickOpen[c]);
+}
+static int cl_spots_of(int county, int kind)
+{
+	int n = 0;
+	for (int i = 0; i < g_clFireN; i++) n += g_clFire[i].kind == kind && ((const BYTE *)0x00522f97)[g_clFire[i].rec] == county;
+	return n;
+}
+static void cl_fire_spot(int rec, int x, int y)
+{
+	if (rec <= 0 || rec >= 0x8000 || g_clFireN >= CL_FIRES) return;
+	const BYTE *cell = (const BYTE *)0x00522f90 + rec;
+	int c = cell[7], kind = -1;
+	if (c <= 0 || c >= 64) return;
+	int look = g_clLook[c];
+	const cl_level *lv = CL_LV;
+	if (!cl_burns(look)) return;   // only a pillaged county with its happiness red; never its town
+	if (g_clBurnField[rec]) kind = CS_FIELD;
+	else if (rec == g_clPickOpen[c] && cl_spots_of(c, CS_OPEN) < lv->fires_open) kind = CS_OPEN;
+	if (kind < 0) return;
+	g_clFire[g_clFireN].x = x; g_clFire[g_clFireN].y = y; g_clFire[g_clFireN].rec = rec; g_clFire[g_clFireN].kind = kind;
+	g_clFireN++;
+}
+typedef void (__cdecl *top_layer_t)(void);
+static top_layer_t o_top_layer;
+static void __cdecl h_top_layer(void)   // FUN_00405602, the map's layer of animated cells and armies: county looks colour them
+{
+	BOOL was = g_clMapDraw;
+	g_clMapDraw = TRUE;
+	o_top_layer();
+	g_clMapDraw = was;
+}
+
 // A cell's ground: FUN_004063c1(mode) picks the file from the cell's record (the same choice as the
 // game's), and the special cells' FUN_0042a7f1 / FUN_0042a8d1 (sea, shore) always use the base file.
 typedef void (__cdecl *cell_t)(int);
@@ -13822,8 +15909,9 @@ static cell_t o_cell_ground, o_cell_special, o_cell_special2;
 static BOOL g_wideRedraw; // inside a widened map redraw (h_redraw_map)
 static void __cdecl h_cell_ground(int mode)
 {
-	int x = BLOCK_X, y = BLOCK_Y;
+	int x = BLOCK_X, y = BLOCK_Y, col = *(int *)0x0056d598 - 1, row = *(int *)0x0056d594;   // (the game's loop is one column on)
 	o_cell_ground(mode);
+	if (MAP_ZOOM == 0) co_cell(x, y);   // (the county views: this cell's county, co_cell)
 	// After a redraw the game makes the county with the most cells on screen the current one
 	// (FUN_004050f6, counts in 0x52f020 added after each mode-0 cell). The spare columns are not
 	// counted, so the choice is the 4:3 screen's: they made a neighbouring county current - its
@@ -13845,8 +15933,17 @@ static void __cdecl h_cell_ground(int mode)
 	case 0x0c: buf = *(BYTE **)0x0055409c; break;
 	case 0x10: buf = *(BYTE **)0x0056898c; break;
 	}
-	if (overview) stamp_sprite(buf, TILE_FRAME, x, y); // 10x6 tiles, kept in the sprite format
-	else stamp_tile(buf, TILE_FRAME, x, y);
+	if (overview) { stamp_sprite(buf, TILE_FRAME, x, y); return; } // 10x6 tiles, kept in the sprite format
+	int rec = *(int *)0x00567954;
+	if (g_countyLooks && !g_clNoWide && !g_czPass) {
+		g_clTile.look = cl_key(rec);
+		g_clTile.wx = x - MAP_FIRST_X + MAP_FIRST_COL * MAP_STEP;   // the same map point at any scroll, widened or not
+		g_clTile.wy = y - *(int *)0x00553244 + *(int *)0x005651b8 * *(int *)0x0053f65c;
+		g_clTile.nb = cl_neighbours(rec, g_clTile.look, col, row);
+		cl_fire_spot(rec, x, y);
+	}
+	stamp_tile(buf, TILE_FRAME, x, y);
+	g_clTile.look = 0;
 }
 static void __cdecl h_cell_special(int mode)
 {
@@ -14001,6 +16098,31 @@ static void __cdecl h_tc_tick(void)
 	tc_peasants_redraw();
 }
 
+// The Town Center's selection box (FUN_00412795, screen 5), as the game draws it, but kept inside the Town Center's
+// picture. The game clips it to the whole map (x 0-511, 376 rows), while each step only the picture is drawn again
+// (FUN_004120e0: vill at x 64, 363 x 320): a box dragged out past the picture left its lines on the map, and the
+// area it asked to be shown (FUN_004527a6) put the stale map there. Original game bug.
+typedef void (__cdecl *tc_box_t)(void);
+static tc_box_t o_tc_box;
+static void __cdecl h_tc_box(void)
+{
+	int *pending = (int *)0x00565408;
+	if (!*pending) return;
+	--*pending;
+	BYTE screen = *(BYTE *)0x004eac50;
+	if (screen != 5 && screen != 6) return;   // (2 draws nothing either)
+	((void (__cdecl *)(void))0x004120e0)();   // the picture again
+	if (*(BYTE *)0x004eac50 == 6) return;
+	int top = *(int *)0x0057c908;
+	int ax = *(int *)0x005530fc, ay = *(int *)0x005530f4, bx = *(int *)0x004e65fc, by = *(int *)0x004e65f4;   // start, mouse
+	int x0 = max(min(ax, bx), 0x40), x1 = min(max(ax, bx), 0x40 + 363 - 1);
+	int y0 = max(min(ay, by), top), y1 = min(max(ay, by), top + 320 - 1);
+	if (x1 < x0 || y1 < y0) return;
+	int w = x1 - x0 + 1, h = y1 - y0 + 1;
+	((void (__cdecl *)(int, int, int, int, int))0x00403cf4)(x0, y0, w, h, 0x20);   // (through h_box, as the game's call)
+	((void (__cdecl *)(int, int, int, int, int))0x004527a6)(x0, y0, w / 16 + 2, h / 16 + 2, 2);
+}
+
 // Overhang: trees, mountains, buildings and sheep are extra data after a tile's diamond, drawn
 // upwards by FUN_00406673. Their art, tools\build_overhang.ps1, is a tall picture 36 rows above the
 // cell, stored like a sprite under the tile file's name.
@@ -14021,6 +16143,22 @@ static void __cdecl h_cell_top(int mode)
 	case 0x10: buf = *(BYTE **)0x0056898c; break;
 	}
 	if (buf) stamp_sprite(buf, TILE_FRAME, x, y - 36);
+}
+
+// FUN_0040a567 (the game's "place_sprite"): a frame copied whole, index 0 too, by FUN_004b432e, with no
+// clipping. The county map's side panel is drawn this way (misc_cty frames 54-59, 66, 91 and 92: the
+// plates, the slider's frame; frames 0-6 are the battle screen's panel), and none of the hooked blitters run for it, so
+// it stayed 1x. Stamped as they are, at the frame's own x and y (no clipped part to step past).
+typedef void (__cdecl *place_sprite_t)(const BYTE *, int, int, int);
+static place_sprite_t o_place_sprite;
+static void __cdecl h_place_sprite(const BYTE *buf, int frame, int x, int y)
+{
+	if (buf && frame >= 0 && !g_czPass) {
+		const short *rec = (const short *)(buf + frame * 16 + 8);
+		text_clear(x, y, rec[0], rec[1]);
+	}
+	o_place_sprite(buf, frame, x, y);
+	if (buf && frame >= 0) stamp_sprite(buf, frame, x, y);
 }
 
 // [Debug] DumpOverhang=1: runs the three overhang blitters once on numbered bytes, in a scratch
@@ -14422,6 +16560,7 @@ static BOOL cz_draw(void)
 	g_czClipR = W; g_czClipB = 24 + H;
 	double t0 = g_timing ? perf_now() : 0;
 	g_czStampN = 0;
+	co_cz_begin((int)(b - g_czB), W, H);   // (the county views' map of this picture, co_cell)
 	g_czPass = TRUE;
 	o_redraw_map();
 	g_czPass = FALSE;
@@ -14470,11 +16609,19 @@ static BOOL cz_draw(void)
 
 static void __cdecl h_redraw_map(void)
 {
+	BOOL was = g_clMapDraw;   // the map itself is drawn: its sprites get county looks (restored at every return)
+	g_clMapDraw = TRUE;
 	dump_overhang();
+	cl_update(); g_clFireN = 0;   // county looks: as of this redraw
+	if (g_countyLooks) cl_pick();
 	if (GAME_MODE == 3) g_mapSticky = TRUE; // the map is the picture again
 	if (*(int *)0x0053e9ac) forget_tiles(); // a full redraw: everything is stamped again
+	co_redraw_begin();   // (the county views: where each of your counties is drawn, co_cell)
 	if (!g_off || !g_back || !county_map_on() || MAP_STEP <= 0) {
 		o_redraw_map();
+		co_redraw_end();
+		cl_spots_done(g_back ? g_back->org : 0);
+		g_clMapDraw = was;
 		return;
 	}
 	// Whatever is left of the map is black, not the last screen's pixels - between the top bar and
@@ -14486,7 +16633,10 @@ static void __cdecl h_redraw_map(void)
 	for (int y = 24; y < bottom; y++) memset(frame + y * g_back->pitch - g_extra, 0, g_extra);
 	if (!begin_wide_view()) {
 		o_redraw_map();
+		co_redraw_end();
+		cl_spots_done(g_back->org);
 		cz_ref_save(FALSE);
+		g_clMapDraw = was;
 		return;
 	}
 	LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
@@ -14499,6 +16649,8 @@ static void __cdecl h_redraw_map(void)
 	g_wideRedraw = TRUE;
 	o_redraw_map();
 	g_wideRedraw = FALSE;
+	co_redraw_end();
+	cl_spots_done(g_back->org);
 	if (rec) {
 		g_stampRec = FALSE;
 		BOOL same = !g_stampOverflow && g_stampN == g_stampPrevN && g_layerGen == g_stampPrevGen &&
@@ -14508,7 +16660,11 @@ static void __cdecl h_redraw_map(void)
 			for (int i = 0; i < g_stampN; i++) {
 				const stamp_call *s = &g_stampCur[i];
 				if (s->sprite) stamp_sprite(s->buf, s->index, s->x, s->y);
-				else stamp_tile(s->buf, s->index, s->x, s->y);
+				else {
+					g_clTile.look = s->look; g_clTile.wx = s->wx; g_clTile.wy = s->wy; g_clTile.nb = s->nb;
+					stamp_tile(s->buf, s->index, s->x, s->y);
+					g_clTile.look = 0;
+				}
 			}
 			g_stampDone++;
 			stamp_call *swap = g_stampPrev; g_stampPrev = g_stampCur; g_stampCur = swap;
@@ -14548,6 +16704,7 @@ static void __cdecl h_redraw_map(void)
 		if (window_screen(SCREEN_ID)) InterlockedExchange(&g_snapPending, 1);
 	}
 	cz_ref_save(cz_draw());
+	g_clMapDraw = was;
 }
 
 // "y * 640" compiled as LEA r,[r+r*4] ; SHL r,7 (tools\find_mul640.ps1), in the rectangle
@@ -14659,6 +16816,7 @@ static void install_wide(void)
 	hook_code((BYTE *)0x0040ccfa, kBlockPrologue, sizeof kBlockPrologue, h_yesno_draw, &o_yesno_draw);
 	static const BYTE kTutorialPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 }; // push ebp; mov ebp,esp; sub esp,4
 	hook_code((BYTE *)0x00476da9, kTutorialPrologue, sizeof kTutorialPrologue, h_tutorial, &o_tutorial);
+	alerts_install();   // campaign alerts: the tips' ladder (B101) and an army entering a county
 	hook_code((BYTE *)0x00402009, kTutorialPrologue, sizeof kTutorialPrologue, h_edit_text, &o_edit_text); // same prologue
 	srand(GetTickCount());
 	static const BYTE kEndPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 }; // push ebp; mov ebp,esp; sub esp,4
@@ -14675,10 +16833,18 @@ static void install_wide(void)
 	logf_("wide mode: frame %dx%d (%d shown) for a %dx%d monitor; %d pitch sites rewritten", w, GAME_H, w - GUARD, mw, mh, n);
 }
 
-// The one build this was made for: the GOG release, 1997-06-05.
+// Where Lords2.exe was linked to run. The exe carries relocations, so with Windows' Mandatory ASLR ("Force
+// randomization for images") on for it, Windows loads it somewhere else: every address the patch uses is then
+// wrong, LOAD_FILE below included, and the game's own code isn't safe there either (players report crashes as a
+// campaign starts). The multiplayer layer checks the same (exe_is_known in multiplayer/dplayx/exepatch.c).
+#define EXE_BASE ((BYTE *)0x00400000)
+static BOOL exe_moved(void) { return (BYTE *)GetModuleHandleA(NULL) != EXE_BASE; }
+
+// The one build this was made for: the GOG release, 1997-06-05, where it was linked to run.
 static BOOL known_build(void)
 {
 	BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+	if (base != EXE_BASE) return FALSE;   // moved: nothing at a fixed address may be read (exe_moved)
 	IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
 	return nt->FileHeader.TimeDateStamp == 0x3396EFAA && nt->OptionalHeader.SizeOfImage == 0x1E9000 &&
 		memcmp(LOAD_FILE, kLoadPrologue, sizeof kLoadPrologue) == 0;
@@ -15196,6 +17362,7 @@ static char __cdecl h_game_frame(void)
 	}
 	char r = o_game_frame();
 	ab_frame();   // the army bar, gauge and report: the figures read for the picture (nothing changed)
+	alerts_frame();   // campaign alerts: the letters seen, the warnings looked for (nothing changed)
 	yesno_keep();
 	clicklog_frame();
 	return r;
@@ -15270,6 +17437,119 @@ static void clicklog_frame(void)
 // clock each frame), to check the frame limit leaves the game's own speed alone.
 // [Debug] BattleSpeed=2..16: battles run that many times the logic steps a frame (single player only), for test
 // battles: the same steps in the same order, so a seeded battle plays out the same, only sooner.
+// ---------------------------------------------------------------------------------------------
+// Quicksave, quickload and a save as each battle starts (single player; [Game] QuickSaveKeys and BattleSave, off by
+// default; F10, Saves). The game's own save routine writes them (FUN_004ade93: the blocks of its table at 0x004de960,
+// then castles.dat's 16 designs, after changing to the save folder DAT_0058fe30), so they load in the game with or
+// without the patch. A save is <name>.sav in that folder; the save box lists up to 100, sorted by their first letter,
+// and its name field (FUN_00402009: 8 letters) takes only space, '-', digits, letters (made capitals) and a few
+// accented ones (FUN_00401a20). A name with '_' is one no player can type, so _QUICK and _BATTLE never overwrite a
+// player's save (and list after theirs). The game already keeps a save of each of the last three seasons itself
+// (LASTTURN, OLD_TURN, SAFETURN: FUN_0049a453, at the start of each season).
+// When: on the county map (screen 0 or 16), in the player's own phase of the season (phase 4 of FUN_0049a010), with no
+// message, settings panel or typed number open, at the start of a frame (h_logic_steps), between the game's steps.
+// F6 saves; F7 asks, and F7 again within 3 s loads, as the game's in-game Load does it (FUN_004ad9f0, screen 0x35):
+// FUN_004adfe6 (the load fix's hook included), its result to DAT_00591548, and a redraw.
+// The battle save: at the first frame of a campaign battle (DAT_0057c8fc 2; not a custom battle, DAT_0057a0f0), before
+// its first step. The game takes a save made in a battle back into that battle (FUN_004976a1 -> FUN_00477c89,
+// "setup_battle reloaded"), so loading _BATTLE fights it again from its start.
+// The game's lettering draws _ as a space (00400000.c:1042) and its save box stores what is typed as it is (FUN_00401a20
+// takes no _), so its Load list shows these as "quick" and "battle": never write _ in a panel or a note.
+#define SAVE_QUICK "_QUICK.sav"
+#define SAVE_BATTLE "_BATTLE.sav"
+#define SAVE_KEY VK_F6   // (the game's F6 and F7 only work in its debug mode, DAT_0053f684; F8 loads OLD_TURN)
+#define LOAD_KEY VK_F7
+#define LOAD_ASK_MS 3000
+enum { SAVE_NONE, SAVE_DO_SAVE, SAVE_DO_LOAD };
+typedef int (__cdecl *save_file_t)(const char *);   // 0: done
+static save_file_t g_saveWrite = (save_file_t)0x004ade93, g_saveLoad = (save_file_t)0x004adfe6;   // (the tests' own in the tests)
+static int g_savePending;    // a key's work, done at the next frame
+static DWORD g_loadAskT;     // F7's first press (0: none)
+static BOOL g_battleSaved;   // this battle's save is made
+// A name the save box can make (its base name, before the '.'): what a player could type and so overwrite or have.
+static BOOL save_name_typeable(const char *file)
+{
+	int n = 0;
+	for (const BYTE *p = (const BYTE *)file; *p && *p != '.'; p++, n++) {
+		BYTE c = *p;
+		BOOL ok = c == ' ' || c == '-' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+			(c >= 0x80 && c <= 0x9a) || (c >= 0xa0 && c <= 0xa7) || c == 0xe1;
+		if (!ok) return FALSE;
+	}
+	return n >= 1 && n <= 8;
+}
+typedef struct { int mp, mode, battle, screen, phase, msg, panel, qty; } SaveState;
+static SaveState save_state_now(void)
+{
+	SaveState s = { *(int *)0x00553030 != 0, *(int *)0x0052af94, *(int *)0x0057c8fc, *(BYTE *)0x004eac50,
+		*(int *)0x00569584, map_message_up(), g_menuOpen, g_qty.on };
+	return s;
+}
+// The county map in the player's own phase, nothing open over it: a save or load may run.
+static BOOL save_map_ready(const SaveState *s)
+{
+	return !s->mp && s->mode == 3 && s->battle == 0 && (s->screen == 0 || s->screen == 16) && s->phase == 4 &&
+		!s->msg && !s->panel && !s->qty;
+}
+// Each frame: TRUE once a campaign battle (single player) shows its battlefield; *done is that battle's, and resets
+// when no battle is on.
+static BOOL save_battle_due(const SaveState *s, int custom, BOOL *done)
+{
+	if (s->battle != 2) { *done = FALSE; return FALSE; }
+	if (*done || s->mp || s->mode != 3 || custom || s->screen < 0x28 || s->screen > 0x2a) return FALSE;
+	*done = TRUE;
+	return TRUE;
+}
+static void save_folder_file(char *out, size_t n, const char *file)   // the save folder's file (the game's folder if it isn't known yet)
+{
+	const char *dir = *(const char *)0x0058fe30 ? (const char *)0x0058fe30 : g_gameDir;
+	snprintf(out, n, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] != '\\' ? "\\" : "", file);
+}
+// A key down (WM_KEYDOWN): TRUE when it is ours (F6, F7 with QuickSaveKeys on in single player).
+static BOOL save_key(WPARAM vk, LPARAM lp)
+{
+	if ((vk != SAVE_KEY && vk != LOAD_KEY) || !g_saveKeys || !g_saveOk || *(int *)0x00553030 || g_menuOpen) return FALSE;
+	if (lp & 0x40000000) return TRUE;   // held down: once a press
+	if (vk == SAVE_KEY) { g_savePending = SAVE_DO_SAVE; g_loadAskT = 0; return TRUE; }
+	DWORD now = GetTickCount();
+	char path[MAX_PATH];
+	save_folder_file(path, sizeof path, SAVE_QUICK);
+	if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { save_note("No quicksave yet (F6 saves)", 2500); g_loadAskT = 0; }
+	else if (g_loadAskT && now - g_loadAskT < LOAD_ASK_MS) { g_savePending = SAVE_DO_LOAD; g_loadAskT = 0; }
+	else { g_loadAskT = now ? now : 1; save_note("F7 again: load the quicksave", LOAD_ASK_MS); }
+	return TRUE;
+}
+// At the start of each frame (h_logic_steps), on the game's thread between its steps.
+static void save_frame(void)
+{
+	if (!g_saveOk) return;
+	SaveState s = save_state_now();
+	if (save_battle_due(&s, *(int *)0x0057a0f0, &g_battleSaved) && g_saveBattle) {
+		int r = g_saveWrite(SAVE_BATTLE);
+		logf_("battle save: %s %s", SAVE_BATTLE, r ? "failed" : "written");
+		if (r) save_note("The battle save failed", 2500);
+	}
+	if (!g_savePending) return;
+	int what = g_savePending;
+	g_savePending = SAVE_NONE;
+	if (!save_map_ready(&s)) {
+		save_note(what == SAVE_DO_SAVE ? "Quicksave: on the county map, in your turn" : "Quickload: on the county map, in your turn", 2500);
+		return;
+	}
+	if (what == SAVE_DO_SAVE) {
+		int r = g_saveWrite(SAVE_QUICK);
+		logf_("quicksave: %s %s", SAVE_QUICK, r ? "failed" : "written");
+		save_note(r ? "Quicksave failed" : "Quicksaved", 1500);
+	}
+	else {
+		int r = g_saveLoad(SAVE_QUICK);
+		*(char *)0x00591548 = (char)r;   // (as the game's Load: its "couldn't load" state)
+		*(int *)0x0057d340 = 2;          // the screen drawn again
+		logf_("quickload: %s %s", SAVE_QUICK, r ? "failed" : "loaded");
+		save_note(r ? "Quickload failed" : "Quickloaded", 1500);
+	}
+}
+
 typedef int (__cdecl *logic_steps_t)(void);
 static logic_steps_t o_logic_steps;
 static void mp_order_frame(void);
@@ -15277,11 +17557,13 @@ static void bc_frame(void);
 static int g_battleSpeed = 1;
 static int __cdecl h_logic_steps(void)
 {
+	save_frame();   // quicksave, quickload, the battle save: between the game's steps
 	bc_frame();   // Modern's clicks (each frame, with steps or not)
 	// Old-game habit: "Exit the game?" (screen 30) does not pause a battle (its entry in the
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
 	if (*(BYTE *)0x004eac50 == 0x1e && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) return bspeed_steps(0);
+	if (alerts_hold_steps()) return bspeed_steps(0);   // [Game] AlertPause: an important alert waits to be read (single player)
 	mp_order_frame();   // Modern's multiplayer orders: at most one a frame
 	int n = bspeed_steps(o_logic_steps());   // the battle speed keys: half, 2 or 3 times the game's steps
 	if (g_battleSpeed > 1 && n > 0 && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) n *= g_battleSpeed;   // [Debug] BattleSpeed (tests)
@@ -15316,13 +17598,17 @@ static int __cdecl h_logic_steps(void)
 // otherwise, or with the Windows DirectPlay or an older dplayx.dll, every player plays the original rules.
 // mp_rules_sync tells dplayx who we are; rule_on reads the game's rules. The battle fixes and Enemy tactics
 // (fix_on) keep state of their own that the sync check and the resync don't cover: single player only for now.
-enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS, RU_MARCH, RU_COUNT };
+enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS,
+	RU_LOADMAP,   // the load fix (B108): the move-cost map built again after a load (multiplayer games load too)
+	RU_MARCH,     // the march fix (stuck armies, march_stub)
+	RU_COUNT };
 // (RU_ORDERS is no fix: it says every player runs this same DLL, so the new battle orders (B2) may be sent)
-static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders", "march fix" };
+static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders",
+	"load fix", "march fix" };
 typedef int (WINAPI *RulesGetFn)(DWORD *);
 static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx)
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
-static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
+static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canLoadMap, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
 static BOOL g_fixMarch;   // [Game] MarchFix (stuck armies, march_stub)
 static BOOL rule_on(int r, BOOL local)
 {
@@ -15350,6 +17636,21 @@ enum { BC_HOST_ANY, BC_HOST_CLASSIC, BC_HOST_MODERN };
 enum { RU_BC_MODERN = 16, RU_BC_LOCK = 17 };   // (the campaign fixes keep bits 0-15)
 _Static_assert(RU_COUNT <= 16, "the campaign fixes reach the battle controls' rule bits");
 #define RU_FIX_MASK ((1u << RU_COUNT) - 1)
+// The mods (mods.h): RU_MODS is set when every player has the same mods (dplayx compares mods_hash, rules.c), and
+// only then do the mods' files load in a multiplayer game. Every player can and wants it once their dplayx takes the
+// hash (LF_NetModsSet); without that, or with no rules, it is 0 and the game's own files load.
+enum { RU_MODS = 20 };
+static BOOL g_modsToDplay;   // our dplayx took this player's mods hash
+static BOOL mods_mp_ok(void) { DWORD v = 0; return g_rulesGet && g_rulesGet(&v) && (v >> RU_MODS & 1); }
+// Why the host's rules are the original game's (dplayx's LF_NetRulesWhy; RU_WHY_*, mods.h). 0: none known.
+static DWORD mp_rules_why(void)
+{
+	typedef DWORD (WINAPI *WhyFn)(void);
+	static WhyFn why;
+	static BOOL looked;
+	if (!looked) { looked = TRUE; HMODULE dp = GetModuleHandleA("dplayx.dll"); why = dp ? (WhyFn)GetProcAddress(dp, "LF_NetRulesWhy") : NULL; }
+	return why ? why() : 0;
+}
 static int g_battleControls = BC_CLASSIC;        // [Game] BattleControls
 static int g_hostBattleControls = BC_HOST_ANY;   // [Game] HostBattleControls
 static BOOL g_bcModernCan;   // this ddraw can play Modern's orders in multiplayer: its hooks went in (g_bcOk, set at start-up)
@@ -18129,6 +20430,125 @@ static void __cdecl h_idle(void)
 	mua_advance(me);
 }
 
+// ---- Leaving a battle early ([Game] RetreatFix=1; 0, the default, is the game's own). Single player only -------------
+// open-lords2 B76. The battle screen's Retreat (FUN_0043ba29; Surrender instead when you hold the besieged castle: its
+// "yes" FUN_0043baf9 sets DAT_005653f4 = 2, Retreat's FUN_0043bb68 sets 1, both then FUN_0043bbd7) and Autocalc
+// (FUN_0043bd67, its "yes" FUN_0043bdcd) all call FUN_0043be65 in single player: the autocalc FUN_004aad07, then back to
+// the campaign. That autocalc reads the armies' records (+0x16c the 7 types, +0x197 hired men), which nothing writes
+// during a battle: every man killed so far stands again, a siege's wall damage is never recorded (FUN_004784ca runs only
+// at a battle's own end, FUN_004782c5), and Retreat is one more autocalc (the army can be wiped out). In multiplayer
+// Autocalc writes the battle back first (FUN_0047f474), as the battle's own end does. With the switch on:
+// - Autocalc: the siege's damage is recorded (FUN_004784ca, campaign only), the men still standing written back
+//   (FUN_0047f474), then the game's own FUN_0043be65: the autocalc of those men.
+// - Surrender (you hold the besieged castle): the same two, then the castle is handed over: the battle ends as when an
+//   attacker reaches the castle's flag (DAT_00553f3c, set by FUN_00490a44 at the flag cell; FUN_00477dfc then makes the
+//   attacker the winner): FUN_004ab383 gives the county and its castle to the attacker (FUN_004a72fe) and the garrison is
+//   lost (FUN_004aa039), as when the castle is taken by assault (the user's choice, 2026-12-06: hand it over).
+// - Retreat: the same two, then the battle ends as when a computer army retreats (DAT_0056d5c8, raised only by
+//   FUN_0048d9ce): the other side wins, FUN_004ab383 halves each of your types (FUN_004ad8cc: a type of 10 or fewer is
+//   lost, hired men stay) and keeps the army if 50 or more men are left (else message 0x120 and it is gone); a besieging
+//   army lifts its siege (the game's rule kept: the user's choice, 2026-12-06). That is FUN_0043be65's tail without its
+//   autocalc (which clears DAT_0056d5c8 and the loser's men).
+//   A county's raised peasants (+0x167 = 1) and a castle's garrison (+0x198) don't withdraw: for them Retreat is Autocalc.
+// Its hook on FUN_0043be65 goes in only with the switch on (or [Debug] BattleLog, to log the armies); it tells the buttons apart by where it was called from
+// (FUN_0043bdcd's call returns to 0x0043be60, FUN_0043bbd7's to 0x0043bbe2). The multiplayer callers (the messages
+// FUN_00444c66, FUN_00444cb5, FUN_00448027) and a multiplayer game always get the game's own.
+#define GU_RET_AUTOCALC ((const void *)0x0043be60)
+#define GU_RET_RETREAT  ((const void *)0x0043bbe2)
+#define GU_ATT          (*(int *)0x00568210)   // the battle's two armies (map objects)
+#define GU_DEF          (*(int *)0x00568218)
+#define GU_REC(a, off)  ((BYTE *)0x0052f0b0 + (a) * 0x1a4 + (off))
+enum { GU_GAME, GU_AUTOCALC, GU_SURRENDER, GU_RETREAT, GU_RETREAT_AUTOCALC };
+static const char *const kGuKind[] = { "the game's own", "autocalc", "surrender: the castle handed over", "retreat", "retreat (can't withdraw: autocalc)" };
+static BOOL g_fixRetreat;
+typedef void (__cdecl *gu_void_t)(void);
+static gu_void_t o_give_up;   // FUN_0043be65
+// the game's functions it calls (the tests put stand-ins here)
+static void (__cdecl *gp_castle_damage)(void) = (void *)0x004784ca;   // the siege's damage into the county's record
+static void (__cdecl *gp_write_back)(void) = (void *)0x0047f474;      // the battle's men into the two armies' records
+static void (__cdecl *gp_outcome)(int) = (void *)0x004ab383;          // the battle's result on the campaign
+static void (__cdecl *gp_to_campaign)(void) = (void *)0x004788c6;     // back to the county map
+static void (__cdecl *gp_custom_score)(void) = (void *)0x0042c64f;    // a custom battle's result screen
+static int gu_mine(void)   // the player's army in this battle, 0 if neither
+{
+	int me = *(int *)0x0057c8cc;
+	if (GU_ATT > 0 && GU_ATT < 0x97 && *(signed char *)GU_REC(GU_ATT, 0) == me) return GU_ATT;
+	if (GU_DEF > 0 && GU_DEF < 0x97 && *(signed char *)GU_REC(GU_DEF, 0) == me) return GU_DEF;
+	return 0;
+}
+// What a call of FUN_0043be65 from ret does
+static int gu_kind(const void *ret)
+{
+	if (!fix_on(g_fixRetreat) || *(int *)0x0057c8fc != 2) return GU_GAME;
+	if (ret == GU_RET_AUTOCALC) return GU_AUTOCALC;
+	if (ret != GU_RET_RETREAT) return GU_GAME;
+	int flag = *(int *)0x005653f4;
+	if (flag == 2) return gu_mine() == GU_DEF ? GU_SURRENDER : GU_AUTOCALC;   // (the box is only offered to the castle's holder)
+	if (flag != 1) return GU_GAME;
+	int a = gu_mine();
+	if (!a || *GU_REC(a, 0x167) == 1 || *GU_REC(a, 0x198)) return GU_RETREAT_AUTOCALC;
+	return GU_RETREAT;
+}
+static void gu_log_armies(const char *when)
+{
+	char s[2][96];
+	for (int k = 0; k < 2; k++) {
+		int a = k ? GU_DEF : GU_ATT;
+		if (a <= 0 || a >= 0x97) { snprintf(s[k], sizeof s[k], "-"); continue; }
+		const short *t = (const short *)GU_REC(a, 0x16c);
+		snprintf(s[k], sizeof s[k], "army %d of %d: %d men (%d %d %d %d %d %d %d, hired %d)", a, *(signed char *)GU_REC(a, 0),
+			*(int *)GU_REC(a, 0x168), t[0], t[1], t[2], t[3], t[4], t[5], t[6], *GU_REC(a, 0x197));
+	}
+	logf_("leaving the battle, %s: attacker %s; defender %s", when, s[0], s[1]);
+}
+static void gu_run(const void *ret)
+{
+	if (!o_give_up) return;   // (its hook goes in with the switch)
+	int kind = gu_kind(ret);
+	BOOL custom = *(int *)0x0057a0f0 != 0;
+	BOOL logged = *(int *)0x0057c8fc == 2 && !*(int *)0x00553030 && (ret == GU_RET_AUTOCALC || ret == GU_RET_RETREAT);
+	if (logged) {
+		logf_("leaving the battle early (%s, button %s): %s", custom ? "custom battle" : "campaign",
+			ret == GU_RET_AUTOCALC ? "Autocalc" : *(int *)0x005653f4 == 2 ? "Surrender" : "Retreat", kGuKind[kind]);
+		gu_log_armies("before");
+	}
+	if (kind == GU_GAME) { o_give_up(); if (logged) gu_log_armies("after"); return; }
+	if (!custom) gp_castle_damage();
+	gp_write_back();
+	gu_log_armies("written back");
+	if (kind != GU_RETREAT && kind != GU_SURRENDER) { o_give_up(); gu_log_armies("after"); return; }
+	int won;
+	if (kind == GU_RETREAT) {
+		won = gu_mine() == GU_ATT ? GU_DEF : GU_ATT;
+		*(int *)0x0056d5c8 = 1;                              // a retreat (as FUN_0048d9ce): by the player's lord
+		*(int *)0x005656f8 = *(int *)0x0057c8cc;
+	}
+	else {
+		won = GU_ATT;                                        // the castle taken (as the flag cell does)
+		*(int *)0x0056d5c8 = 0;
+		*(int *)0x00553f3c = 1;
+	}
+	*(int *)0x0057c924 = won;                                // and the winner (as FUN_00477dfc picks it then)
+	*(int *)0x005440cc = *(signed char *)GU_REC(won, 0);
+	if (!custom) {                                           // FUN_0043be65 after its autocalc
+		*(BYTE *)0x004eac50 = 0x13;
+		*(DWORD *)0x005689a0 = timeGetTime();
+		gp_outcome(1);
+		*(int *)0x00553c70 = GU_ATT;
+		*(int *)0x00553d20 = GU_DEF;
+		gp_to_campaign();
+	}
+	else {
+		*(BYTE *)0x004eac50 = 0x2e;
+		gp_custom_score();
+		*(int *)0x0057c8fc = 0;
+		*(int *)0x0052af94 = 2;
+	}
+	*(int *)0x0057d340 = 2;
+	gu_log_armies("after");
+}
+static void __cdecl h_give_up(void) { gu_run(__builtin_return_address(0)); }
+
 // FUN_00479e90(group, x, y, target, fire, formation) carries out an order. Called from your move/attack
 // command (FUN_0043c634) or a multiplayer order message (FUN_00448137) with no formation change, it now
 // ends Mop-Up for that group first, so the group obeys. The computer's own calls are left alone.
@@ -19197,6 +21617,68 @@ static BOOL engage_line_held(int me)
 	return FALSE;
 }
 
+// Hold position ([Game] HoldOrder=1, single player; a player's request: his swordsmen on a castle's stairs stepped
+// out to an enemy and left his archers open). H on the battlefield holds your selected groups, or lets them go
+// again when all of them already hold. A held group fights only an enemy right beside it, as a line by an obstacle
+// does (engage_idle), and its archers don't step back (archer_idle). Any new order that moves the group (a new
+// destination) ends its hold. Only our EngageFix steps idle units out, so without it there is nothing to hold.
+static BOOL g_holdOn = TRUE;          // [Game] HoldOrder
+static BYTE g_hold[0x51];             // by group: held
+static short g_holdX[0x51], g_holdY[0x51];   // its destination when held
+static int g_holdStep;                // the battle step last seen (a new battle starts again lower)
+static void hold_dest(int g, short *x, short *y) { *x = *(short *)(0x00566542 + g * 0x34); *y = *(short *)(0x00566544 + g * 0x34); }
+static void hold_new_battle(void)
+{
+	int step = *(int *)0x0057c998;
+	if (step < g_holdStep) memset(g_hold, 0, sizeof g_hold);
+	g_holdStep = step;
+}
+// The group holds (its order not changed since); one that moved is let go here.
+static BOOL hold_on(int g)
+{
+	if (g < 1 || g > 0x50 || !g_hold[g] || !fix_on(g_holdOn)) return FALSE;
+	hold_new_battle();
+	if (!g_hold[g]) return FALSE;
+	short x, y;
+	hold_dest(g, &x, &y);
+	if (x == g_holdX[g] && y == g_holdY[g]) return TRUE;
+	g_hold[g] = 0;
+	if (g_blog && g_battleLog >= 1) blog("hold: group %d has a new order, its hold ends", g);
+	return FALSE;
+}
+// H: hold the selected groups, or let them go: how many held (minus: let go), 0 = none selected.
+static int hold_toggle(void)
+{
+	BYTE sel[0x51];
+	hold_new_battle();
+	int n = bc_groups(sel), all = n > 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g] && !hold_on(g)) all = 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g]) {
+		g_hold[g] = (BYTE)!all;
+		hold_dest(g, &g_holdX[g], &g_holdY[g]);
+	}
+	return !n ? 0 : all ? -n : n;
+}
+static BOOL hold_key(WPARAM vk, LPARAM lp)
+{
+	if (vk != 'H' || g_menuOpen || !fix_on(g_holdOn) || !bnote_field()) return FALSE;
+	g_holdEatChar = TRUE;
+	if (lp & 0x40000000) return TRUE;   // held down: once a press
+	int r = hold_toggle();
+	char s[48];
+	if (!r) snprintf(s, sizeof s, "Hold: select your troops first");
+	else snprintf(s, sizeof s, r > 0 ? "Hold position (%d group%s)" : "Hold released (%d group%s)", abs(r), abs(r) == 1 ? "" : "s");
+	battle_note(s);
+	logf_("hold: %s", s);
+	return TRUE;
+}
+static BOOL hold_char(WPARAM ch)
+{
+	if (!g_holdEatChar) return FALSE;
+	g_holdEatChar = FALSE;
+	return ch == 'h' || ch == 'H';
+}
+
 // Called from h_idle for an idle unit.
 static void engage_idle(int me)
 {
@@ -19215,7 +21697,7 @@ static void engage_idle(int me)
 	g_eLastIdle[me] = g_btick;
 	engage_forget(me);
 	if ((unsigned)(me + g_btick) % 8) return;
-	BOOL held = engage_line_held(me);   // its formation holds a line by stakes, stones or water: only one beside it
+	BOOL ordered = hold_on(g), held = ordered || engage_line_held(me);   // held (H), or its formation holds a line by stakes, stones or water: only one beside it
 	int range = f[0x12] == 6 ? ENG_RANGE_KNIGHT : ENG_RANGE;
 	int best = 0, bestD = 99;
 	for (int e = 1; e < 0x51; e++) {
@@ -19243,7 +21725,7 @@ static void engage_idle(int me)
 	f[0x31] = 8;
 	g_bengage++;
 	if (g_blog && g_battleLog >= 1) blog("engage fig %d (side %d) -> enemy %d, %d steps away, anchor %d,%d%s", me, f[0x2c], best, bestD,
-		g_eAnchorX[me], g_eAnchorY[me], held ? ", holding a line" : "");
+		g_eAnchorX[me], g_eAnchorY[me], ordered ? ", told to hold" : held ? ", holding a line" : "");
 }
 
 // Archers save themselves: an idle archer or crossbowman with an enemy foot soldier or knight marching
@@ -19272,7 +21754,7 @@ static void archer_idle(int me)
 		int d = cheb(x, y, FIG_S(e, 0x20), FIG_S(e, 0x22));
 		if (d <= 2 && d < td && can_reach_soon(e, me)) { td = d; threat = e; }   // not one behind stakes
 	}
-	if (!threat || td < 1) return;
+	if (!threat || td < 1 || hold_on(g)) return;   // (held: it stands and shoots)
 	if (!archer_step_away(me, threat, "")) g_aNext[me] = g_btick + 82;   // cornered: fight, look again in a second
 }
 
@@ -22467,6 +24949,29 @@ static int __cdecl h_wheat_scale(int county, int grain)
 	return grain;
 }
 
+// Load fix (open-lords2's B108). Every move search (the flood fill at 0x470000) reads the move-cost map 0x004f4080
+// (64 x 64 shorts), which only FUN_0046ff43 builds from the map's cells (0x00522f90, the save's first block): at a new
+// game, at the season's end (phase 7 of FUN_0049a010), and when the player orders a move (FUN_004a98fe, FUN_0043723a).
+// The map is in none of the save's blocks (the table at 0x004de960) and the load (FUN_004adfe6) doesn't build it, so
+// a game loaded in a fresh process keeps a zeroed map (every cell closed): the computer's armies, mobs, merchants and
+// carts find no way anywhere until the season ends, unless the player orders a move first. A later load keeps the
+// last game's map. Built again after every load that worked. Multiplayer games load too (the host's network save,
+// FUN_00443143; the turn rollbacks of FUN_0049b973), so there the host decides (RU_LOADMAP).
+static BOOL g_fixLoadMap = TRUE;   // [Game] LoadFix
+typedef int (__cdecl *save_read_t)(const char *);
+static save_read_t o_save_read;
+static void (*g_buildCostMap)(void) = (void (*)(void))0x0046ff43;   // (a test's own in the tests)
+static int g_loadMapBuilt;   // loads after which the map was built (the log's)
+static int __cdecl h_save_read(const char *name)
+{
+	int r = o_save_read(name);
+	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
+		g_buildCostMap();
+		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
+	}
+	return r;
+}
+
 // Food ration fix. Bug found and fixed by Jen With a B (Lords II Mod Manager 1.4.1); rewritten here with Jen's
 // consent, following Jen's patch site and rule. A county's food for the season (FUN_0044df5f) is milk first, then the rest of the
 // ration split by the food slider (0x0053fb0f, percent from cattle): cattle at DAT_00567594 (10) food each,
@@ -22688,7 +25193,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 
 // Enemy sieges: at every Enemy tactics level, single player only, a computer lord's army
 // starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Enemy sieges need) times the castle's garrison in
-// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// men, or 9/10 of a full army (the game's army limit: 1350 of 1500) where that is more: merging armies (lsiege_gather)
+// can't pass the limit, so a full army's need was seldom met. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
 // - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
@@ -22696,13 +25202,16 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 //   county 0x57bf4b), an army's move to a county (FUN_004a64ca: a castle with a garrison means its castle cell)
 //   and the roaming army's target pick (FUN_004a0649, from FUN_004a5b1f: the nearest county of a lord it is at
 //   war with that borders its own, a defended castle counting 40 cells further) skip castles it is too weak for.
-// Too weak, the army goes for another county it can take; with none, back to its own nearest county's centre (not
-// into its castle, where it would stay as the garrison), and it waits there until a target is in reach.
+// Too weak, the army goes for another county it can take; with none, it gathers men (lsiege_gather): it joins the
+// biggest waiting army of its lord in the lord's county nearest it (not in a castle, where it would stay as the
+// garrison), and they merge, until one of them is strong enough for a target.
 // Army record 0x52f0b0 + a*0x1a4: +0 owner, +0x10 county now, +0x1a mode (2 roam), +0x150 free for an order,
 // +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
 // +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
 // building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
 static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+static int g_lsiegeHold;      // the roaming army h_ai_walk left waiting where it stands (its step then walks nowhere)
+static int g_lsiegeSkipped;   // enemy counties the target pick left out as too strong for its army (lsiege_pick)
 typedef void (__cdecl *army_county_fn)(int, unsigned);
 typedef int (__cdecl *player_county_fn)(unsigned, int);
 typedef int (__cdecl *army_fn)(int);
@@ -22726,7 +25235,7 @@ static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garr
 {
 	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
 	DWORD lim = army_limit();
-	if (lim > 0 && need > (long long)lim) need = lim;
+	if (lim > 0 && need > (long long)lim * 9 / 10) need = (long long)lim * 9 / 10;   // reachable by merging
 	return (int)need;
 }
 static BOOL computer_army(int a)
@@ -22758,7 +25267,8 @@ static int lsiege_pick(unsigned player, int from, int army)
 	if (from < 0 || from > n) return 0;
 	for (int c = 1; c <= n; c++) {
 		unsigned own = S3_CTY(c, 5);
-		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c)) continue;
+		if (lsiege_weak(army, c)) { g_lsiegeSkipped++; continue; }
 		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
 		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
 		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
@@ -22789,8 +25299,62 @@ static void lsiege_log(int a, int c, const char *what, int to)
 		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
 		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
 }
-// Another county, or home: the army's orders as FUN_004a64ca leaves them.
-static void lsiege_elsewhere(int a, int c)
+// The lord's too-weak armies gather (1.9.1: before, a turned-away army was left with no target and marked busy, so
+// neither its roaming step nor the lord's campaign moved it again: the lord kept raising armies that stood apart).
+// b waits in county home: one of the lord's armies on the map there, roaming, with no target, not in a castle or a siege.
+static BOOL lsiege_waits(int b, unsigned owner, int home)
+{
+	return b > 0 && b < 0x97 && S3_ARMY(b, 8) == 1 && (unsigned)(signed char)S3_ARMY(b, 0) == owner && S3_ARMY(b, 0x10) == home &&
+		S3_ARMY(b, 0x1a) == 2 && !S3_ARMY(b, 0x151) && !S3_ARMY(b, 0x198) && !S3_ARMY(b, 0x199);
+}
+static void lsiege_glog(int a, const char *what, int to)
+{
+	static short last[0x97];   // (what it did last time, logged once)
+	short k = (short)(what[0] * 64 + to);
+	if (a <= 0 || a >= 0x97 || last[a] == k) return;
+	last[a] = k;
+	logf_("enemy sieges: army %d (lord %d, %d men) gathers men: %s %d", a, (signed char)S3_ARMY(a, 0), S3_MEN(a), what, to);
+}
+// For army a with no target in reach: walk to the biggest waiting army of its lord in the lord's county nearest it, to
+// merge with it (the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
+// centre; TRUE: the game should walk it there. FALSE: it waits where it stands, free for the lord's orders (+0x150,
+// as the game marks an army that has arrived), as the biggest one there or with no room to merge.
+static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
+{
+	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
+	int now = S3_ARMY(a, 0x10), home = lsiege_home(owner, from);
+	S3_ARMY(a, 0x151) = 0;
+	if (home) {
+		int m = 0, best = -1;
+		if (now == home) m = a, best = S3_MEN(a);
+		for (int b = 1; b < 0x97; b++)
+			if (b != a && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
+		DWORD lim = army_limit();
+		if (m && m != a && lim && (DWORD)(S3_MEN(a) + S3_MEN(m)) > lim) m = now == home ? a : 0;   // no room: wait apart
+		if (m && m != a) {
+			lsiege_glog(a, "joins army", m);
+			S3_ARMY(a, 0x150) = 0;
+			S3_ARMY(a, 0x16) = S3_ARMY(m, 0x0a);
+			S3_ARMY(a, 0x17) = S3_ARMY(m, 0x0b);
+			return TRUE;
+		}
+		if (!m) {
+			lsiege_glog(a, "to county", home);
+			S3_ARMY(a, 0x150) = 0;
+			g_walkCentre(a, (unsigned)home);
+			S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
+			S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
+			return TRUE;
+		}
+		lsiege_glog(a, "waits in county", home);
+	} else lsiege_glog(a, "waits, no county of its own", 0);
+	S3_ARMY(a, 0x150) = 1;
+	S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
+	S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
+	return FALSE;
+}
+// Another county, or gathering: the army's orders as FUN_004a64ca leaves them.
+static BOOL lsiege_elsewhere(int a, int c)   // FALSE: it waits where it stands
 {
 	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
 	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
@@ -22799,21 +25363,10 @@ static void lsiege_elsewhere(int a, int c)
 		lsiege_log(a, c, "goes for county", alt);
 		S3_ARMY(a, 0x151) = (BYTE)alt;
 		o_ai_walk(a, (unsigned)alt);
-		return;
+		return TRUE;
 	}
-	S3_ARMY(a, 0x151) = 0;
-	S3_ARMY(a, 0x150) = 0;
-	int home = lsiege_home(owner, from);
-	if (home) {
-		lsiege_log(a, c, "back to county", home);
-		g_walkCentre(a, (unsigned)home);
-		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
-		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
-	} else {
-		lsiege_log(a, c, "stays, no county of its own", 0);
-		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
-		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
-	}
+	lsiege_log(a, c, "gathers men in county", lsiege_home(owner, from));
+	return lsiege_gather(a, from);
 }
 static void __cdecl h_siege_start(int army, unsigned county)
 {
@@ -22837,7 +25390,10 @@ static void __cdecl h_siege_start(int army, unsigned county)
 }
 static void __cdecl h_ai_walk(int army, unsigned county)
 {
-	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
+	if (lsiege_weak(army, (int)county)) {
+		if (!lsiege_elsewhere(army, (int)county) && army == g_lsiegeArmy) g_lsiegeHold = army;   // (its roaming step: no walk)
+		return;
+	}
 	o_ai_walk(army, county);
 }
 static int __cdecl h_ai_target(unsigned player, int from)
@@ -22847,10 +25403,15 @@ static int __cdecl h_ai_target(unsigned player, int from)
 }
 static int __cdecl h_ai_roam(int army)
 {
-	int was = g_lsiegeArmy;
-	g_lsiegeArmy = army;
+	int was = g_lsiegeArmy, skipped = g_lsiegeSkipped;
+	g_lsiegeArmy = army; g_lsiegeSkipped = 0; g_lsiegeHold = 0;
 	int r = o_ai_roam(army);
-	g_lsiegeArmy = was;
+	if (g_lsiegeHold == army) r = 0;   // turned away to wait where it stands
+	// nothing in reach because of the rule (not a siege of its own, not an order): it gathers with the lord's others
+	if (!r && g_lsiegeSkipped && lsiege_on() && computer_army(army) && !S3_ARMY(army, 0x199) && !S3_ARMY(army, 0x151) &&
+		S3_ARMY(army, 0x1a) == 2)
+		r = lsiege_gather(army, S3_ARMY(army, 0x10));
+	g_lsiegeArmy = was; g_lsiegeSkipped = skipped;
 	return r;
 }
 static void __cdecl h_ai_campaign(int player, int army)
@@ -22901,6 +25462,8 @@ static BOOL mp_rules_id(char *id, size_t size, const char *path)
 	return TRUE;
 }
 
+static void ml_version_set(HMODULE dp);   // multiplayer lobby info (below)
+static void ml_poll(void);
 static void mp_rules_sync(void)
 {
 	static BOOL looked;
@@ -22914,6 +25477,7 @@ static void mp_rules_sync(void)
 		set = dp ? (RulesSetFn)GetProcAddress(dp, "LF_NetRulesSet") : NULL;
 		g_rulesGet = dp ? (RulesGetFn)GetProcAddress(dp, "LF_NetRulesGet") : NULL;
 		if (!set || !g_rulesGet) set = NULL, g_rulesGet = NULL;
+		ml_version_set(set ? dp : NULL);   // the lobby info: our version to dplayx
 		// the id: this DLL's own file (wherever it was loaded from); none if it can't be read, and dplayx then
 		// plays the original rules (no id = not this patch)
 		char me[MAX_PATH] = "";
@@ -22923,15 +25487,24 @@ static void mp_rules_sync(void)
 		BOOL crc = mp_rules_id(id, sizeof id, me);
 		if (!crc) set = NULL, logf_("multiplayer rules: can't read %s - the original rules in a multiplayer game", me[0] ? me : "ddraw.dll");
 		else logf_("multiplayer rules: %s (id %s)", set ? "the host decides" : "dplayx.dll can't tell (not ours): the original rules in a multiplayer game", id);
+		// the mods' hash, before the id (dplayx sends both when joining); an older dplayx can't compare it: no mods
+		// in a multiplayer game then
+		typedef void (WINAPI *ModsSetFn)(DWORD);
+		ModsSetFn modsSet = set && dp ? (ModsSetFn)GetProcAddress(dp, "LF_NetModsSet") : NULL;
+		if (modsSet) modsSet(g_modHash), g_modsToDplay = TRUE;
+		if (g_modFileN) logf_("multiplayer mods: hash %08lx%s", (unsigned long)g_modHash, modsSet ? ", on in a game where every player has the same" : " - dplayx.dll can't compare it: off in multiplayer games");
 	}
 	if (set) {
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
-			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) | (g_canMarch ? 1u << RU_MARCH : 0) |
+			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) |
+			(g_canLoadMap ? 1u << RU_LOADMAP : 0) | (g_canMarch ? 1u << RU_MARCH : 0) |
 			bc_rule_can(g_bcModernCan);
 		DWORD want = (!g_mpOffer ? 0 : ((g_jenMods && g_fixRation) ? 1u << RU_RATION : 0) | (g_fixWheat ? 1u << RU_WHEAT : 0) |
-			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) | (g_fixMarch ? 1u << RU_MARCH : 0)) |
+			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) |
+			(g_fixLoadMap ? 1u << RU_LOADMAP : 0) | (g_fixMarch ? 1u << RU_MARCH : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
+		if (g_modsToDplay) can |= 1u << RU_MODS, want |= 1u << RU_MODS;   // (the same: the mods match)
 		if (can != lastCan || want != lastWant) set(id, can, want), lastCan = can, lastWant = want;
 	}
 	// in a multiplayer session (the lobby included, so they may change until the game starts): what it runs, each time
@@ -22945,11 +25518,359 @@ static void mp_rules_sync(void)
 		if (game) {
 			char s[160] = "", bc[160];
 			for (int r = 0; r < RU_COUNT; r++) if (v >> r & 1) snprintf(s + strlen(s), sizeof s - strlen(s), "%s%s", s[0] ? ", " : "", kRuleName[r]);
-			logf_("multiplayer game: %s", !known ? "no rules from the host: the original rules" : v & RU_FIX_MASK ? s : "the original rules (the host's choice, or a player without this patch)");
+			DWORD why = known && !v ? mp_rules_why() : 0;
+			logf_("multiplayer game: %s", !known ? "no rules from the host: the original rules" : v & RU_FIX_MASK ? s :
+				why & RU_WHY_MODS ? "the original rules (a player has other mods)" : why & RU_WHY_OTHER ? "the original rules (a player without this same patch)" :
+				"the original rules (the host's choice, or a player without this patch)");
+			if (g_modFileN) logf_("multiplayer mods: %s", known && (v >> RU_MODS & 1) ? "on (every player has the same)" :
+				why & RU_WHY_MODS ? "off in this game: a player has other mods" : "off in this game");
 			bc_describe(bc, sizeof bc, known, v, g_battleControls);
 			logf_("multiplayer battle controls: %s", bc);
 		}
 	}
+	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multiplayer lobby info (our dplayx.dll's lobby.c and resume.c: LF_NetLobbyGet). Before, a joiner with another
+// version of the patch silently switched every player to the original rules and Classic battle controls, and a
+// refused join showed only in dplayx.log. Now:
+//   - on the multiplayer setup screen each human player's empty portrait box shows that player's patch version, this
+//     PC's ping to it, and whether it plays the host's fixes (the host's box: the rules the game will play);
+//   - as the game starts, a banner says when it plays the original rules or Classic battle controls instead of what
+//     the host offered, and which player causes it (ml_fallback_text);
+//   - a refused join says why, and a resumed save says what the check of every player's copy found.
+// The version: build.ps1 -Version 1.9.1 (make_release passes its own) defines L2HD_VERSION_RAW; a build without it
+// says "dev". Our own code.
+#ifdef L2HD_VERSION_RAW
+#define ML_STR2(x) #x
+#define ML_STR(x) ML_STR2(x)
+#define L2HD_VERSION ML_STR(L2HD_VERSION_RAW)
+#else
+#define L2HD_VERSION "dev"
+#endif
+enum { ML_SAME, ML_OTHER, ML_NOINFO, ML_UNKNOWN };   // a player's kind (lobby.c: as the host sees it)
+typedef struct { DWORD dpid, lord, kind, can, rtt_ms; int you, host; char name[32], ver[20]; } MlPlayer;   // = lobby.c's LvPlayer
+typedef struct {                                     // = lobby.c's LvLobby
+	DWORD size;
+	int open, host, started, rules_known, host_aware;
+	DWORD rules, want, fixmask;
+	int n;
+	MlPlayer pl[8];
+	char refused[200], resume[160];
+} MlLobby;
+_Static_assert(sizeof(MlPlayer) == 80 && sizeof(MlLobby) == 4 + 20 + 12 + 4 + 8 * 80 + 360, "lobby.c's layout");
+typedef int (WINAPI *LobbyGetFn)(MlLobby *);
+typedef void (WINAPI *VersionSetFn)(const char *, DWORD);
+#define ML_BANNER_MS 15000      // the fallback banner, from the game's start
+static SRWLOCK g_mlLock = SRWLOCK_INIT;
+static MlLobby g_ml;            // the last LF_NetLobbyGet (g_mlLock)
+static char g_mlBanner[240];    // the banner's words now, "" none (g_mlLock)
+static volatile LONG g_mlBoxes; // a multiplayer lobby before the start, on a menu (mode 2): the boxes, if the setup panel shows
+static volatile LONG g_mlSetup; // the picture is the setup panel (ml_frame_check)
+static volatile LONG g_mlOn;    // boxes or a banner may be drawn: the picture goes through ml_cpu / ml_gpu
+static BOOL ml_any(void) { return g_mlOn != 0; }
+// Every menu panel (title and shield, expansion choice, the setup panel) is screen 31, mode 2: the setup panel is the
+// one whose chat box (the 640x480 screen's x 180-460, y 20-130) is black, where the others have stone. 44 of 48
+// points dark (chat text is thin). src: the game's picture, sw x sh (the 640 screen in its middle, scaled to sh).
+static BOOL ml_is_setup(const DWORD *src, int sw, int sh)
+{
+	if (!src || sw <= 0 || sh <= 0) return FALSE;
+	double s = sh / 480.0;
+	int x0 = (int)((sw - 640 * s) / 2), dark = 0;
+	for (int j = 0; j < 6; j++) for (int i = 0; i < 8; i++) {
+		int x = x0 + (int)((180 + i * 40) * s), y = (int)((20 + j * 22) * s);
+		if (x < 0 || x >= sw || y >= sh) return FALSE;
+		DWORD p = src[(size_t)y * sw + x];
+		dark += ((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) < 60;
+	}
+	if (dark < 44) return FALSE;
+	for (int j = 0; j < 3; j++) {   // and the left column's parchment between the portraits is light (a dark loading frame is not the panel)
+		int x = x0 + (int)(6 * s), y = (int)((92 + 94 * j) * s);
+		if (x < 0 || x >= sw || y >= sh) return FALSE;
+		DWORD p = src[(size_t)y * sw + x];
+		if (((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) < 300) return FALSE;
+	}
+	return TRUE;
+}
+static void ml_frame_check(const DWORD *src, int sw, int sh)   // put_picture, each new picture while the boxes are wanted
+{
+	if (!g_mlBoxes) { InterlockedExchange(&g_mlSetup, 0); return; }
+	if (!src) return;
+	LONG now = ml_is_setup(src, sw, sh);
+	if (InterlockedExchange(&g_mlSetup, now) != now) logf_("multiplayer lobby: the setup panel %s", now ? "shows (the portrait boxes on)" : "is gone");
+}
+
+// A player's name; with the lord's row on the setup panel (1-5, top down) when another player has the same name (the
+// game names every player "Nobleman" until the campaign starts)
+static void ml_name(const MlLobby *L, const MlPlayer *p, char *s, size_t n)
+{
+	BOOL twin = FALSE;
+	for (int i = 0; i < L->n; i++) if (&L->pl[i] != p && L->pl[i].dpid != p->dpid && !strcmp(L->pl[i].name, p->name)) twin = TRUE;
+	if (!p->name[0]) snprintf(s, n, "player %lu", (unsigned long)p->lord);
+	else if (twin && p->lord) snprintf(s, n, "%.31s (lord %lu)", p->name, (unsigned long)p->lord);
+	else snprintf(s, n, "%.31s", p->name);
+}
+static const char *ml_rule_name(int bit) { return bit < RU_COUNT ? kRuleName[bit] : bit == RU_BC_MODERN ? "Modern battle controls" : "a rule"; }
+
+// The words in a player's portrait box: version, ping (or "you" / "host"), and how it stands with the rules. bad[i]:
+// that line is why the game falls back (red).
+static void ml_box_lines(const MlLobby *L, const MlPlayer *p, char ln[3][24], int bad[3])
+{
+	memset(ln, 0, 3 * 24);
+	bad[0] = bad[1] = bad[2] = 0;
+	if (p->kind == ML_NOINFO) snprintf(ln[0], 24, "older patch");
+	else if (p->ver[0]) snprintf(ln[0], 24, "HD %.15s", p->ver);
+	else snprintf(ln[0], 24, p->kind == ML_UNKNOWN ? "HD ?" : "HD (no version)");
+	bad[0] = p->kind == ML_OTHER || p->kind == ML_NOINFO;
+	if (p->you) snprintf(ln[1], 24, p->host ? "you, host" : "you");
+	else if (p->rtt_ms) snprintf(ln[1], 24, p->host ? "host, %lu ms" : "%lu ms", (unsigned long)p->rtt_ms);
+	else if (p->host) snprintf(ln[1], 24, "host");
+	DWORD fixes = L->want & L->fixmask;
+	if (p->host) { if (L->rules_known) snprintf(ln[2], 24, L->rules & L->fixmask ? "fixes on" : "original"); }
+	else if (p->kind == ML_OTHER || p->kind == ML_NOINFO) { if (fixes) snprintf(ln[2], 24, "other build"), bad[2] = 1; }
+	else if (p->kind == ML_SAME) {
+		if (fixes & ~p->can) snprintf(ln[2], 24, "lacks a fix"), bad[2] = 1;
+		else snprintf(ln[2], 24, "same build");
+	}
+}
+
+// The fallback banner: when the game plays the original rules (or fewer fixes) or Classic battle controls instead of
+// what the host offered, why, naming the player. 0 (out "") when the game plays what the host offered.
+static int ml_fallback_text(const MlLobby *L, char *out, size_t cap)
+{
+	out[0] = 0;
+	if (!L->open) return 0;
+	if (!L->host && !L->host_aware) {
+		snprintf(out, cap, "This game plays the original rules and Classic battle controls: the host runs an older Lords2 HD or another dplayx.dll.");
+		return 1;
+	}
+	if (!L->rules_known) return 0;
+	if (!L->host && L->host_aware == 2) {   // a host whose dplayx decides the rules but says no version: an older patch
+		if (L->rules & (RU_FIX_MASK | 1u << RU_BC_MODERN)) return 0;   // (it plays something: the same build after all)
+		snprintf(out, cap, "This game plays the original rules and Classic battle controls: the host runs an older Lords2 HD (every player needs the same version).");
+		return 1;
+	}
+	DWORD lost = L->want & ~L->rules & (L->fixmask | 1u << RU_BC_MODERN);
+	if (!lost) return 0;
+	BOOL fixes = (lost & L->fixmask) != 0, allFixes = fixes && !(L->rules & L->fixmask), bc = lost >> RU_BC_MODERN & 1;
+	const char *what = allFixes && bc ? "the original rules and Classic battle controls" : allFixes ? "the original rules" :
+		fixes && bc ? "fewer fixes and Classic battle controls" : fixes ? "fewer fixes" : "Classic battle controls";
+	char why[200] = "", nm[40];
+	int k = 0;
+	// a player without this same build first (it turns every rule off), then one that can't run a rule that is off
+	for (int i = 0; i < L->n && k < 2; i++) {
+		const MlPlayer *p = &L->pl[i];
+		if (p->kind != ML_OTHER && p->kind != ML_NOINFO) continue;
+		ml_name(L, p, nm, sizeof nm);
+		size_t m = strlen(why);
+		if (p->kind == ML_NOINFO) snprintf(why + m, sizeof why - m, "%s%s runs an older patch", k ? "; " : "", nm);
+		else if (p->ver[0]) snprintf(why + m, sizeof why - m, "%s%s runs Lords2 HD %.15s (every player needs the same)", k ? "; " : "", nm, p->ver);
+		else snprintf(why + m, sizeof why - m, "%s%s runs another Lords2 HD build", k ? "; " : "", nm);
+		k++;
+	}
+	for (int i = 0; i < L->n && !k; i++) {
+		const MlPlayer *p = &L->pl[i];
+		DWORD miss = lost & ~p->can;
+		if (p->kind != ML_SAME || !miss) continue;
+		int bit = 0;
+		while (!(miss >> bit & 1)) bit++;
+		ml_name(L, p, nm, sizeof nm);
+		snprintf(why, sizeof why, "%s's game can't run the %s", nm, ml_rule_name(bit));
+		k++;
+	}
+	if (!k) snprintf(why, sizeof why, "not every player can run them");
+	snprintf(out, cap, "This game plays %s: %s.", what, why);
+	return 1;
+}
+
+// The boxes: on the setup screen, a human player's portrait box (the 640x480 screen's x 84-148, y 10+94*row, 64
+// high; the row is the lord, 1-5, top down) shows ml_box_lines. dc's (0, 0) is the view's (ox, oy).
+static void ml_rows_rect(int vw, int vh, int row, RECT *b)
+{
+	double s = vh / 480.0;
+	int x0 = (int)((vw - 640 * s) / 2);   // the 640 screen in the middle of a wider view
+	b->left = x0 + (int)(84 * s); b->right = x0 + (int)(148 * s);
+	b->top = (int)((10 + 94 * row) * s); b->bottom = (int)((74 + 94 * row) * s);
+}
+static void ml_rows_draw(HDC dc, int ox, int oy, int vw, int vh, const MlLobby *L)
+{
+	double s = vh / 480.0;
+	int fh = max(9, (int)(64 * s / 5.2));
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH k = CreateSolidBrush(RGB(14, 10, 6));
+	SetBkMode(dc, TRANSPARENT);
+	for (int i = 0; i < L->n; i++) {
+		const MlPlayer *p = &L->pl[i];
+		if (p->lord < 1 || p->lord > 5) continue;
+		RECT b;
+		ml_rows_rect(vw, vh, (int)p->lord - 1, &b);
+		OffsetRect(&b, -ox, -oy);
+		FillRect(dc, &b, k);
+		char ln[3][24];
+		int bad[3], lh = fh + fh / 5, y = b.top + (b.bottom - b.top - 3 * lh) / 2;
+		ml_box_lines(L, p, ln, bad);
+		for (int j = 0; j < 3; j++, y += lh) {
+			if (!ln[j][0]) continue;
+			RECT r = { b.left + 1, y, b.right - 1, y + lh };
+			SetTextColor(dc, bad[j] ? RGB(255, 96, 72) : j == 0 ? RGB(240, 222, 160) : RGB(196, 214, 196));
+			DrawTextA(dc, ln[j], -1, &r, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+		}
+	}
+	DeleteObject(k);
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
+// The banner: a parchment label at the top of the view, as the battle speed's note, wrapped.
+#define ML_BANNER_TOP(vh) ((vh) / 18)                  // below the game's menu bar
+#define ML_BANNER_H(vh) (ML_BANNER_TOP(vh) + (vh) / 5)   // the most it takes (the GPU's texture)
+static void ml_banner_draw(HDC dc, int ox, int oy, int vw, int vh, const char *s)
+{
+	int fh = max(14, vh / 34), pad = fh / 2, edge = max(2, fh / 8), top = ML_BANNER_TOP(vh);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	RECT t = { 0, 0, vw * 3 / 4, 0 };
+	DrawTextA(dc, s, -1, &t, DT_CALCRECT | DT_WORDBREAK | DT_CENTER | DT_NOPREFIX);
+	int h = min(t.bottom, ML_BANNER_H(vh) - top - pad - 2 * edge);
+	RECT b = { (vw - t.right) / 2 - pad - ox, top - oy, (vw + t.right) / 2 + pad - ox, top + h + pad - oy };
+	RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	FillRect(dc, &e, be);
+	FillRect(dc, &b, bp);
+	DeleteObject(be); DeleteObject(bp);
+	SetBkMode(dc, TRANSPARENT);
+	SetTextColor(dc, RGB(120, 20, 10));
+	RECT r = { b.left + pad, b.top + pad / 2, b.right - pad, b.bottom };
+	DrawTextA(dc, s, -1, &r, DT_WORDBREAK | DT_CENTER | DT_NOPREFIX);
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
+static void ml_snapshot(MlLobby *L, char *banner, BOOL *boxes)
+{
+	AcquireSRWLockShared(&g_mlLock);
+	*L = g_ml;
+	memcpy(banner, g_mlBanner, sizeof g_mlBanner);
+	*boxes = g_mlBoxes && g_mlSetup;
+	ReleaseSRWLockShared(&g_mlLock);
+}
+// The CPU's picture (vw x vh on dc)
+static void ml_cpu(HDC dc, int vw, int vh)
+{
+	MlLobby L; char banner[sizeof g_mlBanner]; BOOL boxes;
+	ml_snapshot(&L, banner, &boxes);
+	if (boxes) ml_rows_draw(dc, 0, 0, vw, vh, &L);
+	if (banner[0]) ml_banner_draw(dc, 0, 0, vw, vh, banner);
+}
+// The GPU's: each part drawn by GDI into a bitmap only when what it shows changes, kept on the card, keyed onto the
+// picture (magenta: see-through) every frame.
+static struct { ID3D11Texture2D *t; ID3D11ShaderResourceView *v; int w, h; DWORD key; } g_mlTex[2];
+static HDC g_mlDC; static HBITMAP g_mlBmp; static DWORD *g_mlBits; static int g_mlBW, g_mlBH;
+static void ml_gpu_release(void)
+{
+	for (int i = 0; i < 2; i++) { REL(g_mlTex[i].v); REL(g_mlTex[i].t); g_mlTex[i].w = g_mlTex[i].h = 0; g_mlTex[i].key = 0; }
+}
+static DWORD ml_fnv(DWORD h, const void *p, size_t n) { const BYTE *b = p; while (n--) h = (h ^ *b++) * 16777619u; return h; }
+static void ml_gpu_part(int k, ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh, int x, int y, int w, int h,
+	DWORD key, const MlLobby *L, const char *banner)
+{
+	if (w <= 0 || h <= 0) return;
+	if (g_mlTex[k].w != w || g_mlTex[k].h != h) {
+		g_mlTex[k].key = 0;
+		if (!gpu_tex(&g_mlTex[k].t, &g_mlTex[k].v, NULL, w, h, TRUE)) { g_mlTex[k].w = 0; return; }
+		g_mlTex[k].w = w; g_mlTex[k].h = h;
+	}
+	if (g_mlTex[k].key != key) {
+		if (w > g_mlBW || h > g_mlBH) {
+			int bw = max(w, g_mlBW), bh = max(h, g_mlBH);
+			if (g_mlDC) { DeleteDC(g_mlDC); DeleteObject(g_mlBmp); g_mlDC = NULL; g_mlBW = g_mlBH = 0; }
+			BITMAPINFOHEADER ob = { sizeof ob, bw, -bh, 1, 32, BI_RGB };
+			g_mlBmp = CreateDIBSection(NULL, (BITMAPINFO *)&ob, DIB_RGB_COLORS, (void **)&g_mlBits, NULL, 0);
+			if (!g_mlBmp) return;
+			g_mlDC = CreateCompatibleDC(NULL);
+			SelectObject(g_mlDC, g_mlBmp);
+			g_mlBW = bw; g_mlBH = bh;
+		}
+		for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) g_mlBits[(size_t)j * g_mlBW + i] = 0xff00ff;
+		if (k == 0) ml_rows_draw(g_mlDC, x, y, vw, vh, L); else ml_banner_draw(g_mlDC, x, y, vw, vh, banner);
+		GdiFlush();
+		if (!gpu_upload(g_mlTex[k].t, g_mlBits, w, h, g_mlBW)) return;
+		g_mlTex[k].key = key;
+	}
+	gpu_pass(GP_KEY, g_mlTex[k].v, w, h, bv, v->left + x, v->top + y, w, h, 0);
+}
+static void ml_gpu(ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh)
+{
+	MlLobby L; char banner[sizeof g_mlBanner]; BOOL boxes;
+	ml_snapshot(&L, banner, &boxes);
+	DWORD dims = ml_fnv(2166136261u, &vw, sizeof vw);
+	dims = ml_fnv(dims, &vh, sizeof vh);
+	if (boxes) {
+		RECT a, z;
+		ml_rows_rect(vw, vh, 0, &a); ml_rows_rect(vw, vh, 4, &z);
+		ml_gpu_part(0, bv, v, vw, vh, a.left, a.top, a.right - a.left, z.bottom - a.top, ml_fnv(dims, &L, sizeof L), &L, banner);
+	}
+	if (banner[0]) ml_gpu_part(1, bv, v, vw, vh, 0, 0, vw, min(vh, ML_BANNER_H(vh)), ml_fnv(dims, banner, strlen(banner)), &L, banner);
+}
+
+// Called by sync_log_thread every 250 ms (only there: its statics): the lobby from dplayx, the banner's words.
+static LobbyGetFn g_lobbyGet;
+static void ml_version_set(HMODULE dp)
+{
+	VersionSetFn vs = dp ? (VersionSetFn)GetProcAddress(dp, "LF_NetVersionSet") : NULL;
+	g_lobbyGet = dp ? (LobbyGetFn)GetProcAddress(dp, "LF_NetLobbyGet") : NULL;
+	if (vs) vs(L2HD_VERSION, RU_FIX_MASK & ~(1u << RU_ORDERS));   // (the new battle orders are no fix)
+	logf_("multiplayer lobby info: %s (this patch: %s)", g_lobbyGet && vs ? "on" : "off (an older dplayx.dll)", L2HD_VERSION);
+}
+static void ml_poll(void)
+{
+	static DWORD last, fbT;
+	static BOOL started;
+	static char fb[240], lastLog[400], lastBanner[240];
+	if (!g_lobbyGet) return;
+	DWORD now = GetTickCount();
+	if (now - last < 250) return;
+	last = now;
+	MlLobby L;
+	memset(&L, 0, sizeof L);
+	L.size = sizeof L;
+	g_lobbyGet(&L);
+	int mode = *(int *)0x0052af94;
+	BOOL mp = *(int *)0x00553030 != 0;
+	if (!L.open) started = FALSE, fbT = 0;
+	else if (mode == 3 && mp && !started) {   // the game has started (a new one, or a save loaded): once a session
+		started = TRUE;
+		if (ml_fallback_text(&L, fb, sizeof fb)) { fbT = now ? now : 1; logf_("multiplayer banner: %s", fb); }
+	}
+	char banner[sizeof g_mlBanner] = "";
+	if (L.refused[0] && mode != 3) snprintf(banner, sizeof banner, "%s", L.refused);
+	else if (fbT && now - fbT < ML_BANNER_MS && mode == 3) snprintf(banner, sizeof banner, "%s", fb);
+	else if (L.resume[0] && L.open) snprintf(banner, sizeof banner, "%s", L.resume);
+	BOOL boxes = mode == 2 && mp && L.open && !L.started && L.n > 0;
+	// the log: the boxes' words when they change (not the pings), and each new banner
+	if (boxes) {
+		char s[400] = "";
+		for (int i = 0; i < L.n; i++) {
+			char ln[3][24], nm[40]; int bad[3];
+			MlPlayer p = L.pl[i];
+			p.rtt_ms = 0;
+			ml_box_lines(&L, &p, ln, bad);
+			ml_name(&L, &p, nm, sizeof nm);
+			size_t m = strlen(s);
+			snprintf(s + m, sizeof s - m, "%s%.31s (lord %lu): %s / %s / %s", i ? "; " : "", p.name[0] ? p.name : nm, (unsigned long)p.lord, ln[0], ln[1], ln[2]);
+		}
+		if (strcmp(s, lastLog)) { snprintf(lastLog, sizeof lastLog, "%s", s); logf_("multiplayer lobby: %s", s); }
+	}
+	if (banner[0] && strcmp(banner, lastBanner)) logf_("multiplayer note: %s", banner);
+	snprintf(lastBanner, sizeof lastBanner, "%s", banner);
+	AcquireSRWLockExclusive(&g_mlLock);
+	BOOL changed = memcmp(&L, &g_ml, sizeof L) || strcmp(banner, g_mlBanner) || (LONG)boxes != g_mlBoxes;
+	g_ml = L;
+	memcpy(g_mlBanner, banner, sizeof banner);
+	InterlockedExchange(&g_mlBoxes, boxes);
+	InterlockedExchange(&g_mlOn, boxes || banner[0]);
+	ReleaseSRWLockExclusive(&g_mlLock);
+	if (changed) { InterlockedExchange(&g_forcePresent, 1); mark_dirty(); }
 }
 
 // dir = the session's folder, no trailing backslash; "" = none (MpLogs=0, or no dplayx.dll of ours)
@@ -22982,12 +25903,20 @@ static void mp_session_start(char *dir, size_t size)
 	fprintf(f, "game fixes in this game (the host decides): %s", !g_rulesGet ? "none (not our dplayx.dll: the original rules)" : !known ? "none (no rules from the host: the original rules)" : rules & RU_FIX_MASK ? "" : "none (the original rules)");
 	for (int r = 0; known && r < RU_COUNT; r++) if (rules >> r & 1) fprintf(f, "%s%s", rules & ((1u << r) - 1) ? ", " : "", kRuleName[r]);
 	fprintf(f, " (HostOffersFixes=%d)\n", g_mpOffer);
+	{
+		char list[256];
+		DWORD why = known && !rules ? mp_rules_why() : 0;
+		mods_list_text(list, sizeof list);
+		fprintf(f, "mods: %s, hash %08lx; %s\n", g_modN ? list : "none", (unsigned long)g_modHash,
+			known && (rules >> RU_MODS & 1) ? "every player has the same: on" : why & RU_WHY_MODS ? "a player has other mods: off, and the original rules" :
+			g_modFileN ? "off in this game" : "none in this game");
+	}
 	char bc[160];
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d MarchFix=%d RunInBackground=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixMarch, g_runBackground);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d RunInBackground=%d RetreatFix=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_runBackground, g_fixRetreat);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -23004,6 +25933,7 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 		BOOL mp = *(int *)0x00553030 != 0;
 		if (g_mpLogs && mp && !inSession) mp_session_start(mpDir, sizeof mpDir);
 		if (inSession && !mp && mpDir[0]) logf_("multiplayer session ended");
+		ml_poll();   // the multiplayer lobby info and its banners (here: every 250 ms, input or not)
 		inSession = mp;
 		// On request (a test drops lords2hd-sync.req, holding a name): every record's checksum to lords2hd-sync-<name>.txt
 		FILE *rq = fopen(req, "r");
@@ -23036,6 +25966,598 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 		}
 	}
 	return 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The county map's information views ([Display] CountyOverlay, CountyHover, CountyLedger; F10 > County map; all off as
+// shipped). Drawing only: nothing of the game's changes, but the view a ledger click centres (as , and . do).
+// - Overlay: each of your counties tinted by its happiness, food, people or garrison, a legend at the map's top left.
+// - Info on hover: pointing at one of your counties shows its figures in a small box.
+// - Ledger and keys: L opens a table of your counties (a click on a column's head sorts by it, a click on a row centres
+//   the map on that county and closes it; L, Esc or a right-click on it closes it); O cycles the overlay.
+// Only the local player's own counties: owner (C+5) == 0x57c8cc, the side panel's own test for showing people and
+// happiness (FUN_0040f7d3). Other lords' figures are shown to nobody, so the views are as safe in multiplayer as the
+// side panel, and nothing is sent.
+// Where each county is: while the game redraws the map, each land cell's ground (h_cell_ground; the cell's county in
+// 0x57d384, FUN_004063c1 sets it from the cell's byte 7) fills its diamond (the ground tile's rows, as stamp_tile) in a
+// map of the frame, one byte a pixel: the county if it is yours, else 0. The normal view's goes to the presenter with
+// its frame (co_publish, as text_publish); the zoomed-out map's own draw (cz_draw) fills one of four, one for each of
+// its pictures (they go round).
+// County record C(c, off) = 0x53f9b0 + c * 0x300: +5 owner, +0x0c happiness (0..100), +0x24 people, +0x70 the town's
+// cell record, +0x178 the grain eaten this season at the ration (FUN_0044df5f; never more than the store; taken at the
+// season's end, FUN_0044c8ae), +0x1bc the garrison army, +0x1c0 the castle (0 none), +0x1ff fallow, +0x200 cattle,
+// +0x201 wheat and +0x203 barren fields (FUN_00469b8d), +0x224 grain, +0x22c this season's change in it (the side panel's figure), +0x250 the herd. An army's men: 0x52f218 + a * 0x1a4.
+#define CO_CTY(c, off) (0x0053f9b0 + (c) * 0x300 + (off))
+typedef struct { int c, people, happy, grain, eat, net, food, herd, wheat, cattle, fallow, barren, fields, garrison; char name[32]; } co_row;
+static volatile LONG g_coLedgerUp;   // the ledger is open (L)
+static int g_coSort = 1, g_coSortDesc = 1;   // its column (0 name, 1 people, 2 happiness, 3 food, 4 fields, 5 herd, 6 garrison)
+static BOOL g_coEatUp, g_coEatRUp;   // (game thread) the release of a click the ledger took
+static int g_coPresCz = -1;          // (presenter) the last picture's map: -1 the normal view's, 0..3 a zoomed-out one's, -2 none
+static int co_me(void) { return *(int *)0x0057c8cc; }
+static int co_counties(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+static BOOL co_own(int c) { int me = co_me(); return me > 0 && me < 8 && c > 0 && c <= co_counties() && *(BYTE *)CO_CTY(c, 5) == me; }
+// Seasons the grain lasts: the store over what the people eat a season at the ration (an estimate: harvests, the ration
+// and the people change it). net: this season's change (the side panel's); when it loses more than they eat (the
+// sowing season), this season counts once with that loss, the seasons after with what they eat. 0: gone within this
+// season (or none); -1: none eaten (the people live on the herd); 99 at most.
+static int co_food_seasons(int grain, int eat, int net)
+{
+	if (grain <= 0) return 0;
+	if (eat <= 0) return -1;
+	int n = grain / eat;
+	if (net < -eat) n = grain + net < 0 ? 0 : 1 + (grain + net) / eat;
+	return n > 99 ? 99 : n;
+}
+// The garrison's men: -1 no castle; 0 a castle with nobody of yours in it.
+static int co_garrison(int c)
+{
+	if (!*(BYTE *)CO_CTY(c, 0x1c0)) return -1;
+	int a = *(int *)CO_CTY(c, 0x1bc);
+	if (a <= 0 || a >= 0x97 || *(signed char *)(0x0052f0b0 + a * 0x1a4) != co_me()) return 0;
+	int men = *(int *)(0x0052f218 + a * 0x1a4);
+	return men > 0 ? men : 0;
+}
+// The county names, from the game's text (FUN_004018d7 leaves the place of group 100's text map * 20 + county in
+// 0x5c9270, as the side panel's name plate reads it). Looked up on the game's thread (co_redraw_begin), at most every
+// two seconds; none found: "County n".
+static char g_coName[64][32];
+static int g_coNameKey = -1;
+static DWORD g_coNameT;
+static void (__cdecl *g_coFindText)(int, int) = (void (__cdecl *)(int, int))0x004018d7;
+static void co_names(void)
+{
+	int key = *(int *)0x0053f034, n = co_counties();
+	DWORD now = GetTickCount();
+	if (key == g_coNameKey && now - g_coNameT < 2000) return;
+	g_coNameKey = key; g_coNameT = now;
+	const BYTE **at = (const BYTE **)0x005c9270, *keep = *at;
+	for (int c = 1; c <= n; c++) {
+		char name[32];
+		int k = 0;
+		if (g_coFindText && key >= 0 && key < 64) {
+			g_coFindText(100, key * 0x14 + c);
+			const BYTE *t = *at;
+			if (t >= (const BYTE *)0x00591580 && t < (const BYTE *)0x005aea00)
+				while (k < 31 && t[k] >= 0x20 && t[k] < 0x7f) { name[k] = (char)t[k]; k++; }
+		}
+		name[k] = 0;
+		memcpy(g_coName[c], name, sizeof name);
+	}
+	*at = keep;
+}
+static void co_read(int c, co_row *r)
+{
+	memset(r, 0, sizeof *r);
+	r->c = c;
+	r->people = *(int *)CO_CTY(c, 0x24);
+	r->happy = *(signed char *)CO_CTY(c, 0x0c);
+	r->grain = *(int *)CO_CTY(c, 0x224);
+	r->eat = *(int *)CO_CTY(c, 0x178);
+	r->net = *(int *)CO_CTY(c, 0x22c);   // the side panel's figure beside the grain: this season's change, sowing and harvest in it (FUN_0044d374)
+	r->food = co_food_seasons(r->grain, r->eat, r->net);
+	r->herd = *(int *)CO_CTY(c, 0x250);
+	r->fallow = *(BYTE *)CO_CTY(c, 0x1ff);
+	r->cattle = *(BYTE *)CO_CTY(c, 0x200);
+	r->wheat = *(BYTE *)CO_CTY(c, 0x201);
+	r->barren = *(BYTE *)CO_CTY(c, 0x203);
+	r->fields = r->fallow + r->cattle + r->wheat + r->barren;
+	r->garrison = co_garrison(c);
+	if (g_coName[c][0]) lstrcpynA(r->name, g_coName[c], sizeof r->name);
+	else snprintf(r->name, sizeof r->name, "County %d", c);
+}
+// The overlay's bands (the game's own for happiness: under 25 a county's revolt counter climbs, 51 and 76 its growth
+// bands), their colours and the legend's words. A colour 0: not tinted.
+static const int kCoBands[CO_VIEWS] = { 0, 4, 6, 5, 6 };
+static const char *const kCoBandName[CO_VIEWS][6] = {
+	{ NULL },
+	{ "Under 25 (revolt)", "25 to 50", "51 to 75", "76 to 100" },
+	{ "Gone this season", "1 season", "2 seasons", "3 or 4 seasons", "5 or more", "Lives on the herd" },
+	{ "Under 250", "250 to 499", "500 to 999", "1000 to 1999", "2000 or more" },
+	{ "Castle empty", "1 to 99 men", "100 to 199", "200 to 399", "400 or more", "No castle" },
+};
+static const DWORD kCoBandRgb[CO_VIEWS][6] = {
+	{ 0 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x48a838 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x98c040, 0x48a838, 0x8890a0 },
+	{ 0xc8d8f0, 0x90b0e0, 0x5880d0, 0x3050b0, 0x182880 },
+	{ 0xd83020, 0xe88a28, 0xd8c838, 0x98c040, 0x48a838, 0 },
+};
+static int co_band(int view, const co_row *r)
+{
+	int v;
+	switch (view) {
+	case 1: v = r->happy; return v < 25 ? 0 : v <= 50 ? 1 : v <= 75 ? 2 : 3;
+	case 2: v = r->food; return v < 0 ? 5 : v == 0 ? 0 : v == 1 ? 1 : v == 2 ? 2 : v <= 4 ? 3 : 4;
+	case 3: v = r->people; return v < 250 ? 0 : v < 500 ? 1 : v < 1000 ? 2 : v < 2000 ? 3 : 4;
+	case 4: v = r->garrison; return v < 0 ? 5 : v == 0 ? 0 : v < 100 ? 1 : v < 200 ? 2 : v < 400 ? 3 : 4;
+	}
+	return -1;
+}
+// The county map as the views show over it: your turn on the map itself (or an army of yours chosen, screen 16), not
+// in a battle, the overview (zoom 2), a message, the settings or a text box.
+static BOOL co_on_map(void)
+{
+	BYTE s = *(BYTE *)0x004eac50;
+	return !g_menuOpen && *(int *)0x0052af94 == 3 && *(int *)0x0057c8fc == 0 && (s == 0 || s == 16) && *(int *)0x0057cb18 == 0 &&
+		!map_message_up() && county_map_on() && co_me() > 0;
+}
+static BOOL co_wanted(void) { return g_coView || g_coHover; }   // (the map of the counties is filled)
+static void co_redraw_now(void) { InterlockedExchange(&g_forcePresent, 1); mark_dirty(); }
+static void co_ledger_close(void) { if (InterlockedExchange(&g_coLedgerUp, 0)) co_redraw_now(); }
+
+// ---- where each county is (game thread)
+static BYTE *g_coMask, *g_coMaskS;   // the normal view's, MAX_W x GAME_H (frame columns): being filled, and published
+static BOOL g_coRec;                 // inside a map redraw, filling g_coMask
+static int g_coX0 = MAX_W, g_coX1;   // the columns filled since the last clear
+static struct { BYTE *m; size_t cap; int w, h; BOOL ok; } g_coCz[4];   // the zoomed-out pictures' (field pixels), by cz_buf
+static int g_coCzCur = -1;           // the one cz_draw's pass fills
+static void co_redraw_begin(void)
+{
+	g_coRec = FALSE;
+	if (g_coLedgerUp && county_map_on()) co_names();   // (the ledger alone: no map of the counties, only its names)
+	if (!co_wanted() || !g_back || !county_map_on() || MAP_ZOOM != 0) return;
+	if (!g_coMask) {
+		BYTE *a = calloc(MAX_W, GAME_H), *b = calloc(MAX_W, GAME_H);
+		if (!a || !b) { free(a); free(b); return; }
+		g_coMaskS = b; MemoryBarrier(); g_coMask = a;
+	}
+	if (g_coX1 > g_coX0) for (int y = 0; y < GAME_H; y++) memset(g_coMask + y * MAX_W + g_coX0, 0, g_coX1 - g_coX0);
+	g_coX0 = MAX_W; g_coX1 = 0;
+	co_names();
+	g_coRec = TRUE;
+}
+static void co_redraw_end(void) { g_coRec = FALSE; }
+static void co_cz_begin(int buf, int w, int h)
+{
+	g_coCzCur = -1;
+	if (g_coLedgerUp && county_map_on()) co_names();
+	if (buf < 0 || buf >= 4) return;
+	g_coCz[buf].ok = FALSE;
+	if (!co_wanted() || w <= 0 || h <= 0) return;
+	size_t need = (size_t)w * h;
+	if (g_coCz[buf].cap < need) {
+		free(g_coCz[buf].m);
+		g_coCz[buf].m = calloc(need, 1);
+		g_coCz[buf].cap = g_coCz[buf].m ? need : 0;
+		if (!g_coCz[buf].m) return;
+	}
+	memset(g_coCz[buf].m, 0, need);
+	g_coCz[buf].w = w; g_coCz[buf].h = h; g_coCz[buf].ok = TRUE;
+	g_coCzCur = buf;
+	co_names();
+}
+// The ground just drawn at game x, y (a TILE_W x TILE_H diamond; its rows as stamp_tile's): its county, if yours.
+static void co_cell(int x, int y)
+{
+	BYTE *m;
+	int W, H, ox, oy;
+	if (g_czPass) {
+		if (g_coCzCur < 0) return;
+		m = g_coCz[g_coCzCur].m; W = g_coCz[g_coCzCur].w; H = g_coCz[g_coCzCur].h; ox = 0; oy = -24;   // (the field starts at row 24)
+	}
+	else {
+		if (!g_coRec || !g_coMask || !g_back) return;
+		m = g_coMask; W = MAX_W; H = GAME_H; ox = g_back->org; oy = 0;
+	}
+	int c = *(BYTE *)0x0057d384;
+	if (!co_own(c)) return;
+	for (int r = 0; r < TILE_H; r++) {
+		int k = r < TILE_H / 2 ? r : TILE_H - 1 - r, w = 2 + 4 * k;
+		int fy = y + r + oy, fx = x + ox + (TILE_W - w) / 2, e = fx + w;
+		if (fy < 0 || fy >= H) continue;
+		fx = max(fx, 0); e = min(e, W);
+		if (e <= fx) continue;
+		memset(m + (size_t)fy * W + fx, c, e - fx);
+		if (!g_czPass) { g_coX0 = min(g_coX0, fx); g_coX1 = max(g_coX1, e); }
+	}
+}
+// The frame's rows y0..y1 go to the screen surface (copy_rect, g_lock held): the map of the counties with them.
+static void co_publish(int y0, int y1)
+{
+	if (!g_coMask || !g_coMaskS || !co_wanted()) return;
+	for (int y = max(0, y0); y < min(GAME_H, y1); y++) memcpy(g_coMaskS + y * MAX_W, g_coMask + y * MAX_W, MAX_W);
+}
+
+// ---- the presenter: into the doubled picture (g_frame2x, 2 * sw wide; sx the frame's first column)
+// The county of yours shown at picture point X, Y (0: none).
+static int co_county_px(int X, int Y, int sx, int cz)
+{
+	if (cz >= 0 && cz < 4) {
+		int x = X, y = Y - 48;
+		if (!g_coCz[cz].ok || x < 0 || y < 0 || x >= g_coCz[cz].w || y >= g_coCz[cz].h) return 0;
+		return g_coCz[cz].m[(size_t)y * g_coCz[cz].w + x];
+	}
+	if (cz != -1 || !g_coMaskS) return 0;
+	int x = X / 2 + sx, y = Y / 2;
+	return y >= 24 && y < GAME_H && x >= 0 && x < MAX_W ? g_coMaskS[y * MAX_W + x] : 0;
+}
+static DWORD co_blend(DWORD o, DWORD c, int a)
+{
+	DWORD r = ((o >> 16 & 255) * (256 - a) + (c >> 16 & 255) * a) >> 8, g = ((o >> 8 & 255) * (256 - a) + (c >> 8 & 255) * a) >> 8,
+		b = ((o & 255) * (256 - a) + (c & 255) * a) >> 8;
+	return r << 16 | g << 8 | b;
+}
+#define CO_TINT 72     // of 256: a county's tint (the ground clear through it)
+#define CO_EDGE 160    // its edge
+// The overlay: each of your counties tinted by its band, with a stronger edge. cz: the zoomed-out picture's map
+// (0..3), -1 the normal view's, -2 none (zoomed out under a window or panel).
+static void co_tint(int sx, int sw, int cz)
+{
+	g_coPresCz = cz;
+	if (!g_coView || !co_on_map() || cz == -2) return;
+	DWORD col[64] = { 0 };
+	BOOL any = FALSE;
+	for (int c = 1; c <= co_counties(); c++) {
+		if (!co_own(c)) continue;
+		co_row r;
+		co_read(c, &r);
+		int b = co_band(g_coView, &r);
+		col[c] = b >= 0 ? kCoBandRgb[g_coView][b] : 0;
+		any |= col[c] != 0;
+	}
+	if (!any) return;
+	int W2 = 2 * sw, xEnd = min(W2, 2 * (PANEL_X + g_off - sx));
+	int yb = max(24, min(GAME_H, *(int *)0x00553254));   // the map's bottom edge (as h_redraw_map): the rows under it are not the map's
+	RECT ap = { 0 };   // an army of yours chosen: its panel over the map stays as it is
+	if (*(BYTE *)0x004eac50 == 16 && panel_army()) SetRect(&ap, 2 * (AP_X + g_off - sx), 2 * AP_Y, 2 * (AP_X + AP_W + g_off - sx), 2 * (AP_Y + AP_H));
+	if (cz >= 0) {
+		if (cz > 3 || !g_coCz[cz].ok) return;
+		const BYTE *m = g_coCz[cz].m;
+		int w = g_coCz[cz].w, h = g_coCz[cz].h;
+		for (int Y = 48; Y < 48 + h && Y < 2 * yb; Y++) {
+			const BYTE *row = m + (size_t)(Y - 48) * w;
+			DWORD *p = g_frame2x + (size_t)Y * W2;
+			for (int X = 0; X < xEnd && X < w; X++) {
+				int c = row[X];
+				if (!c || !col[c] || (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom)) continue;
+				BOOL edge = (X > 0 && row[X - 1] != c) || (X + 1 < w && row[X + 1] != c) || (Y > 48 && row[X - w] != c) || (Y - 48 + 1 < h && Y + 1 < 2 * yb && row[X + w] != c);
+				p[X] = co_blend(p[X], col[c], edge ? CO_EDGE : CO_TINT);
+			}
+		}
+		return;
+	}
+	if (!g_coMaskS) return;
+	for (int y = 24; y < yb; y++) {
+		const BYTE *row = g_coMaskS + y * MAX_W + sx;
+		for (int x = 0; 2 * x < xEnd && sx + x < MAX_W; x++) {
+			int c = row[x];
+			if (!c || !col[c]) continue;
+			int X = 2 * x, Y = 2 * y;
+			if (X >= ap.left && X < ap.right && Y >= ap.top && Y < ap.bottom) continue;
+			BOOL edge = (sx + x > 0 && row[x - 1] != c) || (sx + x + 1 < MAX_W && row[x + 1] != c) || (y > 24 && row[x - MAX_W] != c) || (y + 1 < yb && row[x + MAX_W] != c);
+			int a = edge ? CO_EDGE : CO_TINT;
+			DWORD *p = g_frame2x + (size_t)Y * W2 + X;
+			p[0] = co_blend(p[0], col[c], a); p[1] = co_blend(p[1], col[c], a);
+			p[W2] = co_blend(p[W2], col[c], a); p[W2 + 1] = co_blend(p[W2 + 1], col[c], a);
+		}
+	}
+}
+
+// ---- the ledger: its place and parts in the picture (pixels), the same for the drawing and the clicks
+#define CO_LW 676
+#define CO_LROW 20
+#define CO_LCOLS 7
+static const char *const kCoHead[CO_LCOLS] = { "County", "People", "Happiness", "Food", "Fields", "Herd", "Garrison" };
+static const int kCoColR[CO_LCOLS] = { 190, 262, 350, 450, 512, 580, 662 };   // each column's right edge (the name's: its end)
+enum { CO_HIT_NONE, CO_HIT_BOX, CO_HIT_HEAD, CO_HIT_ROW, CO_HIT_CLOSE };
+#define CO_LROLL 18   // the ledger scroll's rolled ends: this tall, half of each over the paper
+#define CO_LTOP (CO_LROLL / 2)   // its writing starts under the top roll
+// fw: the map's field, picture columns 0 .. fw; n rows. The paper (the rolls stick out by half their height round it).
+static void co_ledger_box(int fw, int n, RECT *r)
+{
+	int h = CO_LTOP + 56 + n * CO_LROW + 6 + 22 + 24 + CO_LTOP;   // title, heads, rows, a line, all, the hint
+	int x0 = max(4 + CO_LROLL / 2, (fw - CO_LW) / 2), y0 = 48 + max(8 + CO_LROLL / 2, (2 * GAME_H - 48 - h) / 2);
+	SetRect(r, x0, y0, x0 + CO_LW, y0 + h);
+}
+static int co_ledger_hit(int px, int py, int fw, int n, int *col, int *row)
+{
+	RECT b;
+	co_ledger_box(fw, n, &b);
+	*col = *row = -1;
+	if (px < b.left - CO_LROLL / 2 || px >= b.right + CO_LROLL / 2 || py < b.top - CO_LROLL / 2 || py >= b.bottom + CO_LROLL / 2) return CO_HIT_NONE;
+	int x = px - b.left, y = py - b.top - CO_LTOP;
+	if (y >= -CO_LTOP && y < 30 && x >= CO_LW - 34 && x < CO_LW) return CO_HIT_CLOSE;
+	if (y >= 32 && y < 52) {
+		for (int k = 0; k < CO_LCOLS; k++) if (x < kCoColR[k] + 4) { *col = k; return CO_HIT_HEAD; }
+		return CO_HIT_BOX;
+	}
+	if (y >= 54 && y < 54 + n * CO_LROW && x >= 0 && x < CO_LW) { *row = (y - 54) / CO_LROW; return CO_HIT_ROW; }
+	return CO_HIT_BOX;
+}
+// ---- parchment, as the game's scrolls (the F10 panel's): mottled paper with burnt, ragged sides and rolled ends
+#define CO_INK 0x3a2614      // the writing
+#define CO_INK_DIM 0x6e5434  // the hints and the heads not sorted
+#define CO_INK_RED 0x8e1c0e  // titles, the sorted head (the game's red on its scrolls)
+#define CO_INK_BAD 0xb02818  // a figure to worry about
+#define CO_RULE 0x7a5a34     // the lines across
+static unsigned co_hash(int x, int y)
+{
+	unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static int co_mottle(int x, int y, int g)   // 0..255, smooth: value noise on a g-pixel grid (x, y >= 0)
+{
+	int gx = x / g, gy = y / g, fx = x % g, fy = y % g;
+	int a = co_hash(gx, gy) & 255, b = co_hash(gx + 1, gy) & 255, c = co_hash(gx, gy + 1) & 255, d = co_hash(gx + 1, gy + 1) & 255;
+	int t = a + (b - a) * fx / g, u = c + (d - c) * fx / g;
+	return t + (u - t) * fy / g;
+}
+static DWORD co_rgb(int r, int g, int b) { return (DWORD)(max(0, min(255, r)) << 16 | max(0, min(255, g)) << 8 | max(0, min(255, b))); }
+// Paper x0..x1, y0..y1 (picture pixels) in the band; roll > 0: rolled ends that tall over its top and bottom edges,
+// sticking out by half that round it (the band must hold them).
+static void co_scroll(const ab_cv *cv, int x0, int y0, int x1, int y1, int roll)
+{
+	int ry0 = max(cv->y0, y0), ry1 = min(cv->y0 + cv->rows, y1);
+	for (int y = ry0; y < ry1; y++) {
+		DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+		int ly = y - y0, rag = co_hash(ly / 3, 7) % 3, rag2 = co_hash(ly / 3, 9) % 3;   // the sides, a little ragged
+		for (int x = max(0, x0); x < min(cv->w, x1); x++) {
+			int lx = x - x0, dx = min(lx - rag, x1 - 1 - x - rag2), dy = min(ly, y1 - 1 - y);
+			if (dx < 0) continue;
+			int d = min(dx, dy);
+			int v = (co_mottle(lx, ly, 22) - 128) / 7 + (co_mottle(lx + 4000, ly + 4000, 90) - 128) / 6 + (int)(co_hash(lx, ly) & 15) - 8;
+			int burn = d < 16 ? (16 - d) * (16 - d) * 110 / 256 : 0;   // of 256, darker towards the edge
+			int f = 256 - burn;
+			p[x] = co_rgb((236 + v) * f >> 8, (208 + v * 9 / 10) * f >> 8, (150 + v * 3 / 4) * (f - burn / 3) >> 8);
+		}
+	}
+	if (roll <= 0) return;
+	for (int e = 0; e < 2; e++) {   // the rolls: cylinders of rolled paper, lit from above
+		int top = (e ? y1 : y0) - roll / 2, l = x0 - roll / 2, r = x1 + roll / 2;
+		for (int y = max(cv->y0, top); y < min(cv->y0 + cv->rows, top + roll); y++) {
+			DWORD *p = cv->px + (size_t)(y - cv->y0) * cv->w;
+			double t = (y - top + 0.5) / roll, lit = sin(t * 3.14159265);   // 0 at its edges, 1 across the middle
+			double hi = exp(-(t - 0.32) * (t - 0.32) * 90.0) * 0.35;        // the shine
+			for (int x = max(0, l); x < min(cv->w, r); x++) {
+				int lx = x - l, end = min(lx, r - 1 - x);
+				double cap = end < roll / 3 ? 0.55 + 0.45 * end / (roll / 3.0) : 1.0;   // the ends of the roll darker
+				int g = (int)(co_hash(lx / 2, y - top) & 7) - 4;
+				double k = (0.38 + 0.62 * lit + hi) * cap;
+				p[x] = co_rgb((int)(222 * k) + g, (int)(184 * k) + g, (int)(120 * k) + g);
+			}
+		}
+		int y = e ? top : top + roll - 1;   // where the paper goes into the roll: a line
+		if (y >= cv->y0 && y < cv->y0 + cv->rows)
+			for (int x = max(0, l + roll / 3); x < min(cv->w, r - roll / 3); x++) cv->px[(size_t)(y - cv->y0) * cv->w + x] = 0x4a3018;
+	}
+}
+static int co_sort_val(const co_row *r, int k)
+{
+	return k == 1 ? r->people : k == 2 ? r->happy : k == 3 ? (r->food < 0 ? 100 : r->food) : k == 4 ? r->fields : k == 5 ? r->herd : r->garrison;
+}
+static int co_cmp(const co_row *a, const co_row *b)
+{
+	int d = g_coSort == 0 ? lstrcmpiA(a->name, b->name) : co_sort_val(a, g_coSort) - co_sort_val(b, g_coSort);
+	if (g_coSortDesc) d = -d;
+	return d ? d : a->c - b->c;
+}
+// Your counties, in the ledger's order; how many.
+static int co_ledger_list(co_row *rows)
+{
+	int n = 0;
+	for (int c = 1; c <= co_counties() && n < 64; c++) if (co_own(c)) co_read(c, &rows[n++]);
+	for (int i = 1; i < n; i++)   // (insertion: a few counties, stable)
+		for (int j = i; j > 0 && co_cmp(&rows[j], &rows[j - 1]) < 0; j--) { co_row t = rows[j]; rows[j] = rows[j - 1]; rows[j - 1] = t; }
+	return n;
+}
+static int co_field_w(int sx) { return 2 * (PANEL_X + g_off - sx); }   // the map's field in the picture: columns 0 ..
+static void co_food_text(const co_row *r, char *t, int n)
+{
+	if (r->food < 0) snprintf(t, n, "Herd only");
+	else if (r->food >= 99) snprintf(t, n, "99+");
+	else snprintf(t, n, "%d", r->food);
+}
+
+#define CO_SROLL 10   // the legend's and the hover box's rolled ends
+static void co_draw_legend(int sx, int sw)
+{
+	ab_cv cv;
+	int n = kCoBands[g_coView], x0 = 12 + CO_SROLL / 2, y0 = 56, w = 180, h = 8 + 26 + n * 16 + (g_coKeys ? 18 : 4) + 6;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int t = y0 + 8;
+	ab_text(&cv, x0 + 10, t, x0 + w - 6, t + 20, kCoViewName[g_coView], CO_INK_RED, 13, TRUE, DT_LEFT);
+	for (int b = 0; b < n; b++) {
+		int y = t + 22 + b * 16;
+		DWORD c = kCoBandRgb[g_coView][b];
+		if (c) ab_fill(&cv, x0 + 12, y + 2, x0 + 26, y + 14, c, 256);
+		ab_frame_box(&cv, x0 + 12, y + 2, x0 + 26, y + 14, 1, 0x5a4024);
+		ab_text(&cv, x0 + 34, y, x0 + w - 6, y + 16, kCoBandName[g_coView][b], CO_INK, 11, FALSE, DT_LEFT);
+	}
+	if (g_coKeys) ab_text(&cv, x0 + 10, y0 + h - 24, x0 + w - 6, y0 + h - 8, "O: the next overlay", CO_INK_DIM, 10, FALSE, DT_LEFT);
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+static void co_draw_hover(int sx, int sw, int c, int mxp, int myp)
+{
+	co_row r;
+	co_read(c, &r);
+	char t[6][64], f[16];
+	co_food_text(&r, f, sizeof f);
+	snprintf(t[0], 64, "%s", r.name);
+	snprintf(t[1], 64, "People %d    Happiness %d", r.people, r.happy);
+	if (r.food < 0) snprintf(t[2], 64, "Grain %d (none eaten: the herd feeds them)", r.grain);
+	else snprintf(t[2], 64, "Grain %d (%+d this season): %s season%s", r.grain, r.net, r.food >= 99 ? "99+" : f, r.food == 1 ? "" : "s");
+	snprintf(t[3], 64, "Herd %d", r.herd);
+	snprintf(t[4], 64, "Fields %d: %d wheat, %d cattle, %d fallow, %d barren", r.fields, r.wheat, r.cattle, r.fallow, r.barren);
+	if (r.garrison < 0) snprintf(t[5], 64, "No castle");
+	else if (!r.garrison) snprintf(t[5], 64, "Castle: no garrison");
+	else snprintf(t[5], 64, "Garrison %d men", r.garrison);
+	int w = 310, h = 8 + 8 + 20 + 5 * 16 + 8, fw = co_field_w(sx);
+	int x0 = mxp + 24, y0 = myp + 24;
+	if (x0 + w + CO_SROLL > fw - 4) x0 = mxp - 24 - w;
+	if (y0 + h + CO_SROLL > 2 * GAME_H - 4) y0 = myp - 24 - h;
+	x0 = max(4 + CO_SROLL / 2, x0); y0 = max(52 + CO_SROLL / 2, y0);
+	ab_cv cv;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, y0 - CO_SROLL / 2, y0 + h + CO_SROLL / 2)) return;
+	co_scroll(&cv, x0, y0, x0 + w, y0 + h, CO_SROLL);
+	int ty = y0 + 9;
+	ab_text(&cv, x0 + 12, ty, x0 + w - 8, ty + 20, t[0], CO_INK_RED, 13, TRUE, DT_LEFT);
+	for (int k = 1; k < 6; k++) {
+		DWORD ink = CO_INK;
+		if (k == 1 && r.happy < 25) ink = CO_INK_BAD;
+		if (k == 2 && r.food >= 0 && r.food <= 1) ink = CO_INK_BAD;
+		ab_text(&cv, x0 + 12, ty + 21 + (k - 1) * 16, x0 + w - 8, ty + 37 + (k - 1) * 16, t[k], ink, 11, FALSE, DT_LEFT);
+	}
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+static void co_draw_ledger(int sx, int sw)
+{
+	co_row rows[64];
+	int n = co_ledger_list(rows);
+	RECT b;
+	co_ledger_box(co_field_w(sx), n, &b);
+	ab_cv cv;
+	if (!ab_band(&cv, g_frame2x, 2 * sw, 2 * GAME_H, 1, b.top - CO_LROLL / 2, b.bottom + CO_LROLL / 2)) return;
+	int x0 = b.left, y0 = b.top + CO_LTOP;
+	char t[48];
+	co_scroll(&cv, b.left, b.top, b.right, b.bottom, CO_LROLL);
+	ab_text(&cv, x0, y0 + 5, x0 + CO_LW, y0 + 29, "Your counties", CO_INK_RED, 17, TRUE, DT_CENTER);
+	ab_text(&cv, x0 + CO_LW - 32, y0 + 5, x0 + CO_LW - 10, y0 + 27, "x", CO_INK_DIM, 14, TRUE, DT_CENTER);
+	for (int k = 0; k < CO_LCOLS; k++) {   // the heads: the sorted one marked
+		int l = k ? kCoColR[k - 1] + 6 : 14, r = kCoColR[k];
+		snprintf(t, sizeof t, "%s%s", kCoHead[k], k == g_coSort ? (g_coSortDesc ? " v" : " ^") : "");
+		ab_text(&cv, x0 + l, y0 + 32, x0 + r, y0 + 52, t, k == g_coSort ? CO_INK_RED : CO_INK_DIM, 11, TRUE, k ? DT_RIGHT : DT_LEFT);
+	}
+	ab_fill(&cv, x0 + 12, y0 + 52, x0 + CO_LW - 12, y0 + 53, CO_RULE, 256);
+	long long tot[CO_LCOLS] = { 0 };
+	int foodMin = 100;
+	for (int i = 0; i < n; i++) {
+		const co_row *r = &rows[i];
+		int y = y0 + 54 + i * CO_LROW;
+		if (i & 1) ab_fill(&cv, x0 + 10, y, x0 + CO_LW - 10, y + CO_LROW, 0x8a6a40, 40);
+		ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + CO_LROW, r->name, CO_INK, 11, FALSE, DT_LEFT);
+		char v[CO_LCOLS][24];
+		snprintf(v[1], 24, "%d", r->people);
+		snprintf(v[2], 24, "%d", r->happy);
+		co_food_text(r, v[3], 24);
+		snprintf(v[4], 24, "%d", r->fields);
+		snprintf(v[5], 24, "%d", r->herd);
+		if (r->garrison < 0) snprintf(v[6], 24, "-"); else snprintf(v[6], 24, "%d", r->garrison);
+		for (int k = 1; k < CO_LCOLS; k++) {
+			DWORD ink = (k == 2 && r->happy < 25) || (k == 3 && r->food >= 0 && r->food <= 1) || (k == 6 && r->garrison == 0) ? CO_INK_BAD : CO_INK;
+			ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + CO_LROW, v[k], ink, 11, FALSE, DT_RIGHT);
+		}
+		tot[1] += r->people; tot[2] += r->happy; tot[4] += r->fields; tot[5] += r->herd; tot[6] += r->garrison > 0 ? r->garrison : 0;
+		if (r->food >= 0 && r->food < foodMin) foodMin = r->food;
+	}
+	int y = y0 + 54 + n * CO_LROW;
+	ab_fill(&cv, x0 + 12, y + 2, x0 + CO_LW - 12, y + 3, CO_RULE, 256);
+	y += 6;
+	snprintf(t, sizeof t, "All %d", n);
+	ab_text(&cv, x0 + 14, y, x0 + kCoColR[0], y + 22, t, CO_INK, 11, TRUE, DT_LEFT);
+	for (int k = 1; k < CO_LCOLS; k++) {
+		if (k == 2) snprintf(t, sizeof t, "%lld avg", n ? tot[2] / n : 0);
+		else if (k == 3 && foodMin < 100) snprintf(t, sizeof t, "%d least", foodMin);
+		else if (k == 3) snprintf(t, sizeof t, "-");
+		else snprintf(t, sizeof t, "%lld", tot[k]);
+		ab_text(&cv, x0 + kCoColR[k - 1] + 6, y, x0 + kCoColR[k], y + 22, t, CO_INK, 11, TRUE, DT_RIGHT);
+	}
+	ab_text(&cv, x0, b.bottom - CO_LTOP - 22, x0 + CO_LW, b.bottom - CO_LTOP - 4, "Click a county to go there, a column to sort by it; L or Esc closes", CO_INK_DIM, 10, FALSE, DT_CENTER);
+	ab_band_done(&cv, g_frame2x, FALSE);
+}
+// The legend, the hover box and the ledger, over everything of the map (after the army scroll and the quantity fields).
+static void co_boxes(int sx, int sw)
+{
+	if (!g_coView && !g_coHover && !g_coLedgerUp) return;
+	if (!co_on_map()) {
+		BYTE s = *(BYTE *)0x004eac50;   // off the map (not just a message or the settings over it): the ledger closes
+		if (g_coLedgerUp && (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || (s != 0 && s != 16 && !map_message_up()))) InterlockedExchange(&g_coLedgerUp, 0);
+		return;
+	}
+	if (g_coView) co_draw_legend(sx, sw);
+	int mx = *(int *)0x004e65fc, my = *(int *)0x004e65f4, X = 2 * (mx + g_off - sx), Y = 2 * my;
+	BOOL overLedger = FALSE;
+	if (g_coLedgerUp) {
+		co_draw_ledger(sx, sw);
+		co_row rows[64];
+		int col, row;
+		overLedger = co_ledger_hit(X, Y, co_field_w(sx), co_ledger_list(rows), &col, &row) != CO_HIT_NONE;
+	}
+	if (g_coHover && !overLedger && mx < PANEL_X && my >= 24 && X >= 0) {
+		int c = co_county_px(X, Y, sx, g_coPresCz);
+		if (c && co_own(c)) co_draw_hover(sx, sw, c, X, Y);
+	}
+}
+
+// ---- keys and clicks (the game's thread)
+static BOOL co_keys_here(void) { return g_coKeys && co_on_map() && !*(int *)0x005aeb78; }   // (0x5aeb78: a text box takes letters)
+static BOOL co_key(UINT msg, WPARAM wp)
+{
+	if (msg == WM_CHAR) return co_keys_here() && (wp == 'o' || wp == 'O' || wp == 'l' || wp == 'L');
+	if (msg != WM_KEYDOWN) return FALSE;
+	if (wp == VK_ESCAPE && g_coLedgerUp && co_on_map()) { co_ledger_close(); return TRUE; }   // (not the game's menu)
+	if (!co_keys_here()) return FALSE;
+	if (wp == 'O') {
+		g_coView = (g_coView + 1) % CO_VIEWS;
+		ini_set("Display", "CountyOverlay", g_coView);
+		logf_("county overlay: %s", kCoViewName[g_coView]);
+		co_redraw_now();
+		return TRUE;
+	}
+	if (wp == 'L') {
+		LONG up = !g_coLedgerUp;
+		InterlockedExchange(&g_coLedgerUp, up);
+		logf_("county ledger: %s", up ? "open" : "closed");
+		co_redraw_now();
+		return TRUE;
+	}
+	return FALSE;
+}
+static int (__cdecl *g_coCentre)(int) = (int (__cdecl *)(int))0x0043278b;   // FUN_0043278b: the view centred on a cell record
+static void co_goto(int c)
+{
+	int rec = *(int *)CO_CTY(c, 0x70);
+	if (!rec || !g_coCentre) return;
+	g_coCentre(rec);   // as , and . (cycle_key)
+	*(int *)0x0057c93c = c;
+	*(int *)0x00567d0c = 1;
+	logf_("county ledger: to county %d", c);
+}
+// gx, gy: the game's point. TRUE: the ledger's, not the game's.
+static BOOL co_mouse(UINT msg, int gx, int gy)
+{
+	if (msg == WM_MOUSEMOVE) {
+		if ((g_coHover || g_coLedgerUp) && co_on_map()) co_redraw_now();   // (the box follows the mouse)
+		return FALSE;
+	}
+	if (msg == WM_LBUTTONUP && g_coEatUp) { g_coEatUp = FALSE; return TRUE; }
+	if (msg == WM_RBUTTONUP && g_coEatRUp) { g_coEatRUp = FALSE; return TRUE; }
+	if (!g_coLedgerUp || !co_on_map() || (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK && msg != WM_RBUTTONDOWN)) return FALSE;
+	co_row rows[64];
+	int n = co_ledger_list(rows), col, row, sx = g_showX;
+	int hit = co_ledger_hit(2 * (gx + g_off - sx), 2 * gy, co_field_w(sx), n, &col, &row);
+	if (hit == CO_HIT_NONE) return FALSE;   // the map round it is the game's
+	if (msg == WM_RBUTTONDOWN) { g_coEatRUp = TRUE; co_ledger_close(); return TRUE; }
+	g_coEatUp = TRUE;
+	if (hit == CO_HIT_HEAD) {
+		if (col == g_coSort) g_coSortDesc = !g_coSortDesc;
+		else g_coSort = col, g_coSortDesc = col != 0;   // (numbers: the largest first; names A to Z)
+	}
+	else if (hit == CO_HIT_ROW && row < n) { co_goto(rows[row].c); co_ledger_close(); }
+	else if (hit == CO_HIT_CLOSE) co_ledger_close();
+	co_redraw_now();
+	return TRUE;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -23263,6 +26785,200 @@ static void mf_install(void)
 	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
 }
 
+// Screen and sound fixes ([Game] ScreenSoundFixes=1, the default): original-game slips that only change what this
+// player sees or hears, never a rule, so they stay on in multiplayer too. Numbers from open-lords2's docs/bugs.md,
+// each read in our decompilation first:
+// - B62: a won battle has a fanfare. FUN_004ab383 (after a battle) plays ff_lose.wav to the loser's lord when he is
+//   this player, in both of its branches (the winner, DAT_0057c924, is army A DAT_00568210 or B DAT_00568218), and
+//   nothing to the winner: Ff_win.wav ships with the game and is never named in the exe. It now plays to this player
+//   when his army won, at the same point.
+// - B79: typing over a field's default replaces it. FUN_00402009 begins a field (the caret at 0) and FUN_00401d26
+//   puts a typed character; in the game's default overwrite mode (DAT_005c9280 = 0, only Insert changes it) "Ed"
+//   over "Player1" gave "Edayer1". The first character typed at the start of a field still holding the text it began
+//   with now starts it empty, as a selected default does elsewhere. After End, an arrow key, Delete or Insert the
+//   game's own editing goes on.
+// - B94: No on "Cannot garrison castle" closes the box. FUN_004376bb serves both thumbs but closes the message
+//   (FUN_00476768) only on Yes; on No it went back to the map with the scroll still up. Its siblings close first.
+// - B105: a county without a castle says "Barracks for 0 troops". FUN_0041dedb (the county scroll's castle page, a
+//   castle site's panel) and FUN_0041da2f (the castle's own panel, which writes the same lines itself) read the
+//   barracks from DAT_004d8a0c + kind * 4, right for kinds 1-5 (DAT_004d8a10 on); for kind 0 they read the word before
+//   the table (2500). For the length of those drawings the word reads 0. (The tax line reads 0 for kind 0 already.)
+// - B13: the levy slider shows what was taken. FUN_00435ebc lowers the percent until the county's happiness allows
+//   it and takes those men, but left the slider (DAT_0056d65c) at the percent asked for. It now shows the one used.
+// - B293: the music follows the county just taken. FUN_004a72fe recounts the realm (FUN_0049d1e0) before the county
+//   changes hands, so the campaign music it starts (FUN_00499aca, by the share of the land, +0x60 of the lord's
+//   record) used the share without that county and changed one county late. For that call only the share counts it;
+//   the stored share (the AI and the letter read it) is left as the game has it until its next recount.
+// Not done: B80 (End within 2.5 s of confirming a save cancels it): in this exe the confirm (DAT_005cd41c) is taken by
+// FUN_004ad9f0 on the next frame and End doesn't touch the save's countdown (DAT_0057d3c4), see the test notes.
+#define SF_WINNER     (*(int *)0x0057c924)
+#define SF_ARMY_A     (*(int *)0x00568210)
+#define SF_ARMY_B     (*(int *)0x00568218)
+#define SF_ARMY_LORD(a) ((int)*(signed char *)(0x0052f0b0 + (a) * 0x1a4))
+#define SF_ME         (*(int *)0x0057c8cc)
+#define SF_EDIT_BUF   ((char *)0x005cd550)
+#define SF_EDIT_CARET (*(int *)0x005bb4a8)
+#define SF_EDIT_INSERT (*(BYTE *)0x005c9280)
+#define SF_EDIT_ON    (*(int *)0x005aeb78)
+#define SF_HOTSPOT    (*(int *)0x0059154c)   // the box's button clicked: 0 = No
+#define SF_CASTLE_KIND(c) (*(BYTE *)(0x0053fb70 + (c) * 0x300))
+#define SF_BARRACKS0  (*(DWORD *)0x004d8a0c) // the word the castle block reads as kind 0's barracks
+#define SF_LEVY_PCT   (*(int *)0x0056d65c)   // the levy slider
+#define SF_HAPPY(c)   (*(signed char *)(0x0053f9bc + (c) * 0x300))
+#define SF_LEVY_COST(p) (((const int *)0x004d8778)[p])
+#define SF_COUNTY_COST(c) (*(int *)(0x0053fca4 + (c) * 0x300))
+#define SF_LORD_COUNT(l) (*(BYTE *)(0x0057bf29 + (l) * 0x160))
+#define SF_LORD_SHARE(l) (*(BYTE *)(0x0057bf60 + (l) * 0x160))
+#define SF_COUNTIES   (*(int *)0x0056d5dc)
+#define SF_MUSIC_CALL 0x004a73cf             // FUN_004a72fe's call of FUN_00499aca
+static BOOL g_screenFixes = TRUE;
+static void (__cdecl *g_sfPlay)(const char *, int, int) = (void (__cdecl *)(const char *, int, int))0x00427990;
+static void (__cdecl *g_sfMsgClose)(void) = (void (__cdecl *)(void))0x00476768;
+static int (__cdecl *g_sfPercent)(int, int) = (int (__cdecl *)(int, int))0x00404dc1;
+static void (__cdecl *g_sfMusic)(void) = (void (__cdecl *)(void))0x00499aca;
+static void (__cdecl *o_sf_battle_end)(int);
+static void (__cdecl *o_sf_edit_put)(BYTE);
+static void (__cdecl *o_sf_garrison_box)(void);
+static void (__cdecl *o_sf_castle_block)(int, int, int, int);
+static void (__cdecl *o_sf_castle_panel)(void);
+static void (__cdecl *o_sf_levy)(int, int);
+
+static void __cdecl h_sf_battle_end(int resumed)
+{
+	if (g_screenFixes) {   // (FUN_004ab383 plays ff_lose.wav to the loser's lord first thing, as this does)
+		int w = SF_WINNER, a = SF_ARMY_A, b = SF_ARMY_B;
+		if ((w == a || w == b) && SF_ARMY_LORD(w) == SF_ME) {
+			logf_("screen fixes: victory fanfare (Ff_win.wav)");
+			g_sfPlay("Ff_win.wav", 0, 0);
+		}
+	}
+	o_sf_battle_end(resumed);
+}
+
+// B79: the field as FUN_00402009 began it
+static struct { BOOL fresh; char text[256]; } g_sfEdit;
+static void sf_edit_begun(const char *text, int max, int width, int mode)
+{
+	(void)max, (void)width, (void)mode;
+	// (not the four diplomatic letters, DAT_0053f2b8 to DAT_0053f510: their text is written to be edited, not a name)
+	BOOL letter = (DWORD)text >= 0x0053f2b8 && (DWORD)text < 0x0053f510 + 0xc8;
+	g_sfEdit.fresh = text && !letter && text[0] && strlen(text) < sizeof g_sfEdit.text;
+	if (g_sfEdit.fresh) lstrcpynA(g_sfEdit.text, text, sizeof g_sfEdit.text);
+}
+static void __cdecl h_sf_edit_put(BYTE c)
+{
+	// (the text is only cleared: its length, DAT_0058fe94, stays as long as it was until the screen's next frame counts
+	// it again, FUN_00401f49, so characters typed before then go in one after another as over the default)
+	if (g_screenFixes && g_sfEdit.fresh && SF_EDIT_ON && SF_EDIT_CARET == 0 && !SF_EDIT_INSERT && !strcmp(SF_EDIT_BUF, g_sfEdit.text)) {
+		memset(SF_EDIT_BUF, 0, strlen(g_sfEdit.text));
+		logf_("screen fixes: typed over the field's default \"%s\"", g_sfEdit.text);
+	}
+	g_sfEdit.fresh = FALSE;
+	o_sf_edit_put(c);
+}
+
+static void __cdecl h_sf_garrison_box(void)
+{
+	BOOL no = g_screenFixes && SF_HOTSPOT == 0;
+	o_sf_garrison_box();
+	if (no) {   // (after the game's handler: as No and then the scroll's close button)
+		g_sfMsgClose();
+		logf_("screen fixes: No closed the garrison box");
+	}
+}
+
+static void __cdecl h_sf_castle_block(int county, int x, int y, int row)
+{
+	if (!g_screenFixes || SF_CASTLE_KIND(county) != 0) { o_sf_castle_block(county, x, y, row); return; }
+	DWORD keep = SF_BARRACKS0;
+	SF_BARRACKS0 = 0;
+	o_sf_castle_block(county, x, y, row);
+	SF_BARRACKS0 = keep;
+}
+
+static void __cdecl h_sf_castle_panel(void)   // (its county: DAT_005681e0)
+{
+	int county = *(int *)0x005681e0;
+	if (!g_screenFixes || county < 1 || county > 60 || SF_CASTLE_KIND(county) != 0) { o_sf_castle_panel(); return; }
+	DWORD keep = SF_BARRACKS0;
+	SF_BARRACKS0 = 0;
+	o_sf_castle_panel();
+	SF_BARRACKS0 = keep;
+}
+
+// B13: the percent FUN_00435ebc settles on (its own loop), for the county's happiness
+static int sf_levy_settled(int county, int pct)
+{
+	if (SF_HAPPY(county) < 1) return 0;   // (the game takes nobody then)
+	for (; pct > 0; pct--) {
+		int cost = SF_LEVY_COST(pct) + SF_COUNTY_COST(county);
+		cost = cost > 100 ? 100 : cost < 0 ? 0 : cost;
+		if (SF_HAPPY(county) - cost >= 1) break;
+	}
+	return pct < 0 ? 0 : pct;
+}
+static void __cdecl h_sf_levy(int county, int pct)
+{
+	o_sf_levy(county, pct);
+	if (!g_screenFixes || pct != SF_LEVY_PCT || pct < 0 || pct > 100) return;
+	int used = sf_levy_settled(county, pct);
+	if (used != pct) {
+		static int last = -1;   // (once for each settled percent: the slider's arrows and drags call it often)
+		if (used != last) logf_("screen fixes: levy slider %d%% -> %d%% (what county %d gave)", pct, used, county);
+		last = used;
+		SF_LEVY_PCT = used;
+	}
+}
+
+// B293: in place of FUN_004a72fe's call of the campaign music
+static void __cdecl h_sf_music_taken(void)
+{
+	int me = SF_ME, n = SF_COUNTIES;
+	if (!g_screenFixes || me < 1 || me > 7 || n < 1) { g_sfMusic(); return; }   // (lords 1-6, 7 for the Bishop's)
+	BYTE keep = SF_LORD_SHARE(me), now = (BYTE)g_sfPercent(SF_LORD_COUNT(me), n);
+	if (now != keep) logf_("screen fixes: music by %d%% of the land (counting the county taken; the game's count said %d%%)", now, keep);
+	SF_LORD_SHARE(me) = now;
+	g_sfMusic();
+	SF_LORD_SHARE(me) = keep;
+}
+
+// FUN_00402009 begins a field: in widescreen install_wide's h_edit_text (the letters) hooks it and tells
+// sf_edit_begun; else this does (called after install_wide).
+static void (__cdecl *o_sf_edit_begin)(char *, int, int, int);
+static void __cdecl h_sf_edit_begin(char *text, int max, int width, int mode)
+{
+	o_sf_edit_begin(text, max, width, mode);
+	sf_edit_begun(text, max, width, mode);
+}
+static void sf_install_edit(void)
+{
+	static const BYTE kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,4
+	BOOL ok = o_edit_text || hook_code((BYTE *)0x00402009, kSub04, sizeof kSub04, h_sf_edit_begin, &o_sf_edit_begin);
+	logf_("screen fixes: fields begun %s", !ok ? "unknown (typing over a default as the game)" : o_edit_text ? "seen by the letters' hook" : "seen");
+}
+
+static void sf_install(void)
+{
+	g_screenFixes = GetPrivateProfileIntA("Game", "ScreenSoundFixes", 1, g_iniPath) != 0;
+	static const BYTE kSub10[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 }, kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
+		kNoLocals[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; (sub esp,n;) push ebx/esi/edi
+	static const BYTE kMusicCall[5] = { 0xE8, 0xF6, 0x26, 0xFF, 0xFF };   // call 00499aca
+	BOOL ok[7];
+	ok[0] = hook_code((BYTE *)0x004ab383, kSub10, sizeof kSub10, h_sf_battle_end, &o_sf_battle_end);
+	ok[1] = hook_code((BYTE *)0x00401d26, kNoLocals, sizeof kNoLocals, h_sf_edit_put, &o_sf_edit_put);
+	ok[2] = hook_code((BYTE *)0x004376bb, kSub04, sizeof kSub04, h_sf_garrison_box, &o_sf_garrison_box);
+	ok[3] = hook_code((BYTE *)0x0041dedb, kSub04, sizeof kSub04, h_sf_castle_block, &o_sf_castle_block);
+	ok[6] = hook_code((BYTE *)0x0041da2f, kSub04, sizeof kSub04, h_sf_castle_panel, &o_sf_castle_panel);
+	ok[4] = hook_code((BYTE *)0x00435ebc, kNoLocals, sizeof kNoLocals, h_sf_levy, &o_sf_levy);
+	BYTE mine[5] = { 0xE8 };
+	*(DWORD *)(mine + 1) = (DWORD)h_sf_music_taken - (SF_MUSIC_CALL + 5);
+	ok[5] = !memcmp((const void *)SF_MUSIC_CALL, mine, 5) ||
+		(!memcmp((const void *)SF_MUSIC_CALL, kMusicCall, 5) && code_put(SF_MUSIC_CALL, mine, 5));
+	if (!ok[5]) logf_("not hooked: unexpected code at %08x (screen fixes: music)", SF_MUSIC_CALL);
+	logf_("screen and sound fixes %s (fanfare %d, typing %d, garrison box %d, barracks %d, levy %d, music %d)",
+		g_screenFixes ? "on" : "off", ok[0], ok[1], ok[2], ok[3] && ok[6], ok[4], ok[5]);
+}
+
 // Stuck armies. An army walks from square to square in 16 steps (+0x149; at rest +0x14b bit 0 is set). Each tick
 // of a march (FUN_00465d28) an army at rest takes the next square of its route and asks FUN_0046f434 which way it
 // lies, 8 meaning "already there", which ends the march. An army halfway into a square jumps (0x465d66) to that same
@@ -23304,6 +27020,7 @@ static void __cdecl h_turn_marches(void)
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
+	sf_install();
 	if (g_mpLogs) CloseHandle(CreateThread(NULL, 0, sync_log_thread, NULL, 0, NULL));
 	g_fixSiegeGarrison = GetPrivateProfileIntA("Game", "SiegeGarrisonFix", 1, g_iniPath) != 0;
 	static const BYTE kEnterPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C }; // push ebp; mov ebp,esp; sub esp,0Ch
@@ -23338,6 +27055,12 @@ static void install_game_fixes(void)
 	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
 	if (g_lsiegeSet) logf_("enemy sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
 	else logf_("enemy sieges off (any army)");
+	g_resultHold = GetPrivateProfileIntA("Display", "BattleResultHold", 6, g_iniPath);
+	if (g_resultHold < 0) g_resultHold = 0;
+	if (g_resultHold > 60) g_resultHold = 60;
+	BOOL rh = hook_code((BYTE *)0x004782c5, kNoLocals, sizeof kNoLocals, h_result_tick, &o_result_tick) &&
+		hook_code((BYTE *)0x0042e060, kNoLocals, sizeof kNoLocals, h_video_end, &o_video_end);
+	logf_("battle result scroll: held %d s at least%s", g_resultHold, rh ? "" : " (hook failed: the game's own)");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
@@ -23353,6 +27076,19 @@ static void install_game_fixes(void)
 	g_canWheat = hook_code((BYTE *)0x0044d281, kWheatPrologue, sizeof kWheatPrologue, h_wheat_scale, &o_wheat_scale);
 	if (!g_canWheat) g_fixWheat = FALSE;
 	logf_("wheat fix %s", g_fixWheat ? "on" : "off");
+	g_fixLoadMap = GetPrivateProfileIntA("Game", "LoadFix", 1, g_iniPath) != 0;
+	static const BYTE kLoadPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18 }; // FUN_004adfe6: push ebp; mov ebp,esp; sub esp,18h
+	g_canLoadMap = hook_code((BYTE *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue, h_save_read, &o_save_read);
+	if (!g_canLoadMap) g_fixLoadMap = FALSE;
+	logf_("load fix %s", g_fixLoadMap ? "on" : "off");
+	// quicksave and the battle save (save_*): the game's save routine as expected, and its load hooked or as expected
+	static const BYTE kSaveCode[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x53, 0x56, 0x57, 0xE8, 0x61, 0x16, 0x00, 0x00 }; // FUN_004ade93 ... call 004af502
+	g_saveOk = !memcmp((const void *)0x004ade93, kSaveCode, sizeof kSaveCode) &&
+		(g_canLoadMap || !memcmp((const void *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue)) &&
+		!save_name_typeable(SAVE_QUICK) && !save_name_typeable(SAVE_BATTLE);   // (never a name a player can give a save)
+	g_saveKeys = GetPrivateProfileIntA("Game", "QuickSaveKeys", 0, g_iniPath) != 0;
+	g_saveBattle = GetPrivateProfileIntA("Game", "BattleSave", 0, g_iniPath) != 0;
+	logf_("quicksave keys %s, battle save %s%s", g_saveKeys ? "on" : "off", g_saveBattle ? "on" : "off", g_saveOk ? "" : " (unavailable: unexpected code at 004ade93)");
 
 	// Jen With a B's Mods: their code goes in whatever the switches say (it does the game's own while off), so the
 	// F10 switches work at once.
@@ -23394,7 +27130,8 @@ static void install_game_fixes(void)
 	g_jenUncap = GetPrivateProfileIntA("Game", "UncappedResources", 0, g_iniPath) != 0;
 	g_jenResMul = max(1, min(RESMUL_MAX, (int)GetPrivateProfileIntA("Game", "ResourceMultiplier", 1, g_iniPath)));
 	g_jenArmy = max(ARMY_MIN, min(ARMY_MAX, (int)GetPrivateProfileIntA("Game", "ArmySize", 1500, g_iniPath)));
-	g_jenIcons = GetPrivateProfileIntA("Game", "ScaledArmyIcons", 0, g_iniPath) != 0;
+	g_jenIcons = GetPrivateProfileIntA("Game", "ScaledArmyIcons", 0, g_iniPath);   // 0 off, 1 to 3: from 1/5 .. 3/5 of the army size
+	if (g_jenIcons < 0 || g_jenIcons > 3) g_jenIcons = 1;
 	unit_read_ini();
 	jen_econ_hook();
 	jen_castle_check();
@@ -23427,6 +27164,7 @@ static void install_game_fixes(void)
 	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
 	g_fixEngage = GetPrivateProfileIntA("Game", "EngageFix", 1, g_iniPath) != 0 && !g_chaseHookFailed;
+	g_holdOn = GetPrivateProfileIntA("Game", "HoldOrder", 1, g_iniPath) != 0;
 	logf_("engage fix %s", g_fixEngage ? "on" : "off");
 	g_fixGroupMove = GetPrivateProfileIntA("Game", "GroupMoveFix", 1, g_iniPath) != 0;
 	g_fixPathCounters = GetPrivateProfileIntA("Game", "PathCountersFix", 1, g_iniPath) != 0;
@@ -23441,6 +27179,18 @@ static void install_game_fixes(void)
 		static const BYTE kMopUp[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
 		if (g_chaseHookFailed || !hook_code((BYTE *)0x0047a76d, kMopUp, sizeof kMopUp, h_mopup, &o_mopup)) g_fixMopUpArchers = FALSE;
 		logf_("Mop-Up keeps archers shooting %s", g_fixMopUpArchers ? "on" : "failed");
+	}
+	g_fixRetreat = GetPrivateProfileIntA("Game", "RetreatFix", 0, g_iniPath) != 0;
+	if (g_fixRetreat || g_battleLog) {   // (off: no hook, the game's own Retreat, Surrender and Autocalc; [Debug] BattleLog:
+		// the hook goes in to log the armies, and with the switch off it only calls the game's own)
+		static const BYTE kGiveUp[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 },   // push ebp; mov ebp,esp; push ebx/esi/edi
+			kCallAutocalc[] = { 0xE8, 0x05, 0x00, 0x00, 0x00 }, kCallRetreat[] = { 0xE8, 0x83, 0x02, 0x00, 0x00 };   // the two callers' calls
+		BOOL in = FALSE;
+		if (memcmp((const void *)0x0043be5b, kCallAutocalc, 5) || memcmp((const void *)0x0043bbdd, kCallRetreat, 5))
+			logf_("not hooked: unexpected code at the Retreat and Autocalc calls");
+		else in = hook_code((BYTE *)0x0043be65, kGiveUp, sizeof kGiveUp, h_give_up, &o_give_up);
+		if (!in) g_fixRetreat = FALSE;
+		if (g_fixRetreat || !in) logf_("leaving a battle early keeps its losses %s", g_fixRetreat ? "on" : "failed");
 	}
 	mf_install();
 	g_aiLevelSet = GetPrivateProfileIntA("Game", "BattleAI", 0, g_iniPath);
@@ -23652,15 +27402,19 @@ static void install(void)
 	hook_code((BYTE *)0x004b48b8, kBlitPrologue, 6, h_blit5, &o_blit[5]);
 	hook_code((BYTE *)0x004b49f7, kBlitPrologue, 6, h_blit6, &o_blit[6]);
 	hook_code((BYTE *)0x004b4cb8, kBlitPrologue, 6, h_blit7, &o_blit[7]);
+	hook_code((BYTE *)0x0040a567, kBlitPrologue, 6, h_place_sprite, &o_place_sprite);
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
 	hook_code((BYTE *)0x00412421, kBlitPrologue, 6, h_tc_tick, &o_tc_tick); // the Town Center's animations: its peasants in front (TownPeasantsOnTop)
+	{ static const BYTE kTcBox[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
+	  hook_code((BYTE *)0x00412795, kTcBox, sizeof kTcBox, h_tc_box, &o_tc_box); }   // the Town Center's selection box: inside its picture
 	static const BYTE kMenuHitPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
 	hook_code((BYTE *)0x0040e099, kMenuHitPrologue, 6, h_menu_hit, &o_menu_hit);
 	hook_code((BYTE *)0x00477249, kBlitPrologue, 6, h_tip_clamp, &o_tip_clamp);
 	hook_code((BYTE *)0x00406673, kCellPrologue, sizeof kCellPrologue, h_cell_top, &o_cell_top);
 	hook_code((BYTE *)0x004063c1, kCellPrologue, sizeof kCellPrologue, h_cell_ground, &o_cell_ground);
+	hook_code((BYTE *)0x00405602, kRedrawPrologue, sizeof kRedrawPrologue, h_top_layer, &o_top_layer);   // county looks: the map's animated sprites
 	hook_code((BYTE *)0x0042a7f1, kSpecialPrologue, sizeof kSpecialPrologue, h_cell_special, &o_cell_special);
 	hook_code((BYTE *)0x0042a8d1, kSpecialPrologue, sizeof kSpecialPrologue, h_cell_special2, &o_cell_special2);
 	if (memcmp(LOAD_SCREEN, kLoadScreenPrologue, sizeof kLoadScreenPrologue) == 0) {
@@ -23677,8 +27431,13 @@ static void install(void)
 	hook_code((BYTE *)0x0040da1e, kRedrawPrologue, sizeof kRedrawPrologue, h_qty_buttons, &o_qty_buttons);
 	menu_bar_install(); // (before install_wide: its title moves use the new table)
 	install_wide();
+	sf_install_edit();   // (after install_wide, which may hook the same function)
+	g_clNoWide = !o_redraw_map;   // county looks reset and pick per map redraw, in h_redraw_map
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
+	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
+	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
+	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
 }
 
 // A wide path in the ANSI code page, only if every letter has its own byte (no "?", no best fit: "Ł" as
@@ -23745,7 +27504,12 @@ static void mod_start(void)
 	if (known_build()) ini_add_missing();
 	read_settings();
 	if (!known_build()) {
-		logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
+		if (exe_moved())
+			logf_("Lords2.exe runs at %p, not 0x00400000: Windows moved it, because Mandatory ASLR (\"Force randomization "
+				"for images\") is on for it. Neither the patch nor the game works moved: turn it off for Lords2.exe in Windows "
+				"Security, App & browser control, Exploit protection settings, Program settings. Passing DirectDraw through, "
+				"nothing patched", (void *)GetModuleHandleA(NULL));
+		else logf_("unknown Lords2.exe build: passing DirectDraw through, nothing patched");
 		g_emulate = FALSE;
 		return;
 	}
@@ -23758,5 +27522,6 @@ static void mod_start(void)
 	// again on displays with scaling above 100%.
 	BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
 	if (aware) aware();
+	mods_init(g_iniPath);   // (mods.h: before the hooks, which only take the file sizes with mods on)
 	install();
 }

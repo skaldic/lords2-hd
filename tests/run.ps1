@@ -11,6 +11,8 @@
 # Needs the same compiler as hd\build.ps1 (llvm-mingw, 32-bit). Output goes to tests\out (not in git).
 param([string]$Filter = "", [string]$GameExe = $env:L2HD_GAME_EXE, [string]$Integration, [string]$RefDll)
 $ErrorActionPreference = 'Stop'
+# A game exe that is named but not there would skip every hook test, and a skip counts as a pass
+if ($GameExe -and -not (Test-Path -LiteralPath $GameExe -PathType Leaf)) { throw "-GameExe ${GameExe}: no such file" }
 $c = & "$PSScriptRoot\..\tools\find_cc.ps1"
 $cc = $c.cc; $target = $c.args
 $out = Join-Path $PSScriptRoot "out"

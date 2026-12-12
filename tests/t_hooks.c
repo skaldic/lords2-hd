@@ -59,6 +59,21 @@ static int t_count_lines(const char *log, const char *what)   // prints them
 	return k;
 }
 
+/* The last install's trampolines (make_trampoline: a VirtualAlloc each, 64 KB of address space): freed before the
+ * next install, or a run of a few hundred installs fills the 32-bit test process (malloc of the exe then fails, a
+ * "not the game's exe" skip, or a trampoline does, a hook "failed"). Only an allocation's own executable base. */
+static void t_free_tramps(void)
+{
+	for (int i = 0; i < (int)(sizeof t_tramps / sizeof *t_tramps); i++) {
+		if (!strcmp(t_tramps[i].name, "o_setup_call")) continue;
+		for (int k = 0; k < t_tramps[i].n; k++) {
+			void *p = t_tramps[i].p[k];
+			MEMORY_BASIC_INFORMATION m;
+			if (p && VirtualQuery(p, &m, sizeof m) == sizeof m && m.AllocationBase == p && m.Type == MEM_PRIVATE &&
+				m.State == MEM_COMMIT && m.Protect == PAGE_EXECUTE_READWRITE) VirtualFree(p, 0, MEM_RELEASE);
+		}
+	}
+}
 /* The patch's start-up on the copied exe with Wide=wide; the log lines it wrote. NULL: no exe (skipped). */
 static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 {
@@ -67,6 +82,7 @@ static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 	snprintf(ini, sizeof ini, "[Display]\r\nWide=%d\r\nBattleZoom=1\r\n[Multiplayer]\r\nMpLogs=0\r\n[Debug]\r\nRemote=0\r\n%s", wide, debug);
 	t_write("lords2hd.ini", ini, strlen(ini));
 	read_settings();
+	t_free_tramps();
 	for (int i = 0; i < (int)(sizeof t_tramps / sizeof *t_tramps); i++)
 		if (strcmp(t_tramps[i].name, "o_setup_call")) memset(t_tramps[i].p, 0, t_tramps[i].n * sizeof(void *));
 	g_chaseHookFailed = FALSE; g_dmapOn = FALSE;
@@ -78,6 +94,24 @@ static char *t_install_with(int wide, const char *debug, BOOL *wideOn)
 	return t_log_since(at);
 }
 static char *t_install(int wide, BOOL *wideOn) { return t_install_with(wide, "", wideOn); }
+
+TEST(hooks_moved_exe_is_not_patched)   // Mandatory ASLR loaded Lords2.exe away from 0x00400000: no hooks, no fixed reads
+{
+	if (!t_map_game()) return;
+	BOOL here = known_build();
+	if (!here) { printf("    skipped: not the GOG build the patch was made for\n"); t_unmap_game(); return; }
+	CHECK(!exe_moved());
+	// The same headers somewhere else, the game's code still at its old address: by the headers and LOAD_FILE alone
+	// it would pass, so only the base-address check refuses it.
+	BYTE *moved = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+	REQUIRE(moved != NULL);
+	memcpy(moved, (BYTE *)0x00400000, 0x1000);
+	t_gameModule = (HMODULE)moved;
+	CHECK(exe_moved());
+	CHECK(!known_build());
+	VirtualFree(moved, 0, MEM_RELEASE);
+	t_unmap_game();
+}
 
 TEST(hooks_battle_log_goes_in)   // [Debug] BattleLog=1: its own hooks too, the computer AI's group tick among them
 {
@@ -299,7 +333,7 @@ TEST(jen_reset_all_to_default)
 	CHECK_EQ(GetPrivateProfileIntA("Game", "RationFix", 0, g_iniPath), 1);
 	CHECK_EQ(GetPrivateProfileIntA("Game", "InnerDoor", 0, g_iniPath), DOOR_IN);
 	CHECK(g_jenMods);                                         // the switch itself stays
-	for (int i = M_JEN_RATION; i < M_COUNT; i++) CHECK(menu_desc(i, 0) != NULL && menu_desc(i, 1) != NULL); // every row described
+	for (int i = M_JEN_RATION; i <= M_JEN_COST_LAST; i++) CHECK(menu_desc(i, 0) != NULL && menu_desc(i, 1) != NULL); // every row described (the Mods panel's)
 	t_shipped_settings();
 }
 

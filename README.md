@@ -4,11 +4,51 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.9.0.mp4) ·
+Current version: **1.10.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/download/v1.9.0/lords2hd-1.9.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
+
+## New in 1.10.0
+
+- **Campaign alerts** (F10 → Alerts, all off by default): "Go there" on a county's letter, a history of
+  this session's letters and warnings (H), a warning when another lord's army reaches your borders, a
+  warning for counties whose food lasts a season or less, and the computer's moves wait while such a
+  warning is unread.
+- **County map views** (F10 → County map, all off by default): your counties tinted by happiness, food,
+  people or garrison; their figures when you point at one; a ledger of your counties (L). A **middle
+  zoom**: the wheel stops half way before zooming right out.
+- **Hold position:** H holds the selected groups (H again lets them go): they fight only an enemy right
+  beside them, and their archers don't step back.
+- **Seasons on the battlefield:** spring, summer and autumn details on the field (with `Seasons` on, the
+  default).
+- **Retreat, Surrender and Autocalc in the middle of a battle** (off by default; a battle rule): they
+  keep what the battle did so far, and Surrender hands the castle over.
+- **Quicksave** (F6, F7 twice to load) and **a save at each battle's start**, both off by default.
+- **Difficulty explained:** on the new game's screen, the Difficulty list says what each level changes.
+  The **result scroll** stays 6 seconds after its video, unless you click.
+- **Enemy sieges need:** a too-weak computer army now gathers with others instead of standing still.
+- **Mods:** a `mods\` folder overrides the game's files and the HD art, in a load order; campaign maps
+  from `.l2map` files fill the empty map slots. **Jen With a B's Mod Manager** is rewritten into the
+  patch. See [Mods](#mods).
+- **Look:** the county map's tiles rebuilt with their real neighbours (no more seam lines on the coast);
+  the side panel in HD with new art; new Town Center art for every season, with the peasants in front of
+  the buildings; **County looks** (F10 → Experimental, off by default): ruined counties look it, happy
+  ones have richer crops, your pillaged unhappy counties burn.
+- **New advisor lines** by Von Djangos: "Victory!", mutinous troops and starving troops.
+- **Fixes:** stuck armies no longer stop halfway into a square (by ldnunes); after loading a save the
+  computer's armies, mobs, merchants and carts move again at once; a won battle plays its fanfare;
+  Escape before the main menu skips the videos instead of quitting; the Town Center's selection box no
+  longer leaves lines on the map; with Mandatory ASLR forced on, the game starts unpatched instead of
+  crashing; and more screen and sound fixes.
+- **1.9.0 and 1.10.0 players can play together**, with the original rules; see [Multiplayer](#multiplayer).
+
+### Known issues in 1.10.0
+
+- The seasonal Town Center has no pavilion at the bottom right.
+- The rebuilt county map tiles cover the campaign map; tiles only used on other maps keep 1.9.0's look.
+- The battlefield still judders a little while it scrolls.
 
 ## New in 1.9.0
 
@@ -119,7 +159,8 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
 - **The Town Center follows the season**: spring green, autumn gold and winter snow, with new idle
   peasants, community art by AllYourBases and CaptainRoberts. F10 → Display → Seasonal Town
   Center; Off shows the original.
-- **The mouse wheel zooms**: on the county map it shows the map twice as wide and tall, and in a
+- **The mouse wheel zooms**: on the county map it shows the map twice as wide and tall (one notch
+  stops half way), and in a
   zoomed-out battle it zooms in round the cursor, up to the normal size (or 4x).
 - **Battles:** a formation next to stakes, a wall, the gate or the moat holds its line; archers don't
   chase after a fight, and behind stakes they stay put; only knights and macemen go a long way round in
@@ -273,12 +314,37 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Group cohesion** (`GroupMoveFix`): groups keep together round obstacles
 - **Improved engagement** (`EngageFix`): idle soldiers and archers react to enemies close by, as
   described above
+- **Hold position** (`HoldOrder`): select troops and press **H**; they fight only an enemy right
+  beside them and their archers don't step back, until you give them a new order (H again lets them
+  go). For swordsmen guarding a castle's stairs
 - **Slow ground** (`PathCountersFix`): the game's own route search counts slow ground in the bottom
   third of the field too. Found by the open-lords2 project. With A* routes on, it no longer matters
 - **The computer's castles** (`CastleCapFix`): a computer lord no longer starts a castle in every
   county at once (the Bishop's royal castles everywhere)
 - **Wheat** (`WheatFix`): a wheat field lost after planting costs its grain once, not twice
 - **Besieged castles** (`SiegeGarrisonFix`): no army can enter or strengthen a castle under siege
+- **Leaving a battle early** (`RetreatFix`, off by default: it changes a battle rule): Retreat,
+  Surrender and Autocalc in the middle of a battle keep what the battle did so far. The original
+  autocalced from the armies as they marched in, so every man already killed stood again and the
+  castle's damage was lost. With it, Autocalc decides the battle from the men still standing (the
+  castle still counts as whole) and the castle keeps its damage, its lord paying the repairs.
+  Surrender hands the castle over: the attacker takes the county and its castle and the garrison is
+  lost, as when the castle is stormed. Retreat really withdraws: the enemy wins the field, your army keeps half of each troop
+  type (a type of 10 men or fewer is lost; hired troops stay whole) and lives on with 50 men or more;
+  a siege is lifted. Raised peasants and castle garrisons can't withdraw: Retreat is Autocalc for
+  them. Found by the open-lords2 project (B76)
+- **Screens and sounds** (`ScreenSoundFixes`), in multiplayer too, as they change only what you see and hear.
+  Found by the open-lords2 project:
+  - a won battle plays its fanfare: the game ships `Ff_win.wav` but only ever played the defeat one
+  - typing a name over a default replaces it ("Ed" over "Player1" gave "Edayer1")
+  - No on "Cannot garrison castle" closes the box (it stayed up over the map)
+  - a county without a castle says "Barracks for 0 troops", not 2500
+  - the levy slider shows the share of men really taken (it showed the share asked for when the county's
+    happiness allowed less)
+  - the music changes with the county you take that crosses into a new share of the land (it changed one county late)
+- **Loading a save** (`LoadFix`): the computer's armies, peasant mobs, merchants and carts move again at
+  once after a load; the game kept no map of where they may go in its saves, so they stood still until the
+  season ended. Found by the open-lords2 project (their B108). Multiplayer: the host decides
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
   at the end of the turn, or as soon as it's given an order
@@ -307,8 +373,8 @@ Legendary plays like Hard, and also:
   lightly armoured (peasants, archers and macemen, who hit hard but fall fast; crossbowmen are armoured).
 
 At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
-only with 2x or 3x the men inside it, or a full army (1500) when that is more; too weak, its army goes for
-another county or back home. It starts at Any army (original).
+only with 2x or 3x the men inside it, or 1350 men (9/10 of the army limit) when that is more; too weak, its army goes for
+another county or gathers with its lord's other armies until it is strong enough. It starts at Any army (original).
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
@@ -329,29 +395,97 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   must reach the host's TCP port 47700 (same network, a port forward, or a VPN such as ZeroTier,
   Tailscale or Radmin) and type the host's address. GameRanger works as before.
 - The game keeps running when you switch windows, so nobody waits for you.
-- **Game fixes:** the host decides. Its campaign fixes (food ration, wheat, castle cap, siege garrison)
-  run when every player has the same version of the patch; otherwise everyone plays the original rules.
+- **Game fixes:** the host decides. Its campaign fixes (food ration, wheat, castle cap, siege garrison,
+  and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
+  version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
 - **Battle controls:** each player plays their own, Classic or Modern, unless the host sets
   `HostBattleControls=Classic` or `Modern` in `lords2hd.ini` `[Game]`: then everyone plays that one.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.9.0 and 1.10.0 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.0. 1.10.0's
+  other new rules (hold position, Retreat in the middle of a battle, the alerts' pause) stay off in
+  multiplayer.
 - **1.8.0 and 1.9.0 players can play together**, with Modern and the host's fixes as before: 1.9.0's
   new rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in
   multiplayer.
 - **1.7.0 players can play with 1.8.0 or 1.9.0 players.** Everyone then plays Classic, with the original
-  rules: the campaign fixes are off. The game doesn't show a message about this, so for Modern or the
-  host's fixes, every player needs 1.8.0 or newer.
+  rules: the campaign fixes are off. For Modern or the host's fixes, every player needs 1.8.0 or newer.
+- **The lobby shows each player's version.** On the setup screen, each human player's empty portrait
+  shows their patch version, your ping to them and whether they can play the host's fixes (red when a
+  player makes the game fall back). The host's portrait shows the rules the game will play. The game list
+  of a typed address shows the host's version, whether its game plays the fixes and your ping to it.
+- **When a game falls back** to the original rules or Classic battle controls, a banner says so as it
+  starts, and which player causes it (another version, or a fix their game can't run). A refused join
+  says why: another version, other multiplayer settings, the game has started, or it's full.
+- **Resuming a saved game:** every player needs their own copy of the save (the host's `.sva`, each
+  joiner's `.svb`). When the host loads one, each player's copy is checked first. A missing or
+  different copy is replaced by the host's (with your own view kept; an old different copy is kept as
+  `.svb.old`), and a banner says what happened. Players with 1.9.0 or older load their own copy as before.
 - **Multiplayer logs:** each multiplayer game writes a folder `lords2hd-mp\<date and time>\` in the
   game's folder from the moment a second player joins the lobby, with what's needed to debug the
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
   session. If a game desyncs or crashes, **every player** zips their folder for that game and posts it
   on the [community Discord](https://discord.gg/uBzaMGjUR) or in an issue. The ten newest games are kept.
+- **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
+  whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
+  original rules, as with players on different versions; F10, System, Mods then says why. Maps from
+  `.l2map` files are mod files too: every player needs the same ones.
+
+## Mods
+
+A mod is a folder in `mods\` in the game's folder, holding files with the game's own names: they are read
+in place of the game's files, which stay as they are. Turn a mod on in `lords2hd.ini`, one line each, and
+restart the game:
+
+```ini
+[Mods]
+; a folder in mods\ = 1 (on) or 0 (off); a mod higher in the list wins a file over the ones below it
+BetterText=1
+RedShields=1
+```
+
+A folder that isn't in the list stays off. **F10, System, Mods** lists the mods that are on, and
+`lords2hd.log` lists each mod's files and every file the game reads from one.
+
+**Making one:** copy the game file you want to change into the mod's folder and change the copy.
+
+- **Text:** `L2.eng` (the game's words), `BATTLES.ENG` and the `TROOPS*.ENG` lists of skirmish armies.
+  `L2.eng` has an index of where each line starts: change a line to one of the same length, or rebuild
+  the index. The game has room for 120,000 bytes of `L2.eng`, 7,999 of `BATTLES.ENG` and 23,007 of each
+  `TROOPS` list; a longer file is cut there.
+- **Pictures:** the `.pl8` files (the screens, the map, the units, the faces) and the `.256` palettes, in
+  the game's own format. A mod's picture replaces the HD art made from the original one, so the mod's
+  own shows: unless the mod also brings its HD version, with the art pack's name, in its own
+  `lords2hd\` folder (`mods\RedShields\lords2hd\sprites\misc_bat.bin`).
+- **Sounds and videos:** `.wav` files (and their restored versions in the mod's `lords2hd\sound\`) and
+  `.smk` videos.
+- **Maps and battlefields:** the files the game reads them from (`L2_maps.dat`, `mapNN.pl8`, the
+  battlefield pictures).
+- **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
+  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
+  names, after YinYang in the new game's map list, with their own names and county names. No game file
+  changes. Seventeen or more: the rest are left out, and the log says so. They take the place of a map
+  pack already installed in those slots while the mod is on. A save remembers the slot, not the map:
+  adding a map whose name sorts before another's moves that one, so keep the set the same while a
+  campaign on one of them goes on.
+- **HD art only:** a mod may hold nothing but a `lords2hd\` folder with art the art pack has (the
+  names are the game file's without its extension: `lords2hd\screens\title.bin` for `Title.pl8`,
+  `lords2hd\sprites\misc_bat.bin` for `Misc_bat.pl8`).
+- A `mod.ini` gives the name the panel shows (`[Mod]` `Name=Better text`); a `readme` file is the
+  mod's own. Neither is read as a game file.
+
+Never read from a mod: saves (`.sav`, `.svb`, `.sg2`), `castles.dat` (it goes into every save),
+`score.dat`, `lords2.inf`, the ini files and the programs. The hi-fi music (`lords2hd\music\`) isn't
+read from mods yet.
+
+**Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
 
 ## Install
 
-Download `Lords2-HD-1.9.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -368,9 +502,40 @@ From 1.8.0 on, a new version also adds its new settings to your `lords2hd.ini` t
 starts, and changes nothing else in it. `lords2hd.log` lists what it added. For the defaults again,
 delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.9.0.zip` holds the same files: unzip it into the game's folder,
+Rather unzip by hand? `Lords2-HD-1.10.0.zip` holds the same files: unzip it into the game's folder,
 replacing the old files. Up to 1.7.0 the zip has a `lords2hd.ini` too, which replaces your settings:
 leave that file out to keep them. From 1.8.0 on, the zip has none, so unzipping keeps your settings.
+
+## Fixes for common Windows 10/11 problems
+
+The original game asks Windows for a 640x480 screen with 256 colours, which Windows 8 and newer only
+emulate. That is behind most reports of a black screen and a return to the desktop, or of black-and-white,
+grey, purple or rainbow colours. The patch never asks for that mode: it keeps the game's palette itself
+and draws in full colour at your desktop's resolution. With it installed:
+
+- **No more black screen at launch or wrong colours.** Tested on Windows 11. The old workarounds (closing
+  Explorer, leaving the Screen Resolution window open, setting the desktop to 256 colours, older graphics
+  drivers) aren't needed.
+- **No need to turn on DirectPlay.** The game loads DirectPlay at every start, which is why Windows may
+  ask to install it. The patch includes its own `dplayx.dll`, which the game loads from its folder instead.
+- **Old compatibility settings:** these are harmless with the patch (tested): Windows 7 or 8 mode,
+  Reduced colour mode (8-bit or 16-bit), Disable fullscreen optimisations, and high-DPI override set to
+  "Application". Untick these:
+  - **Override high DPI scaling: "System" or "System (Enhanced)".** Windows then draws the game at half
+    your screen's resolution and stretches it, so it looks blurry.
+  - **Run in 640x480 screen resolution.** The patch already fills your screen, so it isn't needed.
+  - **Windows XP or 95 mode, Run as administrator:** these make Windows ask for administrator rights.
+    For Steam's copy, which sets them itself, see Run as administrator under Settings.
+- **Other display fixes:** remove DDrawCompat, dgVoodoo or cnc-ddraw's `ddraw.dll` (the installer
+  replaces it), and turn off DxWnd for the game. The patch does their job.
+- **The game still closes at once, or when a campaign starts:** players report that this happens when
+  **Mandatory ASLR** ("Force randomization for images", off unless you or a security tool turned it on)
+  is on for all programs, and that turning it off for `Lords2.exe` alone fixes it: Windows Security →
+  App & browser control → Exploit protection settings → Program settings → add `Lords2.exe` → Force
+  randomization for images → Override, Off. The game wasn't built to be moved in memory, and neither
+  was the patch: when Windows moves it, the patch stays off and `lords2hd.log` says why.
+
+If it still won't start, report it with `lords2hd.log` (see Bugs).
 
 ## Videos and music
 
@@ -405,8 +570,8 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+Press **F10** in the game: a scroll lists the settings on seven tabs, Display, Performance, Quality
+of life, System, Experimental, Alerts and County map, on two lines (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
 tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
@@ -432,7 +597,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
 | Display | County map zoom-out | On, Off | On | `CountyZoom` |
-| Display | Seasonal Town Center | On, Off (original) | On | `Seasons` |
+| (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
+| (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
+| Display | Seasons: town, battles | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
@@ -447,6 +614,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Lords2Resounded | On, Off | On | `Resounded` |
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
+| System | Mods | Lists the mods that are on (see [Mods](#mods)) | None | its own section, [Mods] |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
 | Battles | Enemy sieges need | 2x the garrison, 3x the garrison, Any army (original) | Any army (original) | `EnemySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |
@@ -459,7 +627,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Army bar | On, Off | On | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
+| (ini only) | Result scroll stays after its video (seconds, a click closes it) | 0 (the game's own: it goes with the video) to 60 | 6 | `BattleResultHold` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
+| (ini only) | Hold position: H holds the selected troops | 1, 0 | 1 | `HoldOrder` |
 | Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
 | Movement | A* routes | On, Off | On | `PathAStar` |
@@ -480,8 +650,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Economy | Uncapped resources | Off (original: 999 a season), On (99,999,999) | Off | `UncappedResources` |
 | Economy | Resource multiplier | 1x (original) to 10x | 1x | `ResourceMultiplier` |
 | Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below) | Original | `GarrisonLimits` |
-| Buildings | Inner castle door | 1000, 2500, 5000, 10000, 20000, 50000, 100000 | 5000 | `InnerDoor` |
-| Buildings | Outer castle door | 5000, 10000, 20000, 40000, 80000, 100000 | 20000 | `OuterDoor` |
+| Buildings | Inner castle door | 1000, 2500, then every 5000 up to 80000, 100000 | 5000 | `InnerDoor` |
+| Buildings | Outer castle door | Every 5000 up to 80000, 100000 | 20000 | `OuterDoor` |
 | Buildings | Wooden palisade | Original, River Island | Original | `PalisadeDesign` |
 | Buildings | Motte and bailey | Original, Wooden Palace | Original | `MotteDesign` |
 | Buildings | Norman keep | Original, Leeds Castle, Expanded Keep | Original | `KeepDesign` |
@@ -489,7 +659,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Buildings | Royal castle | Original, Chambers, Island Castle, Goodrich | Original | `RoyalCastleDesign` |
 | Units | Pillaging | On (original), Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
-| Units | Scaled army icons | Off (original: 300 and 600), On | Off | `ScaledArmyIcons` |
+| Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
@@ -506,10 +676,60 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
+| Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
+| Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
+| Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
+| Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
+| Alerts | Message history | On (H), Off | Off | `AlertHistory` |
+| Alerts | Enemy army warning | On, Off | Off | `AlertEnemy` |
+| Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
+| Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
+| Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
+| County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
+| County map | Info on hover | Off, On | Off | `CountyHover` |
+| County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
 
-The Experimental tab holds work in progress, from the next battle, in field battles only (sieges later). The 2.5D
+The Experimental tab holds work in progress; the battle ones work from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
-damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
+damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
+(the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
+neglected fields, the whole county darker and greyer; struggling ones have dusty, weedy fields, and happy ones richer
+crops. Any county another lord's army stands in (yours included, in someone else's county) is darker still. One of your
+counties both pillaged and with its happiness under 25 burns: up to six of its burnt fields (three on Light; on Medium
+a scar too), small fires that catch, burn a while and die down somewhere else on the charred ground. Towns don't burn,
+and there is no smoke.
+Only your own counties' happiness counts, so nothing hidden shows. Drawing only; the ground and colour need the AI map
+art, and the zoomed-out county map shows none of it; it needs the widescreen map (`Wide=1`).
+
+**Saves** (F10, Experimental tab; single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
+the game and F7 pressed twice (within 3 seconds) loads that save (the game's own F6 and F7 work only in its
+debug mode). **Save before battles**: a save as each campaign battle starts; load it to fight that battle again
+from its start. Both are the game's own saves, files `_QUICK.sav` and `_BATTLE.sav` (its Load list shows them as
+`quick` and `battle`), so they load without the patch too; the save box can't make a name with `_`, so they
+never overwrite a save of yours. The game itself already
+keeps a save of each of the last three seasons: `LASTTURN` (this season), `OLD_TURN` and `SAFETURN`.
+
+The **Alerts** tab (all off by default) helps with the county map's letters. Go there on letters puts "Go there (G)"
+on a letter that names a county (an unhappy county, a revolt, a siege, an invasion...): click it or press G and the
+map moves to that county and selects it. Message history keeps this game's last 12 letters and warnings: H opens
+them on a scroll (newest first), a click on a red line goes to its county, H, Esc or a click outside closes it. Enemy army
+warning shows a banner when another lord's army comes next to one of your counties, only where the map
+already shows it (fog of war counts; allies are left out). Food warning shows a banner after the season's report
+when a county's grain or cattle will last one season or less at what it eats now (the harvest is not counted). G
+goes to a banner's county. Invasion tip fix keeps the "Invasions:" tip for the next time when the game could not
+show it (open-lords2's B101), and a tip the game could not show is no longer marked as seen. Auto-pause on alerts
+(single player only) holds the game while an important letter or a banner is on screen. The alerts work in
+multiplayer too, each player's own; nothing is saved with the game.
+
+The **County map** tab shows your own counties' figures on the county map, at its normal size and zoomed out
+(all off by default). **Overlay** tints each of your counties by its happiness (the game's own bands: under 25
+its people start towards a revolt), food (the seasons its grain lasts at the current ration, or "herd only"
+when its people eat no grain), people or garrison, with a legend at the map's top left. **Info on hover**: pointing
+at one of your counties shows its people, happiness, grain, herd, fields and garrison. **Ledger and keys**: L
+opens a scroll listing your counties with the same figures and totals; a click on a column's head sorts by it, a click
+on a county centres the map there (as , and . do); L, Esc or a right-click on it closes it. O cycles the overlay.
+Only your own counties are shown, as the game's side panel shows people and happiness only for them, so the views
+reveal nothing in multiplayer games and send nothing.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
@@ -525,7 +745,7 @@ administrator; F10 then shows Off as "Off (can't apply here)" and says why. Othe
 Steam library, are never restarted: running them as administrator stays your choice.
 
 The four battle fixes stay off in multiplayer. The campaign fixes (the food ration fix, the wheat fix, the
-castle cap fix and the siege garrison fix) run in a multiplayer game when the host has them on and every
+castle cap fix, the siege garrison fix and the load fix) run in a multiplayer game when the host has them on and every
 player has the same version of the patch; the host's settings decide, and a joiner's don't count. If any
 player has another version, the original game or another multiplayer DLL, everyone plays the original rules.
 `HostOffersFixes=0` in the host's `lords2hd.ini` plays the original rules in its games. It replaces 1.6.0's
@@ -553,8 +773,8 @@ Uncapped game speed lets the game speed go past 10 (set back to 10 when turned o
 average steers each county's births towards that population in the long run, by Jen's formula. Uncapped resources
 lifts the cap of 999 on a season's wood, iron and stone, and the resource multiplier multiplies them (not the
 blacksmith's weapons); choosing 2x or more in the panel turns Uncapped resources on (in the ini, set both). Army size is the most men in an army; castle
-garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to a fifth and
-two fifths of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
+garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to 1/5 and
+2/5, 2/5 and 3/5, or 3/5 and 4/5 of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
 stat to step through half to three times its original value (attack speed: 2x or 4x faster or slower; peasants
 have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
 the merchant's sell price plus share for you and the computer lords, and is never below the sell price (so
@@ -569,7 +789,7 @@ other mods.
 
 ![The Performance tab and the FPS counter](https://github.com/skaldic/lords2-hd/releases/latest/download/performance.jpg)
 
-With Battle zoom-out on, `Seasons` (Display, Seasonal Town Center) also makes the battlefields and their minimap
+With Battle zoom-out on, `Seasons` (Display, Seasons: town, battles) also makes the battlefields and their minimap
 follow the season, from the next battle, where `lords2hd\sprites` or `lords2hd.pak` has seasonal tiles for them.
 `SoftShadows=1` (off by default, only in `lords2hd.ini`, after a restart), also with Battle zoom-out on, makes troops'
 shadows darken the ground, tinted for the season, instead of being black.

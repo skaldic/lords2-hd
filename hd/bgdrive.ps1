@@ -30,7 +30,7 @@ $view = [IntPtr][long]((Get-Content $info -ErrorAction Stop) -split ' ')[0]
 $base = 0x8100   # WM_REMOTE in lords2hd.c
 function Post([int]$n, [long]$w, [long]$l) { [void][BG.M]::PostMessage($view, $base + $n, [IntPtr]$w, [IntPtr]$l) }
 function XY([string]$a) { $x, $y = $a -split ','; return ([long][int]$y -shl 16) -bor ([int]$x -band 0xffff) }
-$keys = @{ '{ESC}' = 0x1b; '{ENTER}' = 0x0d; '{LEFT}' = 0x25; '{UP}' = 0x26; '{RIGHT}' = 0x27; '{DOWN}' = 0x28; '{TAB}' = 0x09; '{BACKSPACE}' = 0x08; '{SPACE}' = 0x20; '{F2}' = 0x71; '{F8}' = 0x77; '{F9}' = 0x78; '{F10}' = 0x79; '{F11}' = 0x7a; '{COMMA}' = 0xBC; '{PERIOD}' = 0xBE; '{ADD}' = 0x6B; '{SUBTRACT}' = 0x6D; '{MULTIPLY}' = 0x6A; '{MINUS}' = 0xBD; '{EQUALS}' = 0xBB }
+$keys = @{ '{ESC}' = 0x1b; '{ENTER}' = 0x0d; '{LEFT}' = 0x25; '{UP}' = 0x26; '{RIGHT}' = 0x27; '{DOWN}' = 0x28; '{TAB}' = 0x09; '{BACKSPACE}' = 0x08; '{SPACE}' = 0x20; '{F2}' = 0x71; '{F6}' = 0x75; '{F7}' = 0x76; '{F8}' = 0x77; '{F9}' = 0x78; '{F10}' = 0x79; '{F11}' = 0x7a; '{COMMA}' = 0xBC; '{PERIOD}' = 0xBE; '{ADD}' = 0x6B; '{SUBTRACT}' = 0x6D; '{MULTIPLY}' = 0x6A; '{MINUS}' = 0xBD; '{EQUALS}' = 0xBB }
 New-Item -ItemType Directory -Force $shots | Out-Null
 foreach ($step in $Steps) {
     if (-not [BG.M]::IsWindow($view)) { "the game's window is gone (step '$step')"; break }
@@ -98,6 +98,7 @@ foreach ($step in $Steps) {
         'edge'   { Post 7 ([int]$arg) 0 }   # mouse held at screen edges: 1 left, 2 right, 4 top, 8 bottom, 0 off
         'char'   { foreach ($c in $arg.ToCharArray()) { Post 28 ([int][char]$c) 0; Start-Sleep -Milliseconds 40 } }   # typed characters (WM_CHAR), as the game reads H and V
         'mods'   { Post 29 ([int]$arg) 0; Start-Sleep -Milliseconds 40 }   # hold modifiers until the next mods: 1 Shift, 2 Ctrl, 3 both, 0 let go
+        'alert'  { $p = @($arg -split ',') + @(0, 0, 0); Post 58 ([int]$p[0] -bor ([int]$p[3] -shl 8)) ([int]$p[1] -bor ([long][int]$p[2] -shl 16)) }   # testing (alerts): alert:<cmd>,<message>,<county>,<kind>: 1 post a letter, 2 look for enemy armies and food now, 3 G, 4 H, 5 log, 6 crossed into county <message>, 7 arm the invasion tip
         'gamespeed' { Post 31 ([int]$arg) 0 }   # testing: the game speed slider's value (10-100, the game's default 90)
         'key'    {
             if ($keys.ContainsKey($arg)) { Post 4 $keys[$arg] 0 }

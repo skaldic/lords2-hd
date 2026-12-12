@@ -47,7 +47,7 @@ TEST(bc_rule_bits_stay_clear_of_the_campaign_fixes)
 {
 	DWORD all = bc_rule_can(TRUE) | bc_rule_want(BC_HOST_ANY) | bc_rule_want(BC_HOST_CLASSIC) | bc_rule_want(BC_HOST_MODERN);
 	CHECK_EQ(all & RU_FIX_MASK, 0);
-	CHECK_EQ(RU_FIX_MASK, 0x3f);                                    // ration, wheat, castle cap, siege garrison, new orders, march
+	CHECK_EQ(RU_FIX_MASK, 0x7f);                                    // ration, wheat, castle cap, siege garrison, new orders, load fix, march
 	CHECK_EQ(bc_rule_can(FALSE) & 1u << RU_BC_MODERN, 0);          // Modern's hooks failed: it can't
 	CHECK(bc_rule_can(FALSE) & 1u << RU_BC_LOCK);                   // but it can follow a lock
 }

@@ -285,7 +285,10 @@ static int t_panel(int i)
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
-	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks;
+	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;
+	case M_AL_FOOD: return g_alFood;     case M_AL_TIPFIX: return g_alTipFix; case M_AL_PAUSE: return g_alPause;
+	case M_CO_VIEW: return g_coView;      case M_CO_HOVER: return g_coHover;    case M_CO_KEYS: return g_coKeys;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
 	case M_JEN_FIELDS: return g_jenFieldLoss; case M_JEN_PILLAGE: return g_jenPillage;
 	case M_JEN_DOOR_IN: return g_jenDoorIn; case M_JEN_DOOR_OUT: return g_jenDoorOut;
@@ -293,7 +296,9 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
+	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
+	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}
 }
@@ -316,8 +321,9 @@ TEST(f10_changes_are_saved_and_read_back)
 {
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE ? 3 : i == M_JEN_DOOR_IN ? 7 :
-			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
+		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
+			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
 		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
@@ -382,10 +388,10 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_DBG_HG ? "Experimental" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : it >= M_CO_VIEW && it <= M_CO_KEYS ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND || it == M_MODS); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
@@ -406,7 +412,7 @@ TEST(f10_system_tab_run_as_administrator)
 	CHECK_EQ(TAB_SYSTEM, 3);                    // F10's fourth tab, after Quality of life
 	REQUIRE(!strcmp(kMenuTab[TAB_SYSTEM], "System"));
 	CHECK(menu_tab_shown(TAB_SYSTEM));
-	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], -1);
+	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], M_MODS); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][2], -1);
 	CHECK(!strcmp(kMenuLabel[M_RUNASADMIN], "Run as administrator *"));
 	char v[96]; BOOL rs;
 	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);    // as it ships: as Windows starts it
@@ -528,7 +534,7 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY);
 	CHECK(menu_key(VK_F9)); CHECK(g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // back where it was left
 	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                     // its own key closes it
 	CHECK(menu_key(VK_F10)); CHECK(!g_menuBattle);
@@ -631,11 +637,11 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG);   // F10: the patch's 4 tabs and Debug (the battle ones: F9)
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY);   // F10: the patch's 4 tabs, Experimental, Alerts and County map (the battle ones: F9)
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k != TAB_DEBUG);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k < TAB_DEBUG);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
 	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_UNITS);
@@ -816,6 +822,15 @@ TEST(jen_econ_mods_go_in_and_out)
 	CHECK_EQ(*(DWORD *)0x00465257, ICON_1);
 	menu_change(M_JEN_ICONS);
 	CHECK_EQ(*(DWORD *)0x00465257, 400); CHECK_EQ(*(DWORD *)0x004652b7, 800);
+	menu_change(M_JEN_ICONS);                   // 2/5 and 3/5
+	CHECK_EQ(*(DWORD *)0x00465257, 800); CHECK_EQ(*(DWORD *)0x004652b7, 1200);
+	menu_change(M_JEN_ICONS);                   // 3/5 and 4/5
+	CHECK_EQ(*(DWORD *)0x00465257, 1200); CHECK_EQ(*(DWORD *)0x004652b7, 1600);
+	{ char iv[96]; BOOL irs; menu_value(M_JEN_ICONS, iv, sizeof iv, &irs); CHECK(!strcmp(iv, "3/5 and 4/5 (2 men from 1200, 3 from 1600)")); }
+	menu_change(M_JEN_ICONS);                   // off: the game's own
+	CHECK_EQ(*(DWORD *)0x00465257, ICON_1); CHECK_EQ(*(DWORD *)0x004652b7, ICON_2);
+	menu_change(M_JEN_ICONS);                   // (back to 1/5 and 2/5)
+	CHECK_EQ(*(DWORD *)0x00465257, 400);
 	menu_change(M_JEN_GARRISON); CHECK_EQ(CASTLE_CAP[0], 2000);
 	// Unit stats and costs (archers): melee scaled as Jen's, the range in cells x 8, the sell price at once, a buy price
 	CHECK_EQ(g_unitSel, 1);

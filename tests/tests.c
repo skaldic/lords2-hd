@@ -75,6 +75,7 @@ static void t_reset(void)
 	free(g_pak); g_pak = NULL; g_pakN = 0; g_pakPath[0] = 0;
 	hv_free_file(); g_hv.smk = NULL; g_hv.dest = NULL; InterlockedExchange(&g_hv.on, 0);
 	g_hdVideos = TRUE;
+	g_modN = g_modFileN = 0; g_modHash = 0; maps_free();   // (no mods: t_mods.c sets them up itself)
 	t_rand_state = 12345;
 	t_battle_reset();
 }
@@ -85,14 +86,20 @@ static void t_reset(void)
 #include "t_chokequeue.c"
 #include "t_mopup.c"
 #include "t_mpcontrols.c"
+#include "t_mplobby.c"     /* (after t_mpcontrols.c) */
 #include "t_ai.c"
 #include "t_orders.c"
 #include "t_campaign.c"
+#include "t_saves.c"      /* (after t_battle.c: its stand-in for dplayx's rules) */
+#include "t_alerts.c"
+#include "t_countylooks.c"
 #include "t_settings.c"
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
 #include "t_qty.c"
 #include "t_hooks.c"
+#include "t_panel.c"
+#include "t_text.c"
 #include "t_astar.c"
 #include "t_groupspeed.c"
 #include "t_catstop.c"     /* (after t_groupspeed.c: its stand-in mover) */
@@ -102,7 +109,12 @@ static void t_reset(void)
 #include "t_mopuparchers.c"   /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_runasadmin.c"
 #include "t_morefigures.c"    /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_county.c"         /* (after t_settings.c: its helpers) */
 #include "t_town.c"
+#include "t_retreat.c"        /* (after t_hooks.c: its setting test installs the hooks) */
+#include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_mods.c"           /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_smallfixes.c"
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {
