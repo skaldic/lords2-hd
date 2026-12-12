@@ -1,6 +1,6 @@
 /* t_countylooks.c - County looks ([Experimental] CountyLooks 0/1/2): each county's look from happiness (one's own
  * counties only) and enemy armies or burning industries (anyone's), the tint key of a cell, its neighbours from the
- * map's table, the scars, the county's colour and where it eases off, the tile cache, and the fires and smoke.
+ * map's table, the scars, the county's colour and where it eases off, the tile cache, and the fires.
  * Counties: records of 0x300 bytes at 0x0053f9b0; +5 owner, +0x0c happiness, +0x296 + k*0x18 an industry's burning.
  * Map objects: 0x1a4 bytes at 0x0052f0b0; +0 lord, +8 type (1 army), +0x10 county, +0x168 men.
  * Cells: 8 bytes at 0x00522f90; +0 state, +1 flags (0x20 field), +7 county. Map table: 0x0055cea0, 65 columns x 129 rows. */
@@ -275,40 +275,80 @@ TEST(county_looks_tile_cache)
 	g_clTile.look = 0;
 }
 
-TEST(county_looks_fires_and_smoke)
+static int t_cl_burning(const int *recs, int n) { int k = 0; for (int i = 0; i < n; i++) k += g_clBurnField[recs[i]] != 0; return k; }
+TEST(county_looks_fires_on_charred_fields)
 {
 	t_cl_world();
 	t_cl_table();
 	*(int *)0x005651b8 = 20;
-	int town = t_cl_rec(10, 20), field = -1;
+	int town = t_cl_rec(10, 20), fields[9];
 	*(int *)(0x0053fa20 + 1 * 0x300) = town;
-	for (int c = 6; c <= 14 && field < 0; c++) if (cl_hash(t_cl_rec(c, 18), 0, 9) % 4 == 0) field = t_cl_rec(c, 18);
-	REQUIRE(field > 0);
-	((BYTE *)0x00522f90)[field + 1] = 0x20;              // a barren field, one the hash sets on fire
+	for (int c = 6; c <= 14; c++) {                       // nine barren fields in county 1
+		fields[c - 6] = t_cl_rec(c, 18);
+		((BYTE *)0x00522f90)[fields[c - 6] + 1] = 0x20;
+	}
 	CL_OBJ(1, 0) = 2; CL_OBJ(1, 8) = 1; CL_OBJ(1, 0x10) = 1; *(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 200;   // an enemy army
 	cl_update(); cl_pick();
+	CHECK_EQ(t_cl_burning(fields, 9), 0);                // pillaged but its happiness not red: charred, no fire
+	g_clFireN = 0;
+	for (int i = 0; i < 9; i++) cl_fire_spot(fields[i], 160, 200);
+	CHECK_EQ(g_clFireN, 0);
+	CL_C(1, 0x0c) = 10;                                     // pillaged and red (under 25): six fields burn on Medium
+	cl_update(); cl_pick();
+	CHECK_EQ(t_cl_burning(fields, 9), 6);                // picked from the whole map
+	DWORD worst = 0, best = 0xffffffff;                   // the lowest hashes burn
+	for (int i = 0; i < 9; i++) {
+		DWORD h = cl_hash(fields[i], 0, 9);
+		if (g_clBurnField[fields[i]] && h > worst) worst = h;
+		if (!g_clBurnField[fields[i]] && h < best) best = h;
+	}
+	CHECK(worst < best);
 	g_clFireN = 0;
 	cl_fire_spot(town, 100, 200);
-	cl_fire_spot(field, 160, 200);
-	cl_fire_spot(field, 220, 200);   // (the level's one field a county)
-	CHECK_EQ(g_clFireN, 2);
-	CHECK_EQ(g_clFire[0].kind, CS_TOWN);
-	CHECK_EQ(g_clFire[1].kind, CS_FIELD);
-	CHECK_EQ(g_clPickField[1], field);                     // picked from the whole map
+	CHECK_EQ(g_clFireN, 0);                                // no fire on the town
+	for (int i = 0; i < 9; i++) cl_fire_spot(fields[i], 160 + i, 200);
+	CHECK_EQ(g_clFireN, 6);
+	for (int i = 0; i < g_clFireN; i++) { CHECK_EQ(g_clFire[i].kind, CS_FIELD); CHECK(g_clBurnField[g_clFire[i].rec]); }
 	cl_spots_done(40);
 	cl_publish();
-	CHECK_EQ(g_clSpotPubN, 2);
-	CHECK_EQ(g_clSpotPub[0].x, 140);                       // the frame's column
-	CHECK_EQ(g_clSpotPub[0].kind, CS_TOWN);                // towns first: they get the smoke columns
-	*(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 0;          // the army gone, the county happy: nothing burns
+	CHECK_EQ(g_clSpotPubN, 6);
+	CHECK_EQ(g_clSpotPub[0].x, g_clFire[0].x + 40);         // the frame's column
+	g_countyLooks = 1;                                      // Light: three
 	cl_update(); cl_pick();
+	CHECK_EQ(t_cl_burning(fields, 9), 3);
+	g_countyLooks = 2;
+	*(int *)(0x0052f0b0 + 1 * 0x1a4 + 0x168) = 0;          // the army gone, still red: ruined, no fire
+	cl_update(); cl_pick();
+	CHECK_EQ(t_cl_burning(fields, 9), 0);
 	g_clFireN = 0;
-	cl_fire_spot(town, 100, 200);
+	for (int i = 0; i < 9; i++) cl_fire_spot(fields[i], 160, 200);
 	CHECK_EQ(g_clFireN, 0);
-	CL_C(1, 0x0c) = 10;                                     // ruined: a town doesn't burn; at most a scar smoulders
-	cl_update(); cl_pick();
-	cl_fire_spot(town, 100, 200);
-	CHECK_EQ(g_clFireN, 0);
-	cl_fire_spot(field, 100, 200);
-	CHECK_EQ(g_clFireN, 0);
+	CL_C(1, 0x0c) = 60;
+}
+
+TEST(county_looks_fire_pictures)   // a small pile: flame in the middle, nothing at the corners, warm colours
+{
+	cl_flame f;
+	for (int v = 0; v < CL_FV; v++) {
+		cl_flame_make(&f, v, 12345);
+		CHECK_EQ(f.px[0][0], 0); CHECK_EQ(f.px[0][CL_FW - 1], 0); CHECK_EQ(f.px[CL_FH - 1][0], 0);
+		int lit = 0, warm = 1;
+		for (int y = 0; y < CL_FH; y++)
+			for (int x = 0; x < CL_FW; x++) {
+				DWORD p = f.px[y][x];
+				if ((p >> 24) < 64) continue;
+				lit++;
+				int r = (p >> 16) & 255, b = p & 255;
+				if (r < b) warm = 0;                          // (premultiplied: red over blue all the same)
+			}
+		CHECK(lit > 15 && lit < CL_FW * CL_FH / 3);
+		CHECK(warm);
+	}
+	cl_flame_make(&f, 0, 12345);                            // the same moment, the same picture; another moment, another
+	DWORD a = f.px[CL_FH - 12][CL_FW / 2];
+	cl_flame f2;
+	cl_flame_make(&f2, 0, 12345);
+	CHECK_EQ(f2.px[CL_FH - 12][CL_FW / 2], a);
+	cl_flame_make(&f2, 0, 12345 + 400);
+	CHECK(memcmp(f.px, f2.px, sizeof f.px) != 0);
 }
