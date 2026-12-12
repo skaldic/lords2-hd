@@ -1906,6 +1906,12 @@ static PALETTEENTRY g_sprPal[256]; // the palette when sprites were last stamped
 #define GAME_PAL ((const BYTE *)0x004ea1b0)
 static BOOL g_ownScroll; // the settings scroll is being drawn: its HD art is stamped whatever the palette
 static BYTE *g_txt, *g_txtShadow, *g_txtValid;     // the sharp letters' layer (text_overlay)
+static BYTE *g_txtBg, *volatile g_txtBgS;          // ... the colour each letter pixel was drawn over (text_overlay's soft edges)
+// Which HD layers the frame being composed shows (set by screen_sprites and tile_overlay, used and cleared
+// by text_overlay): what is under a letter is taken from them, as they would have shown it.
+static int g_ovlSpr;     // 1 the sprite layer (screen_sprites), 2 the same where g_tlOk (tile_overlay)
+static BOOL g_ovlTl;     // the map's tile layer, where g_tlOk
+static BYTE g_tlOk[256]; // the colours tile_overlay found unchanged
 static BYTE *volatile g_txtS, *volatile g_txtShadowS, *volatile g_txtValidS;  // ... as of the frame on screen (volatile: g_txtS is read first, set last)
 static int g_txtW, g_txtH; // the size all of them were made for (the back buffer's then)
 static BYTE g_tilePal[768];
@@ -3340,6 +3346,7 @@ static void screen_sprites(const PALETTEENTRY *pal, int sx, int sw)
 	if (!g_sprLayer || county_map_on() || IN_BATTLE_NOW()) return;
 	for (int i = 1; i < 256; i++) // (colours only, and not 0, which GAME_PAL forces black: g_sprPal may come from it)
 		if (pal[i].peRed != g_sprPal[i].peRed || pal[i].peGreen != g_sprPal[i].peGreen || pal[i].peBlue != g_sprPal[i].peBlue) return;
+	g_ovlSpr = 1;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *ss = SPR_S + y * MAX_W + sx, *sv = SPR_V + y * MAX_W + sx;
@@ -4319,6 +4326,8 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	for (int i = 0; i < 256; i++)
 		ok[i] = pal[i].peRed >> 2 == g_tilePal[i * 3] && pal[i].peGreen >> 2 == g_tilePal[i * 3 + 1] &&
 			pal[i].peBlue >> 2 == g_tilePal[i * 3 + 2];
+	memcpy(g_tlOk, ok, sizeof ok);
+	g_ovlSpr = 2; g_ovlTl = TRUE;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *sh = TL_S + y * MAX_W + sx, *va = TL_V + y * MAX_W + sx;
@@ -4465,9 +4474,9 @@ static void text_publish(int y0, int y1)
 	if (!g_txt || !g_back) return;
 	int W = g_txtW, H = g_txtH;
 	if (!g_txtS) {
-		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H); // (set last, as in spr_publish)
-		if (!l || !s || !v) { free(l); free(s); free(v); return; }
-		g_txtShadowS = s; g_txtValidS = v;
+		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H), *b = calloc(W, H); // (set last, as in spr_publish)
+		if (!l || !s || !v || !b) { free(l); free(s); free(v); free(b); return; }
+		g_txtShadowS = s; g_txtValidS = v; g_txtBgS = b;
 		MemoryBarrier();
 		g_txtS = l;
 		rows_dirty(g_txtDirty, 0, H);
@@ -4478,6 +4487,7 @@ static void text_publish(int y0, int y1)
 		memcpy(g_txtS + y * W * 4, g_txt + y * W * 4, W * 4);
 		memcpy(g_txtShadowS + y * W, g_txtShadow + y * W, W);
 		memcpy(g_txtValidS + y * W, g_txtValid + y * W, W);
+		memcpy(g_txtBgS + y * W, g_txtBg + y * W, W);
 	}
 }
 
@@ -4511,7 +4521,8 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 		g_txt = malloc(W * H * 4);
 		g_txtShadow = malloc(W * H);
 		g_txtValid = calloc(W, H);
-		if (!g_txt || !g_txtShadow || !g_txtValid) { g_hdText = FALSE; return; }
+		g_txtBg = calloc(W, H);
+		if (!g_txt || !g_txtShadow || !g_txtValid || !g_txtBg) { g_hdText = FALSE; return; }
 		g_txtW = W; g_txtH = H;
 	}
 	if (W != g_txtW || H > g_txtH) return; // (a back buffer of another size: the layers are not its)
@@ -4533,7 +4544,7 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 			int f = fy * W + fx;
 			BYTE old = before[r * w + c], now = g_back->bits[fy * g_back->pitch + fx];
 			BYTE *t = g_txt + f * 4;
-			if (!(g_txtValid[f] && g_txtShadow[f] == old)) t[0] = t[1] = t[2] = t[3] = old;
+			if (!(g_txtValid[f] && g_txtShadow[f] == old)) { t[0] = t[1] = t[2] = t[3] = old; g_txtBg[f] = old; }
 			for (int i = 0; i < 4; i++) if (s[i]) t[i] = colour >= 0 ? (BYTE)colour : now;
 			g_txtShadow[f] = now;
 			g_txtValid[f] = 1;
@@ -4655,17 +4666,47 @@ static void scroll_overlays_lay(int sw)
 		}
 	}
 }
+static BYTE g_txtMark[MAX_W * GAME_H]; // text_overlay's: the letters shown (1 drawn soft, 2 as they are)
+static BYTE g_txtNear[MAX_W * GAME_H]; // ... the pixels next to a soft one (= its g_txtGen)
+static BYTE g_txtGen;
+static BYTE g_txtIn2[2 * MAX_W * 2 * GAME_H], g_txtCol2[2 * MAX_W * 2 * GAME_H]; // ... at 2x: the letter's own pixels, their colours
+static short g_txtRow0[GAME_H], g_txtRow1[GAME_H];
+// The soft edges at 2x: a letter's share of each pixel's 5x5 neighbourhood, weighted (1, 10, 22, 10, 1 each
+// way, about sigma 0.8: g_txtK2), sharpened (a straight edge stays where it was, the steps of a curve are
+// smoothed): g_txtAlpha, 0..255, by that weighted count.
+#define TXT_KSUM (44 * 44)
+static const int g_txtK1[5] = { 1, 10, 22, 10, 1 };
+static BYTE g_txtAlpha[TXT_KSUM + 1];
+static void txt_alpha_init(void)
+{
+	for (int n = 0; n <= TXT_KSUM; n++) {
+		float a = ((float)n / TXT_KSUM - 0.5f) * 1.5f + 0.5f;
+		a = a < 0 ? 0 : a > 1 ? 1 : a;
+		g_txtAlpha[n] = (BYTE)(a * a * (3 - 2 * a) * 255 + 0.5f);
+	}
+}
 static void text_overlay(int sx, int sw)
 {
+	int spr = g_ovlSpr;
+	BOOL tl = g_ovlTl;
+	g_ovlSpr = 0; g_ovlTl = FALSE;
 	if (!g_txt || !g_hdText) return;
 	int W = g_txtW;
 	if (sx < 0 || sx + sw > W || GAME_H > g_txtH || W != g_back->w) return; // (layers made for another back buffer size)
 	// what the frame on screen had (see text_publish); the live layer until the first copy
 	const BYTE *g_txt_ = g_txtS ? g_txtS : g_txt, *shadow = g_txtS ? g_txtShadowS : g_txtShadow, *valid = g_txtS ? g_txtValidS : g_txtValid;
+	const BYTE *bgL = g_txtS ? g_txtBgS : g_txtBg;
+	if (!bgL) return;
+	// 1. Each letter pixel the frame still shows: what was under the letter (the HD art there, else the
+	// colour doubled), the letter's own sub-pixels left for 2. Remembered ones (2) are drawn as they are.
+	int y0 = GAME_H, y1 = -1;
+	if (++g_txtGen == 0) { memset(g_txtNear, 0, sizeof g_txtNear); g_txtGen = 1; }
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
+		BYTE *mk = g_txtMark + y * sw;
 		int f0 = y * W + sx;
 		DWORD *o0 = g_frame2x + (2 * y) * (2 * sw), *o1 = o0 + 2 * sw;
+		g_txtRow0[y] = (short)sw; g_txtRow1[y] = -1;
 		for (int x = 0; x < sw; x++) {
 			int f = f0 + x;
 			if (!valid[f] || fr[x] != shadow[f]) continue;
@@ -4678,10 +4719,104 @@ static void text_overlay(int sx, int sw)
 				if (around < 2) continue;
 			}
 			const BYTE *t = g_txt_ + f * 4;
-			o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
-			o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+			if (valid[f] == 2) {
+				o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
+				o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+				mk[x] = 2;
+				continue;
+			}
+			mk[x] = 1;
+			for (int ny = max(y - 1, 0); ny <= min(y + 1, GAME_H - 1); ny++)
+				for (int nx = max(x - 1, 0); nx <= min(x + 1, sw - 1); nx++) g_txtNear[ny * sw + nx] = g_txtGen;
+			for (int q = 0; q < 4; q++) {
+				int I = (2 * y + (q >> 1)) * (2 * sw) + 2 * x + (q & 1);
+				g_txtIn2[I] = t[q] != bgL[f];
+				g_txtCol2[I] = t[q];
+			}
+			if (x < g_txtRow0[y]) g_txtRow0[y] = (short)x;
+			g_txtRow1[y] = (short)x;
+			if (y < y0) y0 = y;
+			y1 = y;
+			BYTE b = bgL[f];
+			if (fr[x] == b) continue; // (the frame shows what was under it: its HD pixels are there already)
+			DWORD u[4];
+			int i = y * MAX_W + sx + x;
+			if (spr && (spr == 1 || g_tlOk[b]) && SPR_V[i] && SPR_S[i] == b) {
+				const DWORD *s = SPR_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else if (tl && g_tlOk[b] && TL_V[i] && TL_S[i] == b) {
+				const DWORD *s = TL_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else u[0] = u[1] = u[2] = u[3] = g_lut[b];
+			o0[2 * x] = u[0]; o0[2 * x + 1] = u[1];
+			o1[2 * x] = u[2]; o1[2 * x + 1] = u[3];
 		}
 	}
+	if (y1 < 0) { memset(g_txtMark, 0, (size_t)sw * GAME_H); return; }
+	// 2. The letters, laid over that with soft edges (g_txtAlpha), in the letter's colour (past its edge,
+	// its neighbours'). Between two of the letter's own colours the edge stays hard. Pixels next to a letter
+	// take its edge too. Only the pixels next to a soft letter pixel (g_txtNear).
+	if (!g_txtAlpha[TXT_KSUM]) txt_alpha_init();
+	int W2 = 2 * sw, H2 = 2 * GAME_H;
+	for (int Y = max(2 * y0 - 2, 0); Y <= min(2 * y1 + 3, H2 - 1); Y++) {
+		int by = Y >> 1, b0 = sw, b1 = -1;
+		for (int r = max(by - 1, y0); r <= min(by + 1, y1); r++)
+			if (g_txtRow1[r] >= 0) { b0 = min(b0, g_txtRow0[r]); b1 = max(b1, g_txtRow1[r]); }
+		const BYTE *nearRow = g_txtNear + by * sw, *mkRow = g_txtMark + by * sw, *inRow = g_txtIn2 + Y * W2, *colRow = g_txtCol2 + Y * W2;
+		DWORD *oRow = g_frame2x + Y * W2;
+		for (int bx = max(b0 - 1, 0); bx <= min(b1 + 1, sw - 1); bx++) {
+			if (nearRow[bx] != g_txtGen || mkRow[bx] == 2) continue;
+			int vs[6]; // the letter pixels summed down columns 2 bx - 2 .. 2 bx + 3 (5 rows, weighted)
+			if (Y >= 2 && Y < H2 - 2 && bx >= 1 && bx < sw - 1) { // (inside the frame: no edges to mind)
+				const BYTE *c = g_txtIn2 + (Y - 2) * W2 + 2 * bx - 2;
+				for (int k = 0; k < 6; k++)
+					vs[k] = c[k] + 10 * c[W2 + k] + 22 * c[2 * W2 + k] + 10 * c[3 * W2 + k] + c[4 * W2 + k];
+			}
+			else for (int k = 0; k < 6; k++) {
+				int X = 2 * bx - 2 + k, v = 0;
+				if (X >= 0 && X < W2)
+					for (int dy = -2; dy <= 2; dy++)
+						if (Y + dy >= 0 && Y + dy < H2 && g_txtIn2[(Y + dy) * W2 + X]) v += g_txtK1[dy + 2];
+				vs[k] = v;
+			}
+			if (!(vs[0] | vs[1] | vs[2] | vs[3] | vs[4] | vs[5])) continue;
+			for (int h = 0; h < 2; h++) {
+				int X = 2 * bx + h;
+				const int *v = vs + h; // v[0..4]: X - 2 .. X + 2
+				int n = v[0] + 10 * v[1] + 22 * v[2] + 10 * v[3] + v[4];
+				if (!n) continue;
+				int a = g_txtAlpha[n];
+				BOOL self = inRow[X];
+				if (self && a == 255) { oRow[X] = g_lut[colRow[X]]; continue; }
+				if (!a) continue;
+				DWORD c;
+				if (self) c = g_lut[colRow[X]];
+				else { // past the edge: its neighbours' colours, weighted as the kernel
+					int r = 0, g = 0, b = 0, ws = 0;
+					for (int dy = -2; dy <= 2; dy++) {
+						int YY = Y + dy;
+						if (YY < 0 || YY >= H2) continue;
+						for (int dx = -2; dx <= 2; dx++) {
+							int XX = X + dx;
+							if (XX < 0 || XX >= W2 || !g_txtIn2[YY * W2 + XX]) continue;
+							int w = g_txtK1[dx + 2] * g_txtK1[dy + 2];
+							DWORD q = g_lut[g_txtCol2[YY * W2 + XX]];
+							r += w * (q >> 16 & 255); g += w * (q >> 8 & 255); b += w * (q & 255); ws += w;
+						}
+					}
+					c = (DWORD)((r / ws) << 16 | (g / ws) << 8 | b / ws);
+				}
+				DWORD u = oRow[X];
+				int na = 255 - a;
+				oRow[X] = (DWORD)((((u >> 16 & 255) * na + (c >> 16 & 255) * a + 127) / 255) << 16 |
+					(((u >> 8 & 255) * na + (c >> 8 & 255) * a + 127) / 255) << 8 | ((u & 255) * na + (c & 255) * a + 127) / 255);
+			}
+		}
+	}
+	for (int Y = 2 * y0; Y <= 2 * y1 + 1; Y++) memset(g_txtIn2 + Y * W2, 0, W2);
+	memset(g_txtMark, 0, (size_t)sw * GAME_H);
 }
 
 static volatile LONG g_forcePresent; // the window needs repainting even if the frame is the same

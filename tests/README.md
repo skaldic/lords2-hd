@@ -65,6 +65,7 @@ Set `L2HD_TOOLS` to the tools folder if llvm-mingw is not on PATH (as for `hd\bu
 | `t_morefigures.c` | more figures in large battles (`MoreFigures`, off as shipped): the men per figure just below and above each limit, the exact count against the game's own group loop over made-up armies, mixed types, small armies, hired men, engines, garrisons, the 12 starting places; the damage tiers, the engines' men and the strength bar; nothing in multiplayer or switched off; a loaded battle; its hooks |
 | `t_battlespeed.c` | the battle speed keys: the steps run at 0.5x, 1x, 2x and 3x, off in multiplayer and outside battles, the keys and their typed character, back to 1x after a battle, the note and its drawing, the test driver's keys, the setting |
 | `t_panel.c` | the county map's side panel in HD: frames the game copies whole (its place_sprite) stamped where they landed, only on matching pixels, not index 0, not moved by the blitters' clip globals; the letters under them cleared; the zoomed-out map's pass only recorded; the panel's icons with soft edges over the plate's HD, the same when stamped again, only on the county map's panel and only over the plate |
+| `t_text.c` | the sharp letters' soft edges: inside a letter its own colour, a straight side where it was, the steps of a diagonal blended, the corners the EPX rule rounds showing the HD art under them (not the doubled colour), the same pixels when drawn again, hard between the letter's own colours, nothing with SharpText off, nothing changed away from letters |
 
 ## How it works
 
