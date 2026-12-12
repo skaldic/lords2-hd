@@ -1,5 +1,5 @@
 /* t_smallfixes.c - a player's small requests for 1.10.0: Jen's castle doors in finer steps, the battle result scroll
- * held a few seconds, the hover box kept over the zoomed-out county map, the hold-position order. Our own code. Included by tests.c. */
+ * held a few seconds, the hover box kept over the zoomed-out county map, the hold-position order, the county map's middle zoom level. Our own code. Included by tests.c. */
 
 TEST(castle_doors_every_5000_up_to_80000)
 {
@@ -80,4 +80,16 @@ TEST(hold_position_fights_only_an_enemy_beside_it)
 	CHECK_EQ(hold_toggle(), 1);
 	MP_SESSION = 1; CHECK(!hold_on(2)); MP_SESSION = 0;   // single player only
 	memset(g_hold, 0, sizeof g_hold);
+}
+
+TEST(county_map_middle_zoom_shows_the_middle_two_thirds)
+{
+	LONG was = g_czOut;
+	g_czOut = 1;                                    // out: the zoomed-out picture as it is
+	CHECK_EQ(cz_src3(0, 1200), 0); CHECK_EQ(cz_src3(10, 1200), 30);
+	g_czOut = CZ_MIDDLE;                            // the middle level: from a sixth in, two thirds of a pixel a pixel
+	CHECK_EQ(cz_src3(0, 1200), 600);                // pixel 200 (in thirds)
+	CHECK_EQ(cz_src3(3, 1200), 606);                // 3 pixels on: 2 of its own
+	CHECK_EQ(cz_src3(1200 - 1, 1200) / 3, 999);     // the last: 5/6 of the way, never past its edge
+	g_czOut = was;
 }

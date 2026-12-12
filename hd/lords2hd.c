@@ -239,6 +239,7 @@ static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers th
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
                                 // 1 up to 2x (the game's normal size), 2 up to 4x
 static BOOL g_countyZoom = TRUE; // [Display] CountyZoom: the wheel shows the county map zoomed out (cz_draw)
+static BOOL g_czMiddle = TRUE;   // [Display] CountyZoomMiddle: the wheel stops at the middle level (CZ_MIDDLE) on its way
 static BOOL g_czCheckAll;       // [Debug] CountyZoomCheck: after every zoomed-out draw, the game's memory checked unchanged
 static BOOL g_perfLogOn;       // [Debug] PerfLog: every picture's timings to lords2hd-perf.csv
 static volatile LONG g_menuOpen; // the settings panel (F10) is up
@@ -336,6 +337,7 @@ static void read_settings(void)
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
+	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
 	g_coView = GetPrivateProfileIntA("Display", "CountyOverlay", 0, g_iniPath);
 	if (g_coView < 0 || g_coView >= CO_VIEWS) g_coView = 0;
@@ -2845,7 +2847,12 @@ static BOOL g_czPendNew;            // (game thread) g_czPend is finished, its f
 static volatile LONG g_czReadyNew;  // (g_lock) g_czReady's frame was copied to the screen surface
 static volatile LONG g_czReadyChanged; // and a picture copied since the presenter's last differs
 static const cz_buf *g_czLastPub;   // (game thread) the last one copied: g_czReady or g_czShown, only read
-static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel)
+static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel): 1 out, CZ_MIDDLE half way
+#define CZ_MIDDLE 2                 // the middle level: the middle two thirds of the zoomed-out picture, at 1.5 times
+// (g_czMiddle: above, by g_countyZoom)
+// A point of the zoomed-out picture as it shows (p of n, from the field's corner) -> the zoomed-out picture's own,
+// in thirds of a pixel (the middle level), or whole pixels (out).
+static int cz_src3(int p, int n) { return g_czOut == CZ_MIDDLE ? (n / 6) * 3 + 2 * p : 3 * p; }
 static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is not shown
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
@@ -7905,14 +7912,14 @@ static BOOL cz_wheel(WPARAM wp, LPARAM lp)
 	if (!g_countyZoom || !g_battleZoom || !g_off || !g_wideScreen || g_scale != SCALE_SMOOTH || !county_map_on() || !map_screen(*(BYTE *)0x004eac50) || MAP_ZOOM_NOW() != 0 ||
 		menu_doubled() || g_menuOpen || map_message_up()) { acc = 0; return FALSE; }
 	acc += (short)HIWORD(wp);
-	LONG to = g_czOut;
-	if (acc <= -WHEEL_DELTA) to = 1;
-	if (acc >= WHEEL_DELTA) to = 0;
+	LONG to = g_czOut;   // normal (0), the middle level (CZ_MIDDLE), out (1): a notch a level
+	if (acc <= -WHEEL_DELTA) to = to == 0 && g_czMiddle ? CZ_MIDDLE : 1;
+	if (acc >= WHEEL_DELTA) to = to == 1 && g_czMiddle ? CZ_MIDDLE : 0;
 	if (acc <= -WHEEL_DELTA || acc >= WHEEL_DELTA) acc = 0;
 	if (to != g_czOut) {
-		if (to) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown)
+		if (to && !g_czOut) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown; the middle level and out show the same one)
 		InterlockedExchange(&g_czOut, to);
-		if (g_clickLog) logf_("county zoom: %s", to ? "out" : "in");
+		if (g_clickLog) logf_("county zoom: %s", to == CZ_MIDDLE ? "middle" : to ? "out" : "in");
 		InterlockedExchange(&g_forcePresent, 1);
 		mark_dirty();
 	}
@@ -10420,6 +10427,21 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
 	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
+	if (g_czOut == CZ_MIDDLE) {   // its middle two thirds, 1.5 times: each picture pixel from the four nearest
+		int fy = cz_src3(y, cz->h), ya = fy / 3, wy = fy % 3, yb = min(ya + 1, cz->h - 1);
+		const BYTE *sa = cz->pix + (CZ_M + 24 + ya) * pitch + CZ_M, *sb = cz->pix + (CZ_M + 24 + yb) * pitch + CZ_M;
+		const DWORD *ha = h ? cz->hd + ya * cz->w : NULL, *hb = h ? cz->hd + yb * cz->w : NULL;
+		for (int x = x0; x < x1; x++) {
+			int fx = cz_src3(x, cz->w), xa = fx / 3, wx = fx % 3, xb = min(xa + 1, cz->w - 1);
+			DWORD c[4] = { ha && ha[xa] ? ha[xa] : g_lut[sa[xa]], ha && ha[xb] ? ha[xb] : g_lut[sa[xb]],
+				hb && hb[xa] ? hb[xa] : g_lut[sb[xa]], hb && hb[xb] ? hb[xb] : g_lut[sb[xb]] };
+			int w[4] = { (3 - wx) * (3 - wy), wx * (3 - wy), (3 - wx) * wy, wx * wy };
+			DWORD r = 0, g = 0, b = 0;
+			for (int k = 0; k < 4; k++) { r += (c[k] >> 16 & 0xff) * w[k]; g += (c[k] >> 8 & 0xff) * w[k]; b += (c[k] & 0xff) * w[k]; }
+			d[x] = (r + 4) / 9 << 16 | (g + 4) / 9 << 8 | (b + 4) / 9;
+		}
+		return;
+	}
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -11675,7 +11697,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		WPARAM w = MAKEWPARAM(0, (short)((int)wp * WHEEL_DELTA)); LPARAM l = MAKELPARAM((WORD)(short)p.x, (WORD)(short)p.y);
 		BOOL county = cz_wheel(w, l), ours = county || wz_wheel(w, l);
 		logf_("remote wheel %d at %ld,%ld: %s, zoom level %ld, county map %s", (int)wp, (long)p.x, (long)p.y, ours ? "zoom" : "the game's",
-			(long)g_wzLevel, g_czOut ? "zoomed out" : "normal");
+			(long)g_wzLevel, g_czOut == CZ_MIDDLE ? "middle" : g_czOut ? "zoomed out" : "normal");
 		return 0;
 	}
 	if (n == 13) { // testing: save the next frame 1x as lords2hd-shot1x.bmp
@@ -15280,6 +15302,7 @@ static BOOL cz_pick(int arg, int *res)
 	int X, Y;
 	if (g_czMouse.on && g_czMouse.gx == mx && g_czMouse.gy == my) X = g_czMouse.x, Y = g_czMouse.y;
 	else X = 2 * (mx + g_extra) + 1, Y = 2 * my - 24 + 1;
+	if (g_czOut == CZ_MIDDLE) X = cz_src3(X, v.w) / 3, Y = cz_src3(Y - 24, v.h) / 3 + 24;   // (its place in the zoomed-out picture)
 	int sv[8] = { MAP_COLUMNS, MAP_FIRST_X, MAP_FIRST_COL, *(int *)0x005651b8, *(int *)0x00553244, *(int *)0x0056d67c, mx, my };
 	MAP_COLUMNS = v.nc; MAP_FIRST_X = v.fx; MAP_FIRST_COL = v.fc; *(int *)0x005651b8 = v.fr; *(int *)0x00553244 = v.fy;
 	*(int *)0x0056d67c = v.nr; *(int *)0x004e65fc = X; *(int *)0x004e65f4 = Y;

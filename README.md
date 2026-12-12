@@ -119,7 +119,8 @@ Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/re
 - **The Town Center follows the season**: spring green, autumn gold and winter snow, with new idle
   peasants, community art by AllYourBases and CaptainRoberts. F10 → Display → Seasonal Town
   Center; Off shows the original.
-- **The mouse wheel zooms**: on the county map it shows the map twice as wide and tall, and in a
+- **The mouse wheel zooms**: on the county map it shows the map twice as wide and tall (one notch
+  stops half way), and in a
   zoomed-out battle it zooms in round the cursor, up to the normal size (or 4x).
 - **Battles:** a formation next to stakes, a wall, the gate or the moat holds its line; archers don't
   chase after a fight, and behind stakes they stay put; only knights and macemen go a long way round in
@@ -498,6 +499,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
 | Display | County map zoom-out | On, Off | On | `CountyZoom` |
+| (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
 | Display | Seasonal Town Center | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |
