@@ -216,19 +216,20 @@ TEST(battle_save_written_once_when_on)
 	t_saves_done();
 }
 
-// On F10's Experimental tab, after the 2.5D rows: a sixth F10 tab doesn't fit the scroll (five fill it), and the
-// menu bar's HD list has a line for each of the five.
+// On F10's Experimental tab, after the 2.5D rows and County looks. F10 shows seven tabs (on two lines): the patch's
+// four, Experimental, Alerts and County map; the menu bar's HD list keeps a line for each of the four, then Battles.
 TEST(saves_rows_are_on_f10s_experimental_tab)
 {
 	BOOL mods = g_menuMods, battle = g_menuBattle;
 	g_menuMods = g_menuBattle = FALSE;
-	CHECK_EQ(MENU_TABS, 17);
-	CHECK_EQ(menu_tabs_shown(), HD_LINES);
+	CHECK_EQ(MENU_TABS, 19);
+	CHECK_EQ(menu_tabs_shown(), 7);
 	CHECK(menu_tab_shown(TAB_DEBUG));
-	CHECK_EQ(menu_tab_count(TAB_DEBUG), 4);
+	CHECK_EQ(menu_tab_count(TAB_DEBUG), 5);
 	CHECK_EQ(kMenuTabItems[TAB_DEBUG][0], M_DBG_25D);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][2], M_QSAVE);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][3], M_BSAVE);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][2], M_CLOOKS);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][3], M_QSAVE);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][4], M_BSAVE);
 	CHECK(!strcmp(kMenuLabel[M_QSAVE], "Quicksave keys"));
 	CHECK(!strcmp(kMenuLabel[M_BSAVE], "Save before battles"));
 	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
