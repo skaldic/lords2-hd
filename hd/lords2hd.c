@@ -202,6 +202,7 @@ static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing ov
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
+static BOOL g_tcOnTop = TRUE; // [Display] TownPeasantsOnTop: the Town Center's peasants stay in front of its animations (h_tc_tick)
 static BOOL g_softShadows;    // [Display] SoftShadows: battle troops' shadows darken the ground instead of being black (shade_px)
 static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers this season (to test seasonal art in custom battles)
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
@@ -300,6 +301,7 @@ static void read_settings(void)
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
 	g_seasons = GetPrivateProfileIntA("Display", "Seasons", 1, g_iniPath) != 0;
+	g_tcOnTop = GetPrivateProfileIntA("Display", "TownPeasantsOnTop", 1, g_iniPath) != 0;
 	g_softShadows = GetPrivateProfileIntA("Display", "SoftShadows", 0, g_iniPath) != 0;
 	g_testSeason = max(0, min(4, (int)GetPrivateProfileIntA("Debug", "TestSeason", 0, g_iniPath)));
 	g_perfLogOn = GetPrivateProfileIntA("Debug", "PerfLog", 0, g_iniPath) != 0;
@@ -2820,6 +2822,10 @@ static void gp_forget(const BYTE *data)
 
 static void fs_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
 static void tl_record(const void *set, const char *name, const BYTE *idx, int x, int y, int w, int h);
+// While a Town Center peasant is drawn again over an animation (tc_peasants_redraw): only the part inside
+// that animation's rectangle (game coordinates) counts, as only that part stays in the frame.
+static BOOL g_tcClipOn;
+static RECT g_tcClip;
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -2863,8 +2869,9 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		}
 		if (!live && !target) {
 			// Often the screen's palette is not even chosen yet (the castle screen loads it after
-			// drawing): tried again when the game next sets a palette (sprites_retry_late).
-			if (g_lateN < MAX_LATE) g_late[g_lateN++] = (late_stamp){ buf, index, x, y };
+			// drawing): tried again when the game next sets a palette (sprites_retry_late). (Not a
+			// peasant drawn again in part: its first drawing waits there already, whole.)
+			if (g_lateN < MAX_LATE && !g_tcClipOn) g_late[g_lateN++] = (late_stamp){ buf, index, x, y };
 			return;
 		}
 		toPal = !live;
@@ -2945,6 +2952,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 			BYTE v = idx[r * w + c];
 			int fx = x + g_back->org + c;
 			if (!v || fx < 0 || fx >= g_back->w || row[fx] != v) continue;
+			if (g_tcClipOn && (x + c < g_tcClip.left || x + c >= g_tcClip.right || fy < g_tcClip.top || fy >= g_tcClip.bottom)) continue;
 			const DWORD *h0 = hd + (2 * r) * (2 * w) + 2 * c, *h1 = h0 + 2 * w;
 			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
 			o0[0] = h0[0]; o0[1] = h0[1];
@@ -13859,16 +13867,139 @@ static void __cdecl h_cell_special2(int mode)
 // already been moved past any clipped part (DAT_0058fd50 columns, DAT_0058feac rows).
 typedef int (__cdecl *blit_t)(const BYTE *);
 static blit_t o_blit[8]; // 6 and 7: the panels' solid 16x16 and 24x24 tiles
+static void tc_note_blit(int x, int y, int w, int h);
+static BOOL g_tcRec; // h_tc_tick: the Town Center's animations are being drawn (tc_note_blit)
+// A blit's sharp letters go: the block it covers, or only the part of it inside g_tcClip.
+static void blit_text_clear(void)
+{
+	int x = BLOCK_X, y = BLOCK_Y, w = *(short *)0x005c9258, h = *(short *)0x005aeb70;
+	if (g_tcClipOn) {
+		int x0 = max(x, (int)g_tcClip.left), y0 = max(y, (int)g_tcClip.top);
+		int x1 = min(x + w, (int)g_tcClip.right), y1 = min(y + h, (int)g_tcClip.bottom);
+		if (x1 <= x0 || y1 <= y0) return;
+		x = x0; y = y0; w = x1 - x0; h = y1 - y0;
+	}
+	text_clear(x, y, w, h);
+}
 #define SPRITE_STAMP(i) \
 	static int __cdecl h_blit##i(const BYTE *buf) { \
 		int x = BLOCK_X - *(int *)0x0058fd50, y = BLOCK_Y - *(int *)0x0058feac, frame = TILE_FRAME; \
-		if (!g_czPass) text_clear(BLOCK_X, BLOCK_Y, *(short *)0x005c9258, *(short *)0x005aeb70); \
+		if (!g_czPass) blit_text_clear(); \
+		if (g_tcRec) tc_note_blit(x, y, *(short *)0x005c9258, *(short *)0x005aeb70); \
 		int r = o_blit[i](buf); \
 		stamp_sprite(buf, frame, x, y); \
 		return r; \
 	}
 SPRITE_STAMP(0) SPRITE_STAMP(1) SPRITE_STAMP(2) SPRITE_STAMP(3) SPRITE_STAMP(4) SPRITE_STAMP(5)
 SPRITE_STAMP(6) SPRITE_STAMP(7)
+
+// Town Center peasants in front of its animations. Each tick of the Town Center (screen 2) FUN_00412421
+// draws the next frame of each of its animations - the iron mine (villani1), the woodcutters, the quarry,
+// the smithy, the tent, the forge (villani2) - as solid rectangles with the ground painted in. The peasants
+// (misc_cty, FUN_00412666) are only drawn when the whole picture is: when the Town Center opens and when
+// peasants are moved. So a peasant standing partly in such a rectangle lost that part along a straight line
+// - the mine's carriers their heads and sacks - in the original game as well (patch art or not).
+// [Display] TownPeasantsOnTop=1 (the default): after each tick, every peasant that reaches into a rectangle
+// just drawn is drawn again, in the game's order and through its own sprite routine (so the HD layer follows
+// the 1x frame), and only inside that rectangle: outside it the frame is put back as it was. 0: the original.
+// The peasants: 8 jobs (groups) of 25 places. Job g's corner is at the ints 0x4d85a8 + 8g (x) and 0x4d85ac + 8g
+// (y), place s's offset the bytes 0x4d85e8 + 2s (x) and 0x4d85e9 + 2s (y); 0x5540a0 + 25g + s holds the frame
+// + 1 (0: nobody there), one frame further where the job is the one selected (byte 0x53e9a0 - 1) and the place
+// is marked (0x553040 + s). The picture's top is at 0x57c908, its left at 64.
+#define TC_GROUPS 8
+#define TC_PLACES 25
+#define TC_MAX_ANIM 16
+#define TC_MAX_SPR 128                 // the largest peasant frame put back (misc_cty's are about 20 x 30)
+static RECT g_tcAnim[TC_MAX_ANIM];     // the rectangles drawn in this tick (game coordinates)
+static int g_tcAnimN;
+typedef void (__cdecl *tc_sprite_t)(int, int, int, int);
+static tc_sprite_t g_tcSprite = (tc_sprite_t)0x0040a21a; // the game's write_sprite (tests: a stand-in)
+static void tc_note_blit(int x, int y, int w, int h)
+{
+	if (g_tcAnimN < TC_MAX_ANIM && w > 0 && h > 0) g_tcAnim[g_tcAnimN++] = (RECT){ x, y, x + w, y + h };
+}
+// Place s of job g: where its peasant is drawn and with which frame; FALSE if nobody stands there.
+static BOOL tc_peasant_at(int g, int s, int *x, int *y, int *frame)
+{
+	BYTE v = ((const BYTE *)0x005540a0)[g * TC_PLACES + s];
+	if (!v) return FALSE;
+	BOOL marked = *(const BYTE *)0x0053e9a0 == g + 1 && ((const BYTE *)0x00553040)[s];
+	*frame = v - 1 + (marked ? 1 : 0);
+	*x = ((const int *)0x004d85a8)[g * 2] + 0x40 + ((const BYTE *)0x004d85e8)[s * 2] - 2;
+	*y = ((const int *)0x004d85ac)[g * 2] + *(const int *)0x0057c908 + ((const BYTE *)0x004d85e9)[s * 2] - 0x18;
+	return TRUE;
+}
+// A frame's size in a game sprite file (16-byte records from byte 8: width, height, data offset), or FALSE
+// where write_sprite would stop the game with an error.
+static BOOL tc_frame_size(const BYTE *buf, int frame, int *w, int *h)
+{
+	if (!buf || frame < 0) return FALSE;
+	const short *rec = (const short *)(buf + 8 + frame * 16);
+	int off = *(const int *)(rec + 2);
+	*w = rec[0]; *h = rec[1];
+	return *w > 0 && *h > 0 && off >= 1 && off < 0x4baf1;
+}
+// Peasant frame `frame` drawn again at x, y, only inside `clip`; the rest of its block put back.
+static void tc_draw_clipped(const BYTE *buf, int frame, int x, int y, int w, int h, const RECT *clip)
+{
+	static BYTE keep[TC_MAX_SPR * TC_MAX_SPR];
+	if (w > TC_MAX_SPR || h > TC_MAX_SPR) return;
+	for (int r = 0; r < h; r++) {
+		int fy = y + r;
+		if (fy < 0 || fy >= g_back->h) continue;
+		for (int c = 0; c < w; c++) {
+			int fx = x + c + g_back->org;
+			if (fx >= 0 && fx < g_back->w) keep[r * w + c] = g_back->bits[fy * g_back->pitch + fx];
+		}
+	}
+	g_tcClip = *clip;
+	g_tcClipOn = TRUE;
+	g_tcSprite((int)(INT_PTR)buf, frame, x, y);
+	g_tcClipOn = FALSE;
+	for (int r = 0; r < h; r++) {
+		int fy = y + r;
+		if (fy < 0 || fy >= g_back->h) continue;
+		BOOL rowIn = fy >= clip->top && fy < clip->bottom;
+		for (int c = 0; c < w; c++) {
+			int fx = x + c + g_back->org;
+			if (fx < 0 || fx >= g_back->w || (rowIn && x + c >= clip->left && x + c < clip->right)) continue;
+			g_back->bits[fy * g_back->pitch + fx] = keep[r * w + c];
+		}
+	}
+}
+// After a tick: the peasants over the rectangles it drew, drawn again. Returns how many draws.
+static int tc_peasants_redraw(void)
+{
+	const BYTE *buf = *(const BYTE **)0x005530c8;
+	if (!buf || !g_back || !g_back->bits) return 0;
+	int bx = BLOCK_X, by = BLOCK_Y, bf = TILE_FRAME; // (write_sprite's globals as the tick left them)
+	short bw = *(short *)0x005c9258, bh = *(short *)0x005aeb70;
+	int n = 0;
+	for (int a = 0; a < g_tcAnimN; a++)
+		for (int g = 0; g < TC_GROUPS; g++)
+			for (int s = 0; s < TC_PLACES; s++) {
+				int x, y, f, w, h;
+				if (!tc_peasant_at(g, s, &x, &y, &f) || !tc_frame_size(buf, f, &w, &h)) continue;
+				RECT p = { x, y, x + w, y + h }, in;
+				if (!IntersectRect(&in, &p, &g_tcAnim[a])) continue;
+				tc_draw_clipped(buf, f, x, y, w, h, &in);
+				n++;
+			}
+	BLOCK_X = bx; BLOCK_Y = by; TILE_FRAME = bf;
+	*(short *)0x005c9258 = bw; *(short *)0x005aeb70 = bh;
+	return n;
+}
+typedef void (__cdecl *tc_tick_t)(void);
+static tc_tick_t o_tc_tick;
+static void __cdecl h_tc_tick(void)
+{
+	if (!g_tcOnTop) { o_tc_tick(); return; }
+	g_tcAnimN = 0;
+	g_tcRec = TRUE;
+	o_tc_tick();
+	g_tcRec = FALSE;
+	tc_peasants_redraw();
+}
 
 // Overhang: trees, mountains, buildings and sheep are extra data after a tile's diamond, drawn
 // upwards by FUN_00406673. Their art, tools\build_overhang.ps1, is a tall picture 36 rows above the
@@ -23476,6 +23607,7 @@ static void install(void)
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
+	hook_code((BYTE *)0x00412421, kBlitPrologue, 6, h_tc_tick, &o_tc_tick); // the Town Center's animations: its peasants in front (TownPeasantsOnTop)
 	static const BYTE kMenuHitPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
 	hook_code((BYTE *)0x0040e099, kMenuHitPrologue, 6, h_menu_hit, &o_menu_hit);
 	hook_code((BYTE *)0x00477249, kBlitPrologue, 6, h_tip_clamp, &o_tip_clamp);

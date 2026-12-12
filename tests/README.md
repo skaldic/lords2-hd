@@ -63,6 +63,7 @@ Set `L2HD_TOOLS` to the tools folder if llvm-mingw is not on PATH (as for `hd\bu
 | `t_qty.c` | the quantity boxes and Shift/Ctrl clicks: typed numbers reached by the game's own arrows (its limits, one multiplayer message to every player for taxes and a custom battle's troops, none for siege engines), where each box sits on its number, the text-box keys, mouse, clipboard and undo, drawing on the picture shown, hidden under the settings panel |
 | `t_hooks.c` | `install()` on a real Lords2.exe: every hook goes in (4:3 and widescreen); no NULL trampoline called |
 | `t_morefigures.c` | more figures in large battles (`MoreFigures`, off as shipped): the men per figure just below and above each limit, the exact count against the game's own group loop over made-up armies, mixed types, small armies, hired men, engines, garrisons, the 12 starting places; the damage tiers, the engines' men and the strength bar; nothing in multiplayer or switched off; a loaded battle; its hooks |
+| `t_town.c` | the Town Center's peasants in front of its animations (`TownPeasantsOnTop`): their places read from the game's tables, drawn again only inside the rectangle an animation just drew (the frame and the HD layer), in the game's order, nothing else touched, off as the original |
 | `t_battlespeed.c` | the battle speed keys: the steps run at 0.5x, 1x, 2x and 3x, off in multiplayer and outside battles, the keys and their typed character, back to 1x after a battle, the note and its drawing, the test driver's keys, the setting |
 
 ## How it works
