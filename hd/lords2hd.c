@@ -231,6 +231,10 @@ static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing ov
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
+// The AI map art off (HDTiles=0) with the shore waves or the seasons on, at the start: of the map's tiles only the county's
+// ground (base1*) is loaded, for where the coast's foam goes, and the map keeps its original pixels under the foam
+// (tile_overlay); of the HD sprites only the Town Center's seasonal art (sprite_set_bind). A restart applies a change.
+static BOOL g_artLite;
 static BOOL g_tcOnTop = TRUE; // [Display] TownPeasantsOnTop: the Town Center's peasants stay in front of its animations (h_tc_tick)
 static int g_countyLooks;     // [Experimental] CountyLooks: 0 off, 1 light, 2 medium: ruined and thriving counties look it on the county map (cl_update)
 static BOOL g_clNoWide;       // no widened map redraw hook (Wide=0): county looks stay off, whatever the setting (set after install_wide)
@@ -342,6 +346,7 @@ static void read_settings(void)
 	g_coHover = GetPrivateProfileIntA("Display", "CountyHover", 0, g_iniPath) != 0;
 	g_coKeys = GetPrivateProfileIntA("Display", "CountyLedger", 0, g_iniPath) != 0;
 	g_seasons = GetPrivateProfileIntA("Display", "Seasons", 1, g_iniPath) != 0;
+	g_artLite = !g_hdTiles && (g_shoreWaves || g_seasons);
 	g_tcOnTop = GetPrivateProfileIntA("Display", "TownPeasantsOnTop", 1, g_iniPath) != 0;
 	g_countyLooks = max(0, min(2, (int)GetPrivateProfileIntA("Experimental", "CountyLooks", 0, g_iniPath)));
 	g_softShadows = GetPrivateProfileIntA("Display", "SoftShadows", 0, g_iniPath) != 0;
@@ -2103,7 +2108,7 @@ static void tiles_forget_buffer(const void *buffer)
 static void cl_forget(void);
 static void tiles_loaded(const char *name, void *buffer, int size)
 {
-	if (!g_hdTiles || !buffer || size < 8) return;
+	if ((!g_hdTiles && !g_artLite) || !buffer || size < 8) return;
 	char base[32], path[MAX_PATH];
 	lstrcpynA(base, name, sizeof base);
 	char *dot = strrchr(base, '.');
@@ -2112,6 +2117,7 @@ static void tiles_loaded(const char *name, void *buffer, int size)
 	g_layerGen++; // this buffer's art changes (a battle's ground replaces the county's, and back)
 	// Whatever set this buffer held before, it holds this file now.
 	for (int i = 0; i < MAX_TILE_SETS; i++) if (g_tileSets[i].buf == buffer) g_tileSets[i].buf = NULL;
+	if (!g_hdTiles && strncmp(base, "base1", 5)) return; // (g_artLite: the county's ground only, for the waves)
 	// Read before: it only moves to the new buffer.
 	int slot = -1;
 	for (int i = 0; i < MAX_TILE_SETS && slot < 0; i++) if (g_tileSets[i].px && !strcmp(g_tileSets[i].name, base)) slot = i;
@@ -3041,7 +3047,7 @@ static DWORD g_bindGen;
 static void sprite_set_bind(const char *name, int frame, const void *buffer)
 {
 	g_bindGen++;
-	if (!g_hdTiles) return;
+	if (!g_hdTiles && (!g_artLite || frame >= 0)) return;
 	char key[40], base[32], file[48], path[MAX_PATH];
 	lstrcpynA(base, name, sizeof base);
 	char *dot = strrchr(base, '.');
@@ -3064,6 +3070,12 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 	if (g_darkTown && lstrcmpA(file, base)) {
 		snprintf(path, sizeof path, "%s\\lords2hd\\sprites\\%s_dark.bin", g_gameDir, file);
 		if (aexists(path)) lstrcatA(file, "_dark");
+	}
+	// The AI map art off (g_artLite): only the Town Center's seasonal art (its picture, animations and roofs, its
+	// side-panel icon, misc_cty's peasants); the buffer's earlier set is let go, as below.
+	if (!g_hdTiles && (!lstrcmpA(file, base) || (strncmp(base, "vill", 4) && strncmp(base, "iconvill", 8) && strcmp(base, "misc_cty")))) {
+		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == buffer) g_spriteSets[i].buf = NULL;
+		return;
 	}
 	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
@@ -3761,7 +3773,7 @@ static mini_paint_t o_mini_paint;
 static void __cdecl h_mini_paint(unsigned player, int x, int y, int mode)
 {
 	o_mini_paint(player, x, y, mode);
-	if (!g_sprLayer || !g_back || !g_layer) return; // g_layer: g_tilePal is loaded
+	if (!g_sprLayer || !g_back || !g_layer || !g_hdTiles) return; // g_layer: g_tilePal is loaded (and not only for g_artLite)
 	if (!g_miniHD) { mini_forget(x, y); return; }
 	g_layerGen++;
 	// The map's own palette, not the screen's: coming back from another screen the screen is still
@@ -4919,8 +4931,8 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	DWORD waveT = GetTickCount();
 	g_waveActive = FALSE;
 	wave_tables();
-	if (!g_layer || !g_hdTiles || (!county_map_on() && !overview) || (zoom != 0 && !overview)) return;
-	BOOL looks = g_countyLooks && !g_clNoWide && zoom == 0 && sw <= MAX_W;   // county looks: smoke, fire light, sprites' colour
+	if (!g_layer || (!g_hdTiles && !g_artLite) || (!county_map_on() && !overview) || (zoom != 0 && !overview)) return;
+	BOOL looks = g_countyLooks && g_hdTiles && !g_clNoWide && zoom == 0 && sw <= MAX_W;   // county looks: smoke, fire light, sprites' colour
 	int mapR = sw - (GAME_W - 0x1de);                          // (the map's right edge: the side panel is the last 162 columns)
 	BYTE ok[256];
 	for (int i = 0; i < 256; i++)
@@ -4958,8 +4970,10 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 				o1[2 * x] = g1[2 * x]; o1[2 * x + 1] = g1[2 * x + 1];
 			}
 			else if (va[x] && fr[x] == sh[x]) {
-				o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
-				o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
+				if (g_hdTiles) { // (g_artLite: the original ground stays, under the foam)
+					o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
+					o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
+				}
 				if (mk && x < mapR) mk[x] = 1;
 				if (g_shoreWaves && zoom == 0 && g_waveD) {
 					int X = 2 * (x + sx), Y = 2 * y;
@@ -6171,7 +6185,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_SCREENS: snprintf(v, n, "%s", g_showScreens ? "On" : "Off"); *restart = g_showScreens && !g_hdScreens; break;
 	case M_TILES: snprintf(v, n, "%s", g_showTiles ? "On" : "Off"); *restart = g_showTiles && !g_hdTiles; break;
 	case M_TEXT: snprintf(v, n, "%s", g_hdText ? "On" : "Off"); break;
-	case M_WAVES: snprintf(v, n, "%s", g_shoreWaves ? "On" : "Off"); break;
+	case M_WAVES: snprintf(v, n, "%s", g_shoreWaves ? "On" : "Off"); *restart = g_shoreWaves && !g_hdTiles && !g_artLite; break; // (the AI map art off: the ground is loaded at the start for the foam)
 	case M_LIMIT: snprintf(v, n, "%s", g_frameLimit ? "120 a second" : "Off (as the original)"); break;
 	case M_TUTORIAL: snprintf(v, n, "%s", !*(int *)0x0053f24c ? "Off" : g_tutorialOnce ? "Once" : "Every time"); break; // Off: the game's own option (0x53f24c)
 	case M_WASD: snprintf(v, n, "%s", g_wasdOn ? "On" : "Off"); break;
@@ -6208,7 +6222,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_CO_VIEW: snprintf(v, n, "%s", kCoViewName[g_coView]); break;
 	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
 	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
-	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); break;
+	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
 		int f = i - M_BF_PATH;
@@ -10578,8 +10592,8 @@ static BOOL present(void)
 		double ct = perf_now(); // Timing=1: each step's share (compose_log)
 		double_frame(sw); ct_add(0, &ct);
 		if (sw == GAME_W && g_showScreens) hd_overlay(pal);
-		if (g_showTiles) screen_sprites(pal, sx, sw); ct_add(1, &ct);
-		if (g_showTiles) tile_overlay(pal, sx, sw); ct_add(2, &ct);
+		if (g_showTiles || g_artLite) screen_sprites(pal, sx, sw); ct_add(1, &ct);   // (g_artLite: only what it loaded)
+		if (g_showTiles || g_artLite) tile_overlay(pal, sx, sw); ct_add(2, &ct);
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
