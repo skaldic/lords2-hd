@@ -285,7 +285,7 @@ static int t_panel(int i)
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
-	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks;
 	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;
 	case M_AL_FOOD: return g_alFood;     case M_AL_TIPFIX: return g_alTipFix; case M_AL_PAUSE: return g_alPause;
 	case M_CO_VIEW: return g_coView;      case M_CO_HOVER: return g_coHover;    case M_CO_KEYS: return g_coKeys;
@@ -320,7 +320,7 @@ TEST(f10_changes_are_saved_and_read_back)
 {
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? 7 :
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? 7 :
 			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
@@ -386,7 +386,7 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_DBG_HG ? "Experimental" : it >= M_CO_VIEW && it <= M_CO_KEYS ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : it >= M_CO_VIEW && it <= M_CO_KEYS ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
 		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)

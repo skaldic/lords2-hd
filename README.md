@@ -566,6 +566,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
+| Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
 | Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
@@ -578,9 +579,15 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
 
-The Experimental tab's 2.5D rows are work in progress, from the next battle, in field battles only (sieges later). The 2.5D
+The Experimental tab holds work in progress; the battle ones work from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
-damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top.
+damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
+(the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
+neglected fields, the whole county darker and greyer, and smoke over a smouldering scar (Medium); struggling ones have
+dusty, weedy fields, and happy ones richer crops. Any county another lord's army stands in (yours included, in someone
+else's county) burns: the game's own fire on its town and a field (and a scar, Medium), their light on the land around
+and smoke rising, the county darker still. Only your own counties' happiness counts, so nothing hidden shows. Drawing
+only; the ground, colour, light and smoke need the AI map art, and the zoomed-out county map shows none of it; it needs the widescreen map (`Wide=1`).
 
 **Saves** (F10, Experimental tab; single player, both off by default). **Quicksave keys**: on the county map in your turn, F6 saves
 the game and F7 pressed twice (within 3 seconds) loads that save (the game's own F6 and F7 work only in its

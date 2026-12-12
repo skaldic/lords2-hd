@@ -91,6 +91,7 @@ static void t_reset(void)
 #include "t_campaign.c"
 #include "t_saves.c"      /* (after t_battle.c: its stand-in for dplayx's rules) */
 #include "t_alerts.c"
+#include "t_countylooks.c"
 #include "t_settings.c"
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
