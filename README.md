@@ -4,11 +4,51 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.9.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/latest/download/lords2hd-1.9.0.mp4) ·
+Current version: **1.10.0** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.9.0](https://github.com/skaldic/lords2-hd/releases/download/v1.9.0/lords2hd-1.9.0.mp4) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
 ![The armoury, widened](https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg)
+
+## New in 1.10.0
+
+- **Campaign alerts** (F10 → Alerts, all off by default): "Go there" on a county's letter, a history of
+  this session's letters and warnings (H), a warning when another lord's army reaches your borders, a
+  warning for counties whose food lasts a season or less, and the computer's moves wait while such a
+  warning is unread.
+- **County map views** (F10 → County map, all off by default): your counties tinted by happiness, food,
+  people or garrison; their figures when you point at one; a ledger of your counties (L). A **middle
+  zoom**: the wheel stops half way before zooming right out.
+- **Hold position:** H holds the selected groups (H again lets them go): they fight only an enemy right
+  beside them, and their archers don't step back.
+- **Seasons on the battlefield:** spring, summer and autumn details on the field (with `Seasons` on, the
+  default).
+- **Retreat, Surrender and Autocalc in the middle of a battle** (off by default; a battle rule): they
+  keep what the battle did so far, and Surrender hands the castle over.
+- **Quicksave** (F6, F7 twice to load) and **a save at each battle's start**, both off by default.
+- **Difficulty explained:** on the new game's screen, the Difficulty list says what each level changes.
+  The **result scroll** stays 6 seconds after its video, unless you click.
+- **Enemy sieges need:** a too-weak computer army now gathers with others instead of standing still.
+- **Mods:** a `mods\` folder overrides the game's files and the HD art, in a load order; campaign maps
+  from `.l2map` files fill the empty map slots. **Jen With a B's Mod Manager** is rewritten into the
+  patch. See [Mods](#mods).
+- **Look:** the county map's tiles rebuilt with their real neighbours (no more seam lines on the coast);
+  the side panel in HD with new art; new Town Center art for every season, with the peasants in front of
+  the buildings; **County looks** (F10 → Experimental, off by default): ruined counties look it, happy
+  ones have richer crops, your pillaged unhappy counties burn.
+- **New advisor lines** by Von Djangos: "Victory!", mutinous troops and starving troops.
+- **Fixes:** stuck armies no longer stop halfway into a square (by ldnunes); after loading a save the
+  computer's armies, mobs, merchants and carts move again at once; a won battle plays its fanfare;
+  Escape before the main menu skips the videos instead of quitting; the Town Center's selection box no
+  longer leaves lines on the map; with Mandatory ASLR forced on, the game starts unpatched instead of
+  crashing; and more screen and sound fixes.
+- **1.9.0 and 1.10.0 players can play together**, with the original rules; see [Multiplayer](#multiplayer).
+
+### Known issues in 1.10.0
+
+- The seasonal Town Center has no pavilion at the bottom right.
+- The rebuilt county map tiles cover the campaign map; tiles only used on other maps keep 1.9.0's look.
+- The battlefield still judders a little while it scrolls.
 
 ## New in 1.9.0
 
@@ -355,14 +395,19 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   must reach the host's TCP port 47700 (same network, a port forward, or a VPN such as ZeroTier,
   Tailscale or Radmin) and type the host's address. GameRanger works as before.
 - The game keeps running when you switch windows, so nobody waits for you.
-- **Game fixes:** the host decides. Its campaign fixes (food ration, wheat, castle cap, siege garrison)
-  run when every player has the same version of the patch; otherwise everyone plays the original rules.
+- **Game fixes:** the host decides. Its campaign fixes (food ration, wheat, castle cap, siege garrison,
+  and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
+  version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
 - **Battle controls:** each player plays their own, Classic or Modern, unless the host sets
   `HostBattleControls=Classic` or `Modern` in `lords2hd.ini` `[Game]`: then everyone plays that one.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.9.0 and 1.10.0 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.0. 1.10.0's
+  other new rules (hold position, Retreat in the middle of a battle, the alerts' pause) stay off in
+  multiplayer.
 - **1.8.0 and 1.9.0 players can play together**, with Modern and the host's fixes as before: 1.9.0's
   new rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in
   multiplayer.
@@ -440,7 +485,7 @@ read from mods yet.
 
 ## Install
 
-Download `Lords2-HD-1.9.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.0-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -457,7 +502,7 @@ From 1.8.0 on, a new version also adds its new settings to your `lords2hd.ini` t
 starts, and changes nothing else in it. `lords2hd.log` lists what it added. For the defaults again,
 delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.9.0.zip` holds the same files: unzip it into the game's folder,
+Rather unzip by hand? `Lords2-HD-1.10.0.zip` holds the same files: unzip it into the game's folder,
 replacing the old files. Up to 1.7.0 the zip has a `lords2hd.ini` too, which replaces your settings:
 leave that file out to keep them. From 1.8.0 on, the zip has none, so unzipping keeps your settings.
 
