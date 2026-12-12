@@ -98,6 +98,7 @@ foreach ($step in $Steps) {
         'edge'   { Post 7 ([int]$arg) 0 }   # mouse held at screen edges: 1 left, 2 right, 4 top, 8 bottom, 0 off
         'char'   { foreach ($c in $arg.ToCharArray()) { Post 28 ([int][char]$c) 0; Start-Sleep -Milliseconds 40 } }   # typed characters (WM_CHAR), as the game reads H and V
         'mods'   { Post 29 ([int]$arg) 0; Start-Sleep -Milliseconds 40 }   # hold modifiers until the next mods: 1 Shift, 2 Ctrl, 3 both, 0 let go
+        'alert'  { $p = @($arg -split ',') + @(0, 0, 0); Post 58 ([int]$p[0] -bor ([int]$p[3] -shl 8)) ([int]$p[1] -bor ([long][int]$p[2] -shl 16)) }   # testing (alerts): alert:<cmd>,<message>,<county>,<kind>: 1 post a letter, 2 look for enemy armies and food now, 3 G, 4 H, 5 log, 6 crossed into county <message>, 7 arm the invasion tip
         'gamespeed' { Post 31 ([int]$arg) 0 }   # testing: the game speed slider's value (10-100, the game's default 90)
         'key'    {
             if ($keys.ContainsKey($arg)) { Post 4 $keys[$arg] 0 }

@@ -170,6 +170,21 @@ static BOOL g_armyPanel; // [Display] ArmyPanel: the selected army's scroll (arm
 static BOOL g_resounded; // [Display] Resounded: the restored voices (Lords2Resounded) instead of the game's (h_mmioOpenA)
 static BOOL g_cycleOn;   // [Display] CycleKeys: , and . cycle counties and armies (cycle_key)
 static BOOL g_qtyOn = TRUE;   // [Display] QuantityKeys: typed numbers and Shift/Ctrl clicks on the game's quantity arrows (qty_key)
+// Campaign alerts ([Game] AlertGoTo, AlertHistory, AlertEnemy, AlertFood, AlertPause, InvasionTipFix; all off by
+// default): "go there" on the game's letters, a message history, two new warnings, the lost invasion tip (B101) and an
+// optional auto-pause. The code is with the alerts_* functions, after cycle_key.
+static BOOL g_alGoTo, g_alHist, g_alEnemy, g_alFood, g_alPause, g_alTipFix;
+static void alerts_frame(void);                      // after each game frame (h_game_frame)
+static BOOL alerts_hold_steps(void);                 // auto-pause: no logic steps (h_logic_steps)
+static BOOL alerts_key(UINT msg, WPARAM vk);         // G, H, Esc and their characters (window_proc)
+static BOOL alerts_mouse(UINT msg, int gx, int gy);  // clicks on the label, the banner, the history (game coordinates)
+static void alerts_letter_drawn(void);               // the "go there" label on the letter just drawn (draw_msg)
+static int alerts_overlay(void);                     // what the presenter draws: 0 nothing, 1 the banner, 2 the history
+static void alerts_overlay_draw(HDC dc, int vw, int vh);
+static LRESULT alerts_remote(WPARAM wp, LPARAM lp);  // testing (remote message 58)
+static BOOL g_menuHist;                              // the F10 scroll shows the message history (H) instead of settings
+static void al_hist_draw(int x0, int y0, int w, int h);   // its lines on the scroll (menu_scroll_draw)
+static BOOL al_hist_click(int gx, int gy);           // a click on it: TRUE when on the scroll (menu_click)
 static void qty_fields_draw(DWORD *px, int pw, int dx);
 static BOOL qty_key(int vk, BOOL shift, BOOL ctrl);
 static BOOL qty_blink_due(DWORD now);
@@ -272,6 +287,12 @@ static void read_settings(void)
 	g_wasdOn = GetPrivateProfileIntA("Display", "WASD", 1, g_iniPath) != 0;
 	g_letters = GetPrivateProfileIntA("Display", "Letters", 1, g_iniPath) != 0;
 	g_cycleOn = GetPrivateProfileIntA("Display", "CycleKeys", 1, g_iniPath) != 0;
+	g_alGoTo = GetPrivateProfileIntA("Game", "AlertGoTo", 0, g_iniPath) != 0;
+	g_alHist = GetPrivateProfileIntA("Game", "AlertHistory", 0, g_iniPath) != 0;
+	g_alEnemy = GetPrivateProfileIntA("Game", "AlertEnemy", 0, g_iniPath) != 0;
+	g_alFood = GetPrivateProfileIntA("Game", "AlertFood", 0, g_iniPath) != 0;
+	g_alPause = GetPrivateProfileIntA("Game", "AlertPause", 0, g_iniPath) != 0;
+	g_alTipFix = GetPrivateProfileIntA("Game", "InvasionTipFix", 0, g_iniPath) != 0;
 	g_qtyOn = GetPrivateProfileIntA("Display", "QuantityKeys", 1, g_iniPath) != 0;
 	g_arrowsOn = GetPrivateProfileIntA("Display", "ArrowKeys", 1, g_iniPath) != 0;
 	g_armyPanel = GetPrivateProfileIntA("Display", "ArmyPanel", 1, g_iniPath) != 0;
@@ -4556,7 +4577,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 17
+#define MENU_TABS 18
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -5225,7 +5246,8 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG,
+	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
@@ -5255,7 +5277,8 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 13
 #define TAB_COSTS 14
 #define TAB_FIXES 15
-#define TAB_DEBUG 16   // F10's last tab, Experimental: the 2.5D battlefield (work in progress) and the saves (save_*), after the Mods panel's in the list. (No sixth F10 tab: five fill the scroll.)
+#define TAB_DEBUG 16   // F10's Experimental tab: the 2.5D battlefield (work in progress) and the saves (save_*), after the Mods panel's in the list
+#define TAB_ALERTS 17  // F10's campaign alerts (alerts_*), after Experimental in the list
 static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
 static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
 static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
@@ -5267,7 +5290,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords of the Realm II HD"; }
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -5286,6 +5309,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
 	{ M_DBG_25D, M_DBG_HG, M_QSAVE, M_BSAVE, -1 },
+	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -5368,11 +5392,27 @@ static BOOL controls_tab_on(void);   // (below, by the Modern controls)
 static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0 : tab < TAB_BATTLES || tab == TAB_DEBUG;
+	return g_menuMods ? tab >= MODS_TAB0 && tab != TAB_DEBUG && tab != TAB_ALERTS : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
+		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
+// Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
+// wider line is as narrow as it can be (on a tie, the fewer on the first).
+static int menu_tab_split(const int *w, int m, int gap)
+{
+	int best = m, bestW = 0x7fffffff;
+	for (int s = 1; s < m; s++) {
+		int a = (s - 1) * gap, b = (m - s - 1) * gap;
+		for (int i = 0; i < m; i++) { if (i < s) a += w[i]; else b += w[i]; }
+		if (max(a, b) < bestW) { bestW = max(a, b); best = s; }
+	}
+	return best;
+}
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
-static BOOL menu_new(int i) { return menu18_row(i); } // marked "new"
+static BOOL alerts_row(int i) { return i >= M_AL_GOTO && i <= M_AL_PAUSE; }
+static BOOL menu_new(int i) { return menu18_row(i) || alerts_row(i); } // marked "new"
+static void alerts_value(int i, char *v, int n);   // (below, with the alerts)
+static void alerts_change(int i);
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
 static void menu18_change(int i);
 // Run as administrator Off, in a game no restart can apply it to (g_daNoWrite): the System tab says why.
@@ -5381,6 +5421,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 {
 	*restart = FALSE;
 	if (menu18_row(i)) { menu18_value(i, v, n, restart); return; }
+	if (alerts_row(i)) { alerts_value(i, v, n); return; }
 	if (menu_design(i)) { // a castle kind's siege map
 		int k = i - M_JEN_DESIGN, c = g_jenDesign[k];
 		snprintf(v, n, "%s%s", c ? kCdName[kCdChoices[k][c - 1]] : "Original", cd_ok() ? "" : " (unavailable)");
@@ -5500,6 +5541,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
 	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground",
+	"Go there on letters", "Message history", "Enemy army warning", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
@@ -5540,6 +5582,7 @@ static void resound_sample(void)
 }static void menu_change(int i)
 {
 	if (menu18_row(i)) { menu18_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
+	if (alerts_row(i)) { alerts_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	switch (i) {
 	case M_UPSCALE: g_upscaleCR = (g_upscaleCR + 1) % 3; WritePrivateProfileStringA("Display", "Upscale", g_upscaleCR == 2 ? "fsr" : g_upscaleCR ? "catmullrom" : "bilinear", g_iniPath); break;
 	case M_SCREENS: g_showScreens = !g_showScreens; ini_set("Display", "HDScreens", g_showScreens); break;
@@ -5672,6 +5715,7 @@ static void menu_toggle(void)
 		g_battleZoomSet = GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
 	}
 	InterlockedExchange(&g_menuOpen, !g_menuOpen);
+	if (!g_menuOpen) g_menuHist = FALSE;   // (the message history, alerts: closed with it)
 	if (g_menuOpen) InterlockedExchange(&g_ovl[0].on, 0); // the army scroll goes while the panel is up (army_panel_keep)
 	menu_redraw();
 }
@@ -5687,6 +5731,7 @@ static void menu_set_tab(int tab) // (Tab / Shift+Tab step over a tab that isn't
 static void menu_show_panel(int panel)
 {
 	if (g_menuOpen) g_tabOf[menu_panel()] = g_menuTab;
+	g_menuHist = FALSE;   // (from the message history: the settings)
 	if (panel < PANEL_HD || panel > PANEL_BATTLE) panel = PANEL_HD;
 	if (menu_panel() != panel) g_menuSel = 0;
 	g_menuMods = panel == PANEL_MODS; g_menuBattle = panel == PANEL_BATTLE;
@@ -5708,10 +5753,11 @@ static BOOL menu_key(int vk)
 	}
 	// F10: the patch's settings; F9: the battle settings; F11: Jen With a B's Mods (while on). Another panel's key
 	// switches to it; its own closes it. (The game has no F9: none of its key handlers reads 0x78.)
-	if (vk == VK_F10) { if (g_menuOpen && menu_panel() == PANEL_HD) menu_toggle(); else menu_show_panel(PANEL_HD); return TRUE; }
+	if (vk == VK_F10) { if (g_menuOpen && menu_panel() == PANEL_HD && !g_menuHist) menu_toggle(); else menu_show_panel(PANEL_HD); return TRUE; }
 	if (vk == VK_F9 && !mod_down(VK_CONTROL)) { if (g_menuOpen && g_menuBattle) menu_toggle(); else menu_show_panel(PANEL_BATTLE); return TRUE; }
 	if (vk == VK_F11 && (g_jenMods || (g_menuOpen && g_menuMods))) { if (g_menuOpen && g_menuMods) menu_toggle(); else menu_show_panel(PANEL_MODS); return TRUE; }
 	if (!g_menuOpen) return FALSE;
+	if (g_menuHist) { if (vk == VK_ESCAPE || vk == 'H') menu_toggle(); return TRUE; }   // the message history: H or Esc closes it
 	int n = menu_tab_count(g_menuTab);
 	switch (vk) {
 	case VK_ESCAPE: menu_toggle(); break;
@@ -5744,6 +5790,7 @@ static const char kBattleLink[] = "Battle settings: press F9 or click here";
 // A click while the panel is open: window and game coordinates.
 static void menu_click(int wx, int wy, int gx, int gy)
 {
+	if (g_menuHist) { if (!g_msDrawn || !al_hist_click(gx, gy)) menu_toggle(); return; }   // the message history: outside closes it
 	BOOL sc = g_msDrawn;
 	POINT p = { sc ? gx : wx, sc ? gy : wy };
 	const RECT *tabs = sc ? g_menuTabRect : g_menuTabRectW, *rows = sc ? g_menuRow : g_menuRowW, *box = sc ? &g_menuBox : &g_menuBoxW;
@@ -6395,9 +6442,10 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	else gpu_pass(mode ? GP_CR : GP_BIL, sv, sw, sh, bv, v->left, v->top, vw, vh, 0);
 	tSub2 = perf_now();
 	BOOL note = bspeed_note_on();
-	if (g_statsOn || note) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
-		// (the battle speed's note, in the middle: the whole width)
-		int ow = note ? vw : min(vw, max(640, vw * 6 / 10)), oh = min(vh, max(120, vh / 7));
+	int al = alerts_overlay();   // campaign alerts: 1 the banner at the top, 2 the message history (the whole picture)
+	if (g_statsOn || note || al) { // the overlay: drawn by GDI into a small bitmap, magenta where it is see-through
+		// (the battle speed's note and the alerts' banner, in the middle: the whole width)
+		int ow = note || al ? vw : min(vw, max(640, vw * 6 / 10)), oh = al == 2 ? vh : min(vh, max(120, vh / 7));
 		if (ow != g_gpu.ovlW || oh != g_gpu.ovlH) {
 			if (g_gpu.ovlDC) { DeleteDC(g_gpu.ovlDC); DeleteObject(g_gpu.ovlBmp); g_gpu.ovlDC = NULL; }
 			BITMAPINFOHEADER ob = { sizeof ob, ow, -oh, 1, 32, BI_RGB };
@@ -6410,6 +6458,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 			for (int i = 0; i < ow * oh; i++) g_gpu.ovlBits[i] = 0xff00ff;
 			if (g_statsOn) perf_draw(g_gpu.ovlDC, vw, vh);
 			if (note) bspeed_note_draw(g_gpu.ovlDC, vw, vh);
+			if (al) alerts_overlay_draw(g_gpu.ovlDC, vw, vh);
 			GdiFlush();
 			if (gpu_upload(g_gpu.ovl, g_gpu.ovlBits, ow, oh, ow)) gpu_pass(GP_KEY, g_gpu.ovlV, ow, oh, bv, v->left, v->top, ow, oh, 0);
 		}
@@ -6587,7 +6636,8 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	BOOL cr = g_upscaleCR, menu = g_menuOpen, shot = g_shotViewWanted, stats = g_statsOn, note = bspeed_note_on();
 	perf_mark(PS_COMPOSE);
 	if (g_gpuWanted && g_gpu.state >= 0 && gpu_present(v, src, sw, sh)) return;
-	if (!cr && !menu && !shot && !stats && !note) {
+	int al = alerts_overlay();
+	if (!cr && !menu && !shot && !stats && !note && !al) {
 		SetStretchBltMode(dc, gdiMode);
 		if (gdiMode == HALFTONE) SetBrushOrgEx(dc, 0, 0, NULL);
 		StretchDIBits(dc, v->left, v->top, vw, vh, 0, 0, sw, sh, src, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
@@ -6625,6 +6675,7 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	if (menu && !menu_as_scroll()) menu_draw(g_outDC, vw, vh, v->left, v->top);
 	if (stats) perf_draw(g_outDC, vw, vh);
 	if (note) bspeed_note_draw(g_outDC, vw, vh);
+	if (al) alerts_overlay_draw(g_outDC, vw, vh);
 	GdiFlush();
 	if (shot && InterlockedExchange(&g_shotViewWanted, 0)) { // testing: the picture as on screen
 		char path[MAX_PATH];
@@ -10863,6 +10914,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		return 0;
 	}
+	if (n == 58) return alerts_remote(wp, lp);   // testing: campaign alerts (alerts_remote)
 	if (n == 7) { // hold the mouse at screen edges: 1 left, 2 right, 4 top, 8 bottom, 0 = let go
 		g_fakeEdge = (int)wp;
 		return 0;
@@ -10872,6 +10924,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
 		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
+		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
 		if (qty_key((int)wp, FALSE, FALSE)) return 0;   // (as window_proc)
 		if (bc_key(wp, FALSE)) return 0;
 		CallWindowProcA(g_gameProc, hwnd, WM_KEYDOWN, wp, 1);
@@ -10919,6 +10972,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		int btn = cycle_button_at(fx, fy);
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
+		if (alerts_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
 		if (n == 2) army_click_off_field(fx, fy);   // (as window_proc)
 		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
@@ -11686,7 +11740,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		msg == 0x0246 || msg == 0x0247)) // (WM_POINTERDOWN, WM_POINTERUP: touch and pen)
 		clicklog_msg(msg, wp, lp);
 	if (g_remote) {
-		if (msg > WM_REMOTE && msg <= WM_REMOTE + 0x20) return remote_message(hwnd, msg, wp, lp);
+		if ((msg > WM_REMOTE && msg <= WM_REMOTE + 0x20) || msg == WM_REMOTE + 58) return remote_message(hwnd, msg, wp, lp);
 		if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
 		if (msg == WM_ACTIVATEAPP && lp != 0x4C32) wp = TRUE; // the game would pause, thinking it is in the background (0x4C32: a test's real one)
 		if (msg == WM_ACTIVATE) wp = WA_ACTIVE;
@@ -11715,6 +11769,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wp)) InterlockedExchange(&g_wasd, 0);
 	if (msg == WM_KEYDOWN && (wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 	if (msg == WM_CHAR && (wp == ',' || wp == '.') && (*(BYTE *)0x004eac50 == 0 || *(BYTE *)0x004eac50 == 16) && *(int *)0x0052af94 == 3 && g_cycleOn) return 0;
+	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && alerts_key(msg, wp)) return 0;   // campaign alerts: G, H, Esc over the history
 	if (msg == WM_RBUTTONUP && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; } // the release of the right-click that closed it
 	if (g_menuOpen) {
 		if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR) return 0;
@@ -11752,6 +11807,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		int btn = cycle_button_at(x, y);
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
+		if (alerts_mouse(msg, x, y)) return 0;   // campaign alerts: a letter's "go there", the banner, the history
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
 		if (msg == WM_LBUTTONDOWN) army_click_off_field(x, y);   // the menu bar or side panel: the army is let go first
 		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
@@ -11885,6 +11941,570 @@ static BOOL cycle_key(int dir)
 	}
 	logf_("cycle: %s %d", armies ? "army" : "county", list[k]);
 	return TRUE;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Campaign alerts (F10, Alerts; every switch off by default). All of it is local display: what this code changes in the
+// game is the view and the selected county (FUN_0043278b and 0x57c93c, as cycle_key and a click do), the letter shown
+// (closed, FUN_00476768, as a click on it does), the logic steps while auto-pause holds (single player), and the
+// invasion tip's flag (B101 below). Only what the player can already see is used: their own counties' figures, the
+// letters they were sent, and armies standing on cells the map shows (the fog of war as FUN_00408438 draws it).
+// Nothing is saved: the history starts empty at each start, load and new game.
+//
+// The game's letters: a ring of 50 entries of 0x18 bytes at 0x568480, written at 0x543fd0 (FUN_00472bc5, FUN_00472df5),
+// read at 0x553ec4 (FUN_00472e46): +4 the sender, +8 the message (its L2.eng group: headline 0, text 1), +0x11 its
+// kind, +0x12 a county for the kinds that name one. The one shown: message 0x53e910 (0 none), kind 0x5440a4, county
+// 0x55ce54, countdown 0x57c954 (2000 in the frame it was taken); its scroll at x 0x553060, y 0x553064, w 0x553024,
+// h 0x552ff8 (FUN_0047309e sets them each frame, moved for the wide map by scroll_shift).
+#define AL_RING_N 50
+#define AL_RING(i, off) ((const BYTE *)0x00568480 + (i) * 0x18 + (off))
+#define AL_READ (*(int *)0x00553ec4)
+#define AL_WRITE (*(int *)0x00543fd0)
+#define AL_MSG_ID (*(int *)0x0053e910)
+#define AL_MSG_KIND (*(int *)0x005440a4)
+#define AL_MSG_CTY (*(int *)0x0055ce54)
+#define AL_MSG_TICK (*(int *)0x0057c954)
+#define AL_ME (*(int *)0x0057c8cc)
+#define AL_SCREEN (*(BYTE *)0x004eac50)
+#define AL_TIP_INVASION 0xd3                       // the "Invasions:" tip
+#define AL_TIP_ARMED (*(int *)0x00553210)          // set by FUN_004abb36 when your army enters a county not yours
+#define AL_TIP_SHOWN(id) (((BYTE *)0x004f0298)[id])
+#define AL_ENG ((const BYTE *)0x00591580)          // L2.eng as the game loaded it (FUN_004018d7 reads up to 0x5aea40)
+#define AL_ENG_SIZE (0x005aea41 - 0x00591580)
+#define AL_HIST 12        // letters and warnings kept (the lines the history scroll holds)
+#define AL_TEXT 96
+#define AL_BANNER_MS 10000
+enum { AL_LETTER, AL_ENEMY, AL_FOOD };
+typedef struct { int year, season, county, rec, what, important; char text[AL_TEXT]; } al_entry;
+static al_entry g_alH[AL_HIST];   // oldest first
+static int g_alHN;
+static al_entry g_alBanner;       // the last new warning or important letter (text[0] 0: none)
+static DWORD g_alBannerT;
+#define AL_HIST_OPEN (g_menuOpen && g_menuHist)   // the history scroll is up
+static int g_alCrossed;           // the county your army last entered that wasn't yours (FUN_004abb36): the invasion tip's
+static int g_alRead = -1;         // the ring's read index as last seen
+static BYTE g_alArmyAt[151];      // each army's county when it was last found next to yours (0: not)
+static BOOL g_alSeeded;           // the armies' places taken once since the reset (no warnings for what was there then)
+static int g_alYS = -1, g_alFoodYS = -1, g_alFoodWait, g_alMe;
+static RECT g_alLabel;            // the "go there" label on the letter (game coordinates) and the letter it is on
+static int g_alLabelId;
+// What the presenter draws (copied under g_alLock) and where it put the banner and the rows (game coordinates).
+static SRWLOCK g_alLock = SRWLOCK_INIT;
+static struct { int kind; char banner[AL_TEXT + 32]; } g_alView;
+static RECT g_alBannerRect;
+static RECT g_alRowRect[AL_HIST]; // the history scroll's lines (game coordinates, newest first), their entries, how many
+static int g_alRowOf[AL_HIST], g_alHistRows;
+
+static BOOL g_alTipHooked;       // the tips' ladder hooked (B101)
+static int al_counties(void) { int n = *(int *)0x0056d5dc; return n > 0 && n < 64 ? n : 0; }
+// The map itself, or a letter or tip over it (the screen under a tip in 0x4f0350).
+static BOOL al_map_screen(void) { BYTE s = AL_SCREEN; return s == 0 || s == 16 || (s == 0x27 && (*(int *)0x004f0350 == 0 || *(int *)0x004f0350 == 16)); }
+static const char *const kAlSeason[4] = { "Spring", "Summer", "Autumn", "Winter" };
+
+// String "index" of group "group" of a loaded L2.eng (FUN_004018d7's walk: a 0 after a letter or after a 0 ends a
+// string, and the codes below 0x20 before the next one are skipped), copied as plain text: NULL off the file.
+static const char *al_eng(char *dst, int n, const BYTE *file, int size, int group, int index)
+{
+	if (n < 1) return NULL;
+	dst[0] = 0;
+	if (!file || group < 0 || 11 + group * 4 >= size) return NULL;
+	int off = file[8 + group * 4] | file[9 + group * 4] << 8 | file[10 + group * 4] << 16;
+	if (off < 1 || off >= size) return NULL;
+	int p = off;
+	while (index > 0 && p < size) { if (!file[p] && (file[p - 1] > 0x1f || !file[p - 1])) index--; p++; }
+	while (p < size && file[p] < 0x20) p++;
+	int k = 0;
+	for (; p < size && file[p] && k < n - 1; p++) dst[k++] = file[p] < 0x20 || file[p] == '#' || file[p] == '_' ? ' ' : (char)file[p];
+	while (k > 0 && dst[k - 1] == ' ') k--;
+	dst[k] = 0;
+	return dst;
+}
+// The county a letter is about: the kinds whose scroll shows the county named by its county byte (FUN_0047309e: 0
+// and 1 when it isn't 0, 2 a county greeting your army, 3 unrest, 13 a county taken, 15 events, 16 hungry troops, 18 a
+// castle built), and the invasion tip the county your army crossed into; none for letters with buttons (10, 11, 12,
+// 17), victory and defeat (14) and the rest. 0: none.
+static int al_letter_county(int id, int kind, int county, int crossed, int counties)
+{
+	if (id == AL_TIP_INVASION) county = crossed;
+	else if (!(kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 13 || kind == 15 || kind == 16 || kind == 18)) return 0;
+	return county >= 1 && county <= counties ? county : 0;
+}
+// Letters that stop auto-pause's clock: an invasion, a county lost, unrest turning into revolt.
+static BOOL al_letter_important(int id) { return id == 0xaa || id == 0x73 || id == 0x74 || (id >= 0x97 && id <= 0x9a); }
+// A letter's line in the history: its headline, or the start of its text where the scroll shows the county's name
+// instead (headline "FREE"), and the county; a headline ending in "of" or "in" ("Invasion of") takes the name.
+static void al_letter_text(char *s, int n, const BYTE *file, int size, int id, int countyName)
+{
+	char head[AL_TEXT], name[48] = "";
+	if (countyName) al_eng(name, sizeof name, file, size, 100, *(int *)0x0053f034 * 0x14 + countyName);
+	al_eng(head, sizeof head, file, size, id, 0);
+	if (!head[0] || !strncmp(head, "FREE", 4)) {
+		char body[200];
+		al_eng(body, sizeof body, file, size, id, 1);
+		int cut = 0, len = (int)strlen(body);
+		for (int i = 0; i < len && i < 60 && !cut; i++) if (body[i] == '.' || body[i] == '!' || body[i] == '?') cut = i + 1;
+		if (!cut) { cut = len < 56 ? len : 56; while (cut > 0 && cut < len && body[cut] != ' ') cut--; if (!cut) cut = len < 56 ? len : 56; }
+		BOOL ends = cut > 0 && (body[cut - 1] == '.' || body[cut - 1] == '!' || body[cut - 1] == '?');
+		snprintf(head, sizeof head, "%.*s%s", cut, body, ends || !cut ? "" : "...");
+	}
+	int hl = (int)strlen(head);
+	BOOL joins = hl > 3 && (!strcmp(head + hl - 3, " of") || !strcmp(head + hl - 3, " in"));
+	if (name[0]) snprintf(s, n, joins ? "%s %s" : "%s - %s", head, name);
+	else snprintf(s, n, "%s", head);
+}
+// Seasons of food a county has in store at this season's rations, the first food it eats to run out (what it eats
+// of each a season: the Ration panel's "Eaten"); the harvest still to come is not counted. -1: it eats nothing.
+static int al_food_seasons(int grain, int cattle, int grainEaten, int cattleEaten)
+{
+	int best = -1;
+	if (grainEaten > 0) best = (grain > 0 ? grain : 0) / grainEaten;
+	if (cattleEaten > 0) { int c = (cattle > 0 ? cattle : 0) / cattleEaten; if (best < 0 || c < best) best = c; }
+	return best;
+}
+static void al_view_update(void);
+static void al_push(int what, int county, int rec, int important, const char *text, BOOL banner)
+{
+	if (g_alHN == AL_HIST) { memmove(g_alH, g_alH + 1, (AL_HIST - 1) * sizeof *g_alH); g_alHN--; }
+	al_entry *e = &g_alH[g_alHN++];
+	e->year = *(int *)0x00553edc; e->season = *(int *)0x0057c934;   // the year and the season (1 spring) as the top bar shows them
+	e->county = county; e->rec = rec; e->what = what; e->important = important;
+	snprintf(e->text, sizeof e->text, "%s", text);
+	if (banner) { g_alBanner = *e; g_alBannerT = GetTickCount(); }
+	logf_("alerts: %s%s (county %d)", what == AL_ENEMY ? "enemy army: " : what == AL_FOOD ? "food: " : "letter: ", text, county);
+	al_view_update();
+}
+static void al_reset(const char *why)
+{
+	g_alHN = 0; g_alBanner.text[0] = 0; g_alCrossed = 0; g_alLabelId = 0;
+	if (AL_HIST_OPEN) menu_toggle();
+	memset(g_alArmyAt, 0, sizeof g_alArmyAt); g_alSeeded = FALSE;
+	g_alFoodYS = -1; g_alFoodWait = 0; g_alRead = -1;
+	if (why) logf_("alerts: history cleared (%s)", why);
+	al_view_update();
+}
+static BOOL al_banner_held(void)   // auto-pause keeps an important banner up until it is answered
+{
+	return g_alPause && g_alBanner.text[0] && g_alBanner.important && !*(int *)0x00553030;
+}
+static BOOL al_banner_on(void) { return g_alBanner.text[0] && (al_banner_held() || GetTickCount() - g_alBannerT < AL_BANNER_MS); }
+static void al_banner_off(void) { if (g_alBanner.text[0]) { g_alBanner.text[0] = 0; al_view_update(); } }
+// The picture's part for the presenter (game thread).
+static void al_view_update(void)
+{
+	AcquireSRWLockExclusive(&g_alLock);
+	g_alView.kind = al_banner_on() && *(int *)0x0057c8fc == 0 ? 1 : 0;
+	snprintf(g_alView.banner, sizeof g_alView.banner, "%s%s", g_alBanner.text,
+		g_alBanner.text[0] && (g_alBanner.county || g_alBanner.rec) && g_alGoTo ? "   (G: go there)" : "");
+	ReleaseSRWLockExclusive(&g_alLock);
+	if (AL_HIST_OPEN) menu_redraw();   // (a new line while the history is up)
+	InterlockedExchange(&g_forcePresent, 1);
+	mark_dirty();
+}
+static int alerts_overlay(void) { return g_alView.kind; }   // (the history is the F10 scroll: menu_scroll_draw)
+
+// Moves the map to a county (its town, 0x53fa20) or a cell, and selects the county, as a click there does. At the
+// kingdom overview (zoom 2) as a click on that spot of it (FUN_004350a1: back to the normal view there).
+static BOOL al_goto(int county, int rec)
+{
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || g_menuOpen) return FALSE;
+	if (county < 1 || county > al_counties()) county = 0;
+	if (!rec && county) rec = *(int *)(0x0053fa20 + county * 0x300);
+	if (rec <= 0) return FALSE;
+	if (MAP_ZOOM_NOW() == 2) {
+		int hover = *(int *)0x005533b0, at = *(int *)0x00568974;
+		*(int *)0x005533b0 = 1; *(int *)0x00568974 = rec;
+		((void (__cdecl *)(void))0x004350a1)();
+		*(int *)0x005533b0 = hover; *(int *)0x00568974 = at;
+	}
+	else ((int (__cdecl *)(int))0x0043278b)(rec);
+	if (county) { *(int *)0x0057c93c = county; *(int *)0x00567d0c = 1; }
+	logf_("alerts: go there: county %d, cell %d (zoom %d)", county, rec, MAP_ZOOM_NOW());
+	InterlockedExchange(&g_forcePresent, 1);
+	mark_dirty();
+	return TRUE;
+}
+// The letter shown, when it is about a county: closed (as a click on it) and the map moved there.
+static int al_letter_now(void)
+{
+	if (!AL_MSG_ID || !al_map_screen()) return 0;
+	return al_letter_county(AL_MSG_ID, AL_MSG_KIND, AL_MSG_CTY, g_alCrossed, al_counties());
+}
+static BOOL al_goto_letter(void)
+{
+	int c = al_letter_now();
+	if (!c) return FALSE;
+	logf_("alerts: letter %d closed to go to county %d", AL_MSG_ID, c);
+	((void (__cdecl *)(void))0x00476768)();
+	g_alLabelId = 0;
+	return al_goto(c, 0);
+}
+// The history (H): a page of the F10 settings scroll, so it is drawn as the game's scrolls are; the menu's keys and
+// clicks then come to it (menu_key: H or Esc closes it; menu_click: al_hist_click).
+static void al_hist_toggle(void)
+{
+	if (AL_HIST_OPEN) menu_toggle();
+	else { g_menuHist = TRUE; if (!g_menuOpen) menu_toggle(); else menu_redraw(); }
+	logf_("alerts: history %s (%d entries)", AL_HIST_OPEN ? "opened" : "closed", g_alHN);
+}
+#define AL_SCROLL_ROWS AL_HIST
+// Its lines, newest first, in the scroll's small lettering: the season and year, then the letter or warning; red
+// (as the panel's links) where a click goes there. Called by menu_scroll_draw with the scroll's place and size.
+static void al_hist_draw(int x0, int y0, int w, int h)
+{
+	typedef void (__cdecl *text_t)(const char *, int, int, void *, int);
+	typedef void (__cdecl *ctext_t)(const char *, int, int, int, void *, int);
+	text_t text = (text_t)0x00402637;
+	ctext_t ctext = (ctext_t)0x004025d7;
+	void (__cdecl *line)(int, int, int, int, int) = (void *)0x00403a8f;
+	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
+	void *title = (void *)0x005b2fa0, *small = (void *)0x005c9a90;
+	const int ink = 0x3f, red = 0xf9;
+	ctext("Messages", x0, y0 + 18, w, title, ink);
+	line(x0 + 24, y0 + 52, x0 + w - 24, y0 + 52, ink);
+	g_alHistRows = 0;
+	if (!g_alHN) ctext("No letters or warnings yet", x0, y0 + 74, w, small, ink);
+	int dw = 0, anyGo = 0;
+	for (int s = 0; s < 4; s++) { char d[24]; snprintf(d, sizeof d, "%s 0000", kAlSeason[s]); dw = max(dw, width(d, small)); }
+	int tx = x0 + 32 + dw + 12, room = x0 + w - 28 - tx;
+	for (int i = g_alHN - 1; i >= 0 && g_alHistRows < AL_SCROLL_ROWS; i--) {
+		const al_entry *e = &g_alH[i];
+		int k = g_alHistRows++, y = y0 + 62 + k * 15;
+		BOOL go = g_alGoTo && (e->county || e->rec);
+		char d[24], s[AL_TEXT + 4];
+		snprintf(d, sizeof d, "%s %d", e->season >= 1 && e->season <= 4 ? kAlSeason[e->season - 1] : "", e->year);
+		snprintf(s, sizeof s, "%s", e->text);
+		if (width(s, small) > room)   // too long for the scroll: cut, with "..."
+			for (int n = (int)strlen(e->text); n > 1; n--) {
+				snprintf(s, sizeof s, "%.*s...", n - 1, e->text);
+				if (width(s, small) <= room) break;
+			}
+		text(d, x0 + 32, y, small, go ? red : ink);
+		text(s, tx, y, small, go ? red : ink);
+		SetRect(&g_alRowRect[k], x0 + 16, y - 2, x0 + w - 16, y + 13);
+		g_alRowOf[k] = i;
+		anyGo |= go;
+	}
+	ctext(anyGo ? "Click a red line to go there; H or Esc closes" : "H or Esc closes", x0, y0 + h - 38, w, (void *)0x005cbfb0, ink);
+}
+static BOOL al_goto(int county, int rec);
+static BOOL al_hist_click(int gx, int gy)
+{
+	POINT p = { gx, gy };
+	for (int k = 0; k < g_alHistRows; k++) {
+		if (!PtInRect(&g_alRowRect[k], p)) continue;
+		int i = g_alRowOf[k];
+		if (i >= 0 && i < g_alHN && g_alGoTo && (g_alH[i].county || g_alH[i].rec)) {
+			int c = g_alH[i].county, r = g_alH[i].rec;
+			menu_toggle();   // (closed first: al_goto waits while the panel is up)
+			al_goto(c, r);
+		}
+		return TRUE;
+	}
+	return PtInRect(&g_menuBox, p);
+}
+
+// The label on a letter about a county, drawn on the scroll by the game's text routine (so it is sharp, as the
+// letter's own text): "Go there (G)" in red above the scroll's foot. Called right after the scroll is drawn.
+static void alerts_letter_drawn(void)
+{
+	g_alLabelId = 0;
+	if (!g_alGoTo || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0) return;
+	int c = al_letter_now();
+	if (!c) return;
+	int x = *(int *)0x00553060, y = *(int *)0x00553064, w = *(int *)0x00553024, h = *(int *)0x00552ff8;
+	if (w < 0x80 || h < 0x60) return;
+	static const char kLabel[] = "Go there (G)";
+	int tx = x + 0x20, ty = y + h - 0x26, caps = *(int *)0x0058fe2c;
+	*(int *)0x0058fe2c = 0;   // (the letter's capitals in their own colour: not here)
+	*(int *)0x005cd404 = 0;   // the routine adds each letter's width to it
+	const char *was = *(const char **)0x005c9270;
+	*(const char **)0x005c9270 = kLabel;
+	((void (__cdecl *)(const char *, int, int, void *, int))0x00402637)(kLabel, tx, ty, (void *)0x005af8f0, 0xf9);
+	*(int *)0x005aeb84 = 0;
+	*(const char **)0x005c9270 = was;
+	*(int *)0x0058fe2c = caps;
+	int tw = *(int *)0x005cd404;
+	if (tw <= 0 || tw > w) tw = 7 * (int)(sizeof kLabel - 1);
+	SetRect(&g_alLabel, tx - 6, ty - 5, tx + tw + 6, ty + 17);
+	g_alLabelId = AL_MSG_ID;
+}
+
+static BOOL alerts_key(UINT msg, WPARAM vk)
+{
+	static BOOL eat;   // the character of a key taken
+	if (msg == WM_CHAR) { if (!eat) return FALSE; eat = FALSE; return vk == 0 || vk == 27 || toupper((int)vk) == 'G' || toupper((int)vk) == 'H'; }
+	if (msg != WM_KEYDOWN || g_menuOpen || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0) return FALSE;   // (the history up: menu_key)
+	if (!al_map_screen()) return FALSE;
+	if (vk == 'H' && g_alHist) { al_hist_toggle(); eat = TRUE; return TRUE; }
+	if (vk == 'G' && g_alGoTo) {
+		if (al_goto_letter()) { eat = TRUE; return TRUE; }
+		if (al_banner_on() && (g_alBanner.county || g_alBanner.rec)) {
+			al_goto(g_alBanner.county, g_alBanner.rec); al_banner_off(); eat = TRUE; return TRUE;
+		}
+	}
+	return FALSE;
+}
+static BOOL alerts_mouse(UINT msg, int gx, int gy)
+{
+	static BOOL ate;   // a press taken: its release too
+	if (msg == WM_LBUTTONUP && ate) { ate = FALSE; return TRUE; }
+	if (msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK) return FALSE;
+	if (*(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || g_menuOpen) return FALSE;
+	POINT p = { gx, gy };
+	if (!al_map_screen()) return FALSE;
+	if (g_alLabelId && g_alLabelId == AL_MSG_ID && PtInRect(&g_alLabel, p) && al_goto_letter()) { ate = TRUE; return TRUE; }
+	if (al_banner_on()) {
+		AcquireSRWLockExclusive(&g_alLock);
+		BOOL in = PtInRect(&g_alBannerRect, p);
+		ReleaseSRWLockExclusive(&g_alLock);
+		if (in) {
+			if (g_alGoTo) al_goto(g_alBanner.county, g_alBanner.rec);
+			al_banner_off();
+			ate = TRUE;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+// Auto-pause ([Game] AlertPause, single player): no logic steps on the county map while an important letter waits
+// in the ring or is shown, or an important warning's banner is up, so the computer lords' armies wait until it is
+// read. Only while the map, or a letter over it, is the screen (elsewhere the letters wait anyway).
+static BOOL alerts_hold_steps(void)
+{
+	if (!g_alPause || *(int *)0x00553030 || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || !al_map_screen()) return FALSE;
+	if (al_banner_held()) return TRUE;
+	if (AL_MSG_ID && al_letter_important(AL_MSG_ID)) return TRUE;
+	for (int i = AL_READ, guard = 0; i != AL_WRITE && guard < AL_RING_N; i = (i + 1) % AL_RING_N, guard++) {
+		if (i < 0 || i >= AL_RING_N) break;
+		int id = *(const int *)AL_RING(i, 8);
+		if (id && al_letter_important(id)) return TRUE;
+	}
+	return FALSE;
+}
+
+// A letter just taken from the ring (its first frame).
+static void al_letter_seen(void)
+{
+	int id = AL_MSG_ID, county = al_letter_county(id, AL_MSG_KIND, AL_MSG_CTY, g_alCrossed, al_counties());
+	if (id >= 200 && id < 232 && id != AL_TIP_INVASION) return;   // the tutorial's tips: not news (the invasion tip names a county)
+	char s[AL_TEXT];
+	al_letter_text(s, sizeof s, AL_ENG, AL_ENG_SIZE, id, county);
+	if (!s[0]) snprintf(s, sizeof s, "Message %d", id);
+	al_push(AL_LETTER, county, 0, al_letter_important(id), s, FALSE);
+}
+// Enemy armies next to your counties: another lord's army (not your ally's) standing on a cell the map shows, in one
+// of your counties or one that borders one (two counties border where their cells touch, 0x522f90 + i * 8: byte 7 the
+// county, byte 2 bit 0x20 explored, byte 5 the first object there, chained at 0x52f0b4). A warning when one arrives:
+// first found there, or moved on to another such county. No sizes: only that it is there.
+static void al_enemy_scan(void)
+{
+	int me = AL_ME, n = al_counties();
+	if (me < 1 || me > 7 || !n) return;
+	const BYTE *cell = (const BYTE *)0x00522f90;
+	BOOL mine[64] = { 0 }, nearby[64] = { 0 }, fog = *(int *)0x0053f264 == 1;
+	for (int c = 1; c <= n; c++) mine[c] = ((const BYTE *)0x0053f9b5)[c * 0x300] == me;
+	for (int r = 0; r < 64; r++)
+		for (int q = 0; q < 64; q++) {
+			int a = cell[(r * 64 + q) * 8 + 7];
+			if (a < 1 || a > n) continue;
+			if (mine[a]) nearby[a] = TRUE;
+			for (int d = 0; d < 2; d++) {
+				int r2 = r + d, q2 = q + !d;
+				if (r2 >= 64 || q2 >= 64) continue;
+				int b = cell[(r2 * 64 + q2) * 8 + 7];
+				if (b < 1 || b > n || b == a) continue;
+				if (mine[a]) nearby[b] = TRUE;
+				if (mine[b]) nearby[a] = TRUE;
+			}
+		}
+	int ally = ((const BYTE *)0x0057bf81)[me * 0x160];
+	BYTE seen[151] = { 0 };
+	for (int i = 0; i < 64 * 64; i++) {
+		const BYTE *e = cell + i * 8;
+		int c = e[7];
+		if (c < 1 || c > n || !nearby[c] || (fog && !(e[2] & 0x20))) continue;
+		for (int o = e[5], guard = 0; o > 0 && o <= 150 && guard < 160; o = *(const short *)(0x0052f0b4 + o * 0x1a4), guard++) {
+			const BYTE *a = (const BYTE *)0x0052f0b0 + o * 0x1a4;
+			int owner = (signed char)a[0];
+			if (a[8] != 1 || owner < 1 || owner == me || (ally && owner == ally)) continue;
+			seen[o] = (BYTE)c;
+			if (g_alArmyAt[o] == c) continue;
+			g_alArmyAt[o] = (BYTE)c;
+			if (!g_alSeeded || !g_alEnemy) continue;
+			char name[48], s[AL_TEXT];
+			al_eng(name, sizeof name, AL_ENG, AL_ENG_SIZE, 100, *(int *)0x0053f034 * 0x14 + c);
+			if (mine[c]) snprintf(s, sizeof s, "Enemy army in your county %s", name);
+			else snprintf(s, sizeof s, "Enemy army next to your lands, in %s", name);
+			al_push(AL_ENEMY, c, i * 8, TRUE, s, TRUE);
+		}
+	}
+	for (int o = 1; o <= 150; o++) if (!seen[o]) g_alArmyAt[o] = 0;
+	g_alSeeded = TRUE;
+}
+// Food running out, once a season: your counties whose stores last one season or less at this season's rations.
+static void al_food_check(void)
+{
+	int me = AL_ME, n = al_counties(), worst = 0, worstS = 99, k = 0;
+	char s[AL_TEXT] = "Food running out:";
+	for (int c = 1; c <= n; c++) {
+		if (((const BYTE *)0x0053f9b5)[c * 0x300] != me) continue;
+		int left = al_food_seasons(*(int *)(0x0053fb30 + c * 0x300), *(int *)(0x0053fb34 + c * 0x300),
+			*(int *)(0x0053fb28 + c * 0x300), *(int *)(0x0053fb2c + c * 0x300));
+		if (left < 0 || left > 1) continue;
+		if (left < worstS) worstS = left, worst = c;
+		if (k++ < 3) {
+			char name[48];
+			al_eng(name, sizeof name, AL_ENG, AL_ENG_SIZE, 100, *(int *)0x0053f034 * 0x14 + c);
+			int l = (int)strlen(s);
+			snprintf(s + l, sizeof s - l, "%s %s (%s)", k > 1 ? "," : "", name, left ? "1 season" : "this season");
+		}
+	}
+	if (!worst) return;
+	if (k > 3) { int l = (int)strlen(s); snprintf(s + l, sizeof s - l, " and %d more", k - 3); }
+	al_push(AL_FOOD, worst, 0, FALSE, s, TRUE);
+}
+static void alerts_frame(void)
+{
+	static int tick;
+	if (*(int *)0x0052af94 != 3) { if (g_alYS >= 0) { g_alYS = -1; al_reset("left the county game"); } return; }
+	// Seasons played (FUN_00448440 counts them; 0 at a new game) and the year: either going back is a load.
+	int ys = *(int *)0x00553240, year = *(int *)0x00553edc;
+	static int lastYear;
+	if (ys < g_alYS || (g_alYS >= 0 && year < lastYear) || AL_ME != g_alMe) al_reset(AL_ME != g_alMe ? "another lord" : "an earlier season: a load");
+	g_alYS = ys; g_alMe = AL_ME; lastYear = year;
+	if (!(g_alGoTo || g_alHist || g_alEnemy || g_alFood || g_alPause || g_alTipFix)) return;
+	if (AL_READ != g_alRead) {   // a letter taken from the ring this frame
+		BOOL first = g_alRead >= 0;
+		g_alRead = AL_READ;
+		if (first && AL_MSG_ID && AL_MSG_TICK == 2000) al_letter_seen();
+	}
+	if (*(int *)0x0057c8fc != 0 && AL_HIST_OPEN) menu_toggle();   // (a battle: closed)
+	if (g_alBanner.text[0] && !al_banner_on()) al_banner_off();
+	int kind = al_banner_on() && *(int *)0x0057c8fc == 0 ? 1 : 0;
+	if (kind != g_alView.kind) al_view_update();
+	if (*(int *)0x0057c8fc != 0) return;   // the county map only
+	if ((++tick & 15) == 0 && (g_alEnemy || g_alSeeded)) al_enemy_scan();
+	if (g_alFood && ys != g_alFoodYS) {   // a new season: its figures are settled a moment later
+		if (g_alFoodYS < 0) g_alFoodYS = ys;   // (none for the season the game was loaded in)
+		else if (++g_alFoodWait > 120) { g_alFoodYS = ys; g_alFoodWait = 0; al_food_check(); }
+	}
+}
+
+// The banner and the history, by GDI on the presenter's picture (vw x vh), parchment as the F10 panel's labels.
+static void al_to_game(const RECT *v, RECT *g, int vw, int vh)   // picture -> game coordinates (client_to_game_'s map)
+{
+	g->left = g_showX - g_off + MulDiv(v->left, g_showW, vw); g->right = g_showX - g_off + MulDiv(v->right, g_showW, vw);
+	g->top = MulDiv(v->top, GAME_H, vh); g->bottom = MulDiv(v->bottom, GAME_H, vh);
+}
+static void alerts_overlay_draw(HDC dc, int vw, int vh)
+{
+	AcquireSRWLockExclusive(&g_alLock);
+	int kind = g_alView.kind;
+	int fh = max(14, vh / 34), pad = fh / 2, edge = max(2, fh / 8);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	SetBkMode(dc, TRANSPARENT);
+	SetRectEmpty(&g_alBannerRect);
+	if (kind == 1 && g_alView.banner[0]) {
+		const char *s = g_alView.banner;
+		SIZE sz;
+		GetTextExtentPoint32A(dc, s, (int)strlen(s), &sz);
+		RECT b = { (vw - sz.cx) / 2 - pad, vh * 6 / 100, (vw + sz.cx) / 2 + pad, vh * 6 / 100 + sz.cy + pad };
+		RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+		FillRect(dc, &e, be);
+		FillRect(dc, &b, bp);
+		SetTextColor(dc, RGB(120, 20, 10));
+		TextOutA(dc, b.left + pad, b.top + pad / 2, s, (int)strlen(s));
+		al_to_game(&e, &g_alBannerRect, vw, vh);
+	}
+	DeleteObject(be); DeleteObject(bp);
+	SelectObject(dc, o);
+	DeleteObject(f);
+	ReleaseSRWLockExclusive(&g_alLock);
+}
+
+// F10 rows (TAB_ALERTS).
+static void alerts_value(int i, char *v, int n)
+{
+	BOOL on = i == M_AL_GOTO ? g_alGoTo : i == M_AL_HIST ? g_alHist : i == M_AL_ENEMY ? g_alEnemy : i == M_AL_FOOD ? g_alFood
+		: i == M_AL_TIPFIX ? g_alTipFix : g_alPause;
+	snprintf(v, n, "%s", !on ? "Off" : i == M_AL_GOTO ? "On (G)" : i == M_AL_HIST ? "On (H)" : i == M_AL_FOOD ? "On (1 season left)"
+		: i == M_AL_PAUSE ? "On (single player)" : i == M_AL_TIPFIX && !g_alTipHooked ? "On (unavailable)" : "On");
+}
+static void alerts_change(int i)
+{
+	switch (i) {
+	case M_AL_GOTO: g_alGoTo = !g_alGoTo; ini_set("Game", "AlertGoTo", g_alGoTo); break;
+	case M_AL_HIST: g_alHist = !g_alHist; ini_set("Game", "AlertHistory", g_alHist); break;
+	case M_AL_ENEMY: g_alEnemy = !g_alEnemy; ini_set("Game", "AlertEnemy", g_alEnemy); break;
+	case M_AL_FOOD: g_alFood = !g_alFood; ini_set("Game", "AlertFood", g_alFood); g_alFoodYS = -1; break;
+	case M_AL_TIPFIX: g_alTipFix = !g_alTipFix; ini_set("Game", "InvasionTipFix", g_alTipFix); break;
+	case M_AL_PAUSE: g_alPause = !g_alPause; ini_set("Game", "AlertPause", g_alPause); break;
+	}
+	al_view_update();
+}
+
+// B101 (open-lords2's bugs.md): the "Invasions:" tip was lost. The tips' ladder (FUN_00476aa7) ends with an arm that
+// has no screen test: it clears the flag your army's crossing set (0x553210) and asks for the tip, and the game refuses
+// it while another tip is up (FUN_00476da9 on screen 0x27), so it waited for the next crossing. Fixed: the flag is set
+// again while the tip hasn't been shown (0x4f0298 + 0xd3), and it comes once the other tip is closed.
+typedef void (__cdecl *tip_update_t)(void);
+static tip_update_t o_tip_update;
+static void __cdecl h_tip_update(void)
+{
+	int armed = AL_TIP_ARMED;
+	o_tip_update();
+	if (g_alTipFix && armed && !AL_TIP_ARMED && !AL_TIP_SHOWN(AL_TIP_INVASION)) {
+		AL_TIP_ARMED = armed;
+		static int logged;
+		if (logged < 3) logged++, logf_("alerts: invasion tip refused (screen %d): asked again later", AL_SCREEN);
+	}
+}
+// An army enters a county (FUN_004abb36(army, county)): the county yours crossed into, for the invasion tip's label.
+typedef void (__cdecl *enter_county_t)(int, unsigned);
+static enter_county_t o_enter_county;
+static void __cdecl h_enter_county(int army, unsigned county)
+{
+	if (army > 0 && army <= 150 && county >= 1 && county < 64 && (signed char)((const BYTE *)0x0052f0b0)[army * 0x1a4] == AL_ME &&
+		((const BYTE *)0x0053f9b5)[county * 0x300] != AL_ME)
+		g_alCrossed = (int)county;
+	o_enter_county(army, county);
+}
+static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, void *orig);
+static void alerts_install(void)
+{
+	static const BYTE kTipPrologue[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };    // push ebp; mov ebp,esp; push ebx; push esi; push edi
+	static const BYTE kEnterPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };  // push ebp; mov ebp,esp; sub esp,4
+	g_alTipHooked = o_tip_update || hook_code((BYTE *)0x00476aa7, kTipPrologue, sizeof kTipPrologue, h_tip_update, &o_tip_update);
+	if (!o_enter_county) hook_code((BYTE *)0x004abb36, kEnterPrologue, sizeof kEnterPrologue, h_enter_county, &o_enter_county);
+}
+
+// Testing (remote message 58): w = command | kind << 8, l = message | county << 16.
+//   1 post a letter (FUN_00472bc5, to you), 2 look for enemy armies and food now, 3 G, 4 H, 5 log the state,
+//   6 your army's crossing into county l (as FUN_004abb36 notes it), 7 the invasion tip's flag set (as a crossing).
+static LRESULT alerts_remote(WPARAM wp, LPARAM lp)
+{
+	int cmd = (int)(wp & 0xff), kind = (int)(wp >> 8 & 0xff), id = (int)(lp & 0xffff), county = (int)(lp >> 16 & 0xffff);
+	switch (cmd) {
+	case 1: ((void (__cdecl *)(int, int, int, int, int, int, int, int))0x00472bc5)(0, AL_ME, id, 0, kind, county, 0, 0); break;
+	case 2: { BOOL e = g_alEnemy; g_alEnemy = TRUE; if (!g_alSeeded) al_enemy_scan(); memset(g_alArmyAt, 0, sizeof g_alArmyAt); al_enemy_scan(); g_alEnemy = e;
+		BOOL f = g_alFood; g_alFood = TRUE; al_food_check(); g_alFood = f; break; }
+	case 3: alerts_key(WM_KEYDOWN, 'G'); alerts_key(WM_CHAR, 0); break;
+	case 4: if (AL_HIST_OPEN) menu_toggle(); else { alerts_key(WM_KEYDOWN, 'H'); alerts_key(WM_CHAR, 0); } break;
+	case 6: g_alCrossed = id; break;
+	case 7: AL_TIP_ARMED = 1; break;
+	}
+	logf_("alerts remote %d: letter %d kind %d county %d screen %d (under %d), label %d at %ld,%ld-%ld,%ld, banner '%s', history %s %d, hold %d, "
+		"zoom %d, view %d,%d, selected %d, crossed %d, tip armed %d shown %d", cmd, AL_MSG_ID, AL_MSG_KIND, AL_MSG_CTY, AL_SCREEN,
+		*(int *)0x004f0350, g_alLabelId, g_alLabel.left, g_alLabel.top, g_alLabel.right, g_alLabel.bottom, g_alBanner.text,
+		AL_HIST_OPEN ? "open" : "closed", g_alHN, alerts_hold_steps(), MAP_ZOOM_NOW(), *(int *)0x005651b4, *(int *)0x005651b8,
+		*(int *)0x0057c93c, g_alCrossed, AL_TIP_ARMED, AL_TIP_SHOWN(AL_TIP_INVASION));
+	for (int i = 0; i < g_alHN && cmd == 5; i++) logf_("  history %d: %s %d county %d cell %d: %s", i, g_alH[i].season >= 1 && g_alH[i].season <= 4 ? kAlSeason[g_alH[i].season - 1] : "?",
+		g_alH[i].year, g_alH[i].county, g_alH[i].rec, g_alH[i].text);
+	(void)county;
+	return 0;
 }
 // Two arrow buttons on the side panel's name plate, either side of the county's name, or at the
 // foot of the army panel (army_panel_keep) when one of the player's armies is selected: clicking
@@ -12886,6 +13506,7 @@ static void draw_msg(draw_msg_t orig)
 	g_drawingLeft = wide;
 	BOOL spans = wide && msg_spans_begin();
 	orig();
+	if (orig == o_msg_a) alerts_letter_drawn();   // (on the scroll, so in its spans)
 	if (spans) msg_spans_end();
 	g_drawingLeft = FALSE;
 }
@@ -13070,7 +13691,9 @@ typedef void (__cdecl *tutorial_t)(int);
 static tutorial_t o_tutorial;
 static void __cdecl h_tutorial(int id)
 {
-	if (g_tutorialOnce && id >= 200 && id < 232) {
+	// The game refuses a tip while another is up (screen 0x27): with the invasion tip fix (B101, alerts_*) it isn't
+	// marked as seen then, or it would never come (the fix asks for it again once the other is closed).
+	if (g_tutorialOnce && id >= 200 && id < 232 && !(g_alTipFix && *(BYTE *)0x004eac50 == 0x27)) {
 		char v[32];
 		GetPrivateProfileStringA("Tutorial", "Seen", "0", v, sizeof v, g_iniPath);
 		DWORD seen = strtoul(v, NULL, 16), bit = 1u << (id - 200);
@@ -13342,11 +13965,24 @@ static void menu_scroll_draw(void)
 	BYTE savedScreen = *(BYTE *)0x004eac50;
 	if (savedScreen == 0x1c || savedScreen == 0x1f) *(BYTE *)0x004eac50 = 0;
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, MS_W / 16, MS_H / 16);
+	if (g_menuHist) { // the message history (alerts, H): its own lines on the same scroll, no tabs or rows
+		for (int k = 0; k < MENU_TABS; k++) SetRectEmpty(&g_menuTabRect[k]);
+		g_menuRows = 0;
+		SetRectEmpty(&g_menuLink); SetRectEmpty(&g_menuReset); SetRectEmpty(&g_menuBattleLink);
+		SetRectEmpty(&g_helpBtn[0]); SetRectEmpty(&g_helpBtn[1]);
+		al_hist_draw(x0, y0, MS_W, MS_H);
+		SetRect(&g_menuBox, x0, y0, x0 + MS_W, y0 + MS_H);
+		*(BYTE *)0x004eac50 = savedScreen;
+		g_ownScroll = FALSE;
+		return;
+	}
 	ctext(menu_title(), x0, y0 + 18, MS_W, title, ink);
 	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
+	int sepY = y0 + 64;   // the line under the tabs
 	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
-	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used.
-		int tw[MENU_TABS], total = 0, sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
+	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
+	  // that is too wide (F10's six, with Alerts), they go on two lines, as even as their widths allow.
+		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
 		void *tf = body;
 		for (int pass = 0; pass < 2; pass++) {
 			sum = 0;
@@ -13355,19 +13991,33 @@ static void menu_scroll_draw(void)
 			if (gap >= 8) break;
 			tf = small;
 		}
-		gap = max(gap, 4);
-		total = sum + (shown - 1) * gap;
-		int tx = x0 + (MS_W - total) / 2;
-		for (int k = 0; k < MENU_TABS; k++) {
-			if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
-			int w = tw[k], cx = tx + w / 2;
-			ctext(kMenuTab[k], cx - w / 2 - 4, y0 + 44, w + 8, tf, k == g_menuTab ? red : ink);
-			if (k == g_menuTab) { line(cx - w / 2, y0 + 57, cx + w / 2, y0 + 57, red); line(cx - w / 2, y0 + 58, cx + w / 2, y0 + 58, red); }
-			SetRect(&g_menuTabRect[k], cx - w / 2 - gap / 2, y0 + 42, cx + w / 2 + gap / 2, y0 + 61);
-			tx += w + gap;
+		int ws[MENU_TABS], m = 0;   // the shown tabs' widths, in order
+		for (int k = 0; k < MENU_TABS; k++) if (menu_tab_shown(k)) ws[m++] = tw[k];
+		int first = gap >= 8 ? m : menu_tab_split(ws, m, 8);   // how many on the first line
+		int lines = first < m ? 2 : 1;
+		if (lines == 2) sepY = y0 + 69;
+		for (int L = 0; L < lines; L++) {
+			int a = L ? first : 0, b = L ? m : first, lsum = 0;
+			for (int i = a; i < b; i++) lsum += ws[i];
+			int lg = b - a > 1 ? max(4, min(18, (room - lsum) / (b - a - 1))) : 18;
+			int ty = lines == 1 ? y0 + 44 : y0 + 39 + L * 15, ul = lines == 1 ? 13 : 12;
+			int tx = x0 + (MS_W - (lsum + (b - a - 1) * lg)) / 2;
+			for (int k = 0, slot = 0; k < MENU_TABS; k++) {
+				if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
+				int i = slot++;
+				if (i < a || i >= b) continue;
+				int w = tw[k], cx = tx + w / 2;
+				ctext(kMenuTab[k], cx - w / 2 - 4, ty, w + 8, tf, k == g_menuTab ? red : ink);
+				if (k == g_menuTab) {
+					line(cx - w / 2, ty + ul, cx + w / 2, ty + ul, red);
+					if (lines == 1) line(cx - w / 2, ty + ul + 1, cx + w / 2, ty + ul + 1, red);
+				}
+				SetRect(&g_menuTabRect[k], cx - w / 2 - lg / 2, ty - 2, cx + w / 2 + lg / 2, lines == 1 ? ty + 17 : ty + 13);
+				tx += w + lg;
+			}
 		}
 	}
-	line(x0 + 24, y0 + 64, x0 + MS_W - 24, y0 + 64, ink);
+	line(x0 + 24, sepY, x0 + MS_W - 24, sepY, ink);
 	int n = menu_tab_count(g_menuTab);
 	if (g_menuSel >= n) g_menuSel = 0;
 	g_menuRows = n;
@@ -13412,6 +14062,10 @@ static void menu_scroll_draw(void)
 		ctext("Field battles only (sieges later); high ground: single player", x0, y0 + 174, MS_W, small, ink);
 		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 188, MS_W, small, ink);
 		ctext("Load list: quick and battle, never one of your saves", x0, y0 + 202, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
+		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
+		ctext("Your own counties only; auto-pause in single player only", x0, y0 + 202, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
@@ -14682,6 +15336,7 @@ static void install_wide(void)
 	hook_code((BYTE *)0x0040ccfa, kBlockPrologue, sizeof kBlockPrologue, h_yesno_draw, &o_yesno_draw);
 	static const BYTE kTutorialPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 }; // push ebp; mov ebp,esp; sub esp,4
 	hook_code((BYTE *)0x00476da9, kTutorialPrologue, sizeof kTutorialPrologue, h_tutorial, &o_tutorial);
+	alerts_install();   // campaign alerts: the tips' ladder (B101) and an army entering a county
 	hook_code((BYTE *)0x00402009, kTutorialPrologue, sizeof kTutorialPrologue, h_edit_text, &o_edit_text); // same prologue
 	srand(GetTickCount());
 	static const BYTE kEndPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 }; // push ebp; mov ebp,esp; sub esp,4
@@ -15227,6 +15882,7 @@ static char __cdecl h_game_frame(void)
 	}
 	char r = o_game_frame();
 	ab_frame();   // the army bar, gauge and report: the figures read for the picture (nothing changed)
+	alerts_frame();   // campaign alerts: the letters seen, the warnings looked for (nothing changed)
 	yesno_keep();
 	clicklog_frame();
 	return r;
@@ -15427,6 +16083,7 @@ static int __cdecl h_logic_steps(void)
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
 	if (*(BYTE *)0x004eac50 == 0x1e && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) return bspeed_steps(0);
+	if (alerts_hold_steps()) return bspeed_steps(0);   // [Game] AlertPause: an important alert waits to be read (single player)
 	mp_order_frame();   // Modern's multiplayer orders: at most one a frame
 	int n = bspeed_steps(o_logic_steps());   // the battle speed keys: half, 2 or 3 times the game's steps
 	if (g_battleSpeed > 1 && n > 0 && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) n *= g_battleSpeed;   // [Debug] BattleSpeed (tests)

@@ -455,8 +455,8 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on four tabs, Display, Performance, Quality
-of life and System (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
+Press **F10** in the game: a scroll lists the settings on five tabs, Display, Performance, Quality
+of life, System and Alerts (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
 tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
 lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
 turn them). The line at the bottom of the F10 scroll opens it
@@ -558,6 +558,12 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
+| Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
+| Alerts | Message history | On (H), Off | Off | `AlertHistory` |
+| Alerts | Enemy army warning | On, Off | Off | `AlertEnemy` |
+| Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
+| Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
+| Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
 
 The Experimental tab's 2.5D rows are work in progress, from the next battle, in field battles only (sieges later). The 2.5D
 battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
@@ -570,6 +576,17 @@ from its start. Both are the game's own saves, files `_QUICK.sav` and `_BATTLE.s
 `quick` and `battle`), so they load without the patch too; the save box can't make a name with `_`, so they
 never overwrite a save of yours. The game itself already
 keeps a save of each of the last three seasons: `LASTTURN` (this season), `OLD_TURN` and `SAFETURN`.
+The **Alerts** tab (all off by default) helps with the county map's letters. Go there on letters puts "Go there (G)"
+on a letter that names a county (an unhappy county, a revolt, a siege, an invasion...): click it or press G and the
+map moves to that county and selects it. Message history keeps this game's last 12 letters and warnings: H opens
+them on a scroll (newest first), a click on a red line goes to its county, H, Esc or a click outside closes it. Enemy army
+warning shows a banner when another lord's army comes next to one of your counties, only where the map
+already shows it (fog of war counts; allies are left out). Food warning shows a banner after the season's report
+when a county's grain or cattle will last one season or less at what it eats now (the harvest is not counted). G
+goes to a banner's county. Invasion tip fix keeps the "Invasions:" tip for the next time when the game could not
+show it (open-lords2's B101), and a tip the game could not show is no longer marked as seen. Auto-pause on alerts
+(single player only) holds the game while an important letter or a banner is on screen. The alerts work in
+multiplayer too, each player's own; nothing is saved with the game.
 
 **Run as administrator** (System, on by default). Steam's copy of the game asks Windows to run it as
 administrator, which can be insecure, especially in multiplayer games. Turned off, Steam's copy restarts as
