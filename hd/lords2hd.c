@@ -15316,13 +15316,14 @@ static int __cdecl h_logic_steps(void)
 // otherwise, or with the Windows DirectPlay or an older dplayx.dll, every player plays the original rules.
 // mp_rules_sync tells dplayx who we are; rule_on reads the game's rules. The battle fixes and Enemy tactics
 // (fix_on) keep state of their own that the sync check and the resync don't cover: single player only for now.
-enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS, RU_COUNT };
+enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS, RU_MARCH, RU_COUNT };
 // (RU_ORDERS is no fix: it says every player runs this same DLL, so the new battle orders (B2) may be sent)
-static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders" };
+static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders", "march fix" };
 typedef int (WINAPI *RulesGetFn)(DWORD *);
 static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx)
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
-static BOOL g_canWheat, g_canCastleCap, g_canSiege;   // their code went in (the ration fix's: g_rationHooked)
+static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
+static BOOL g_fixMarch;   // [Game] MarchFix (stuck armies, march_stub)
 static BOOL rule_on(int r, BOOL local)
 {
 	if (!*(int *)0x00553030) return local;
@@ -22925,10 +22926,10 @@ static void mp_rules_sync(void)
 	}
 	if (set) {
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
-			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) |
+			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) | (g_canMarch ? 1u << RU_MARCH : 0) |
 			bc_rule_can(g_bcModernCan);
 		DWORD want = (!g_mpOffer ? 0 : ((g_jenMods && g_fixRation) ? 1u << RU_RATION : 0) | (g_fixWheat ? 1u << RU_WHEAT : 0) |
-			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0)) |
+			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) | (g_fixMarch ? 1u << RU_MARCH : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
 		if (can != lastCan || want != lastWant) set(id, can, want), lastCan = can, lastWant = want;
@@ -22985,8 +22986,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d RunInBackground=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_runBackground);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d MarchFix=%d RunInBackground=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixMarch, g_runBackground);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -23262,6 +23263,44 @@ static void mf_install(void)
 	logf_("more figures %s (parts %d)", g_moreFigures ? "on" : "off", g_mfParts);
 }
 
+// Stuck armies. An army walks from square to square in 16 steps (+0x149; at rest +0x14b bit 0 is set). Each tick
+// of a march (FUN_00465d28) an army at rest takes the next square of its route and asks FUN_0046f434 which way it
+// lies, 8 meaning "already there", which ends the march. An army halfway into a square jumps (0x465d66) to that same
+// check with the two locals it never set: whatever an earlier call left there. When that happened to be the
+// square the army was walking into, the march ended with the step half done (+0x14c 0, bit 0 clear), and every
+// later order ended the same way: the army never moved again and was drawn half a square back, where a click
+// finds the square it left (found in a saved game, where the leftovers were (12,12)). The step
+// itself (FUN_0046634d) doesn't use the direction while halfway: now it gets the army's facing and goes on.
+#define MARCH_HALFWAY_AT 0x00465d66   // jz 0x004660dc, after test al,1 (bit 0: at rest)
+static const BYTE kMarchHalfway[] = { 0x0F, 0x84, 0x70, 0x03, 0x00, 0x00 };
+__attribute__((used)) static int l2hd_march_halfway(void)   // the facing to step on with, or -1: the game's own check
+{
+	return rule_on(RU_MARCH, g_fixMarch) ? *(BYTE *)(0x0052f0b9 + *(int *)0x005533e8 * 0x1a4) : -1;
+}
+__attribute__((naked)) static void march_stub(void)
+{
+	__asm__("jnz 1f\n\t" "pushal\n\t" "call _l2hd_march_halfway\n\t" "movl %eax, 28(%esp)\n\t" "popal\n\t"
+		"testl %eax, %eax\n\t" "js 2f\n\t" "movl %eax, -4(%ebp)\n\t" "pushl $0x00466164\n\t" "ret\n"   // push [ebp-4]; call the step
+		"2:\n\t" "pushl $0x004660dc\n\t" "ret\n"
+		"1:\n\t" "pushl $0x00465d6c\n\t" "ret");
+}
+
+// The end of a turn (FUN_004651b9) stops every march (+0x14c = 0) and its moves used, also of an army halfway into
+// a square: such an army stayed half a step back until its next order. Saved games from before the fix keep them.
+typedef void (__cdecl *turn_marches_t)(void);
+static turn_marches_t o_turn_marches;
+static void __cdecl h_turn_marches(void)
+{
+	o_turn_marches();
+	if (!rule_on(RU_MARCH, g_fixMarch)) return;
+	for (int a = 1; a < 0x97; a++) {
+		BYTE *o = (BYTE *)(0x0052f0b0 + a * 0x1a4);
+		if (!o[0x08] || (o[0x14b] & 1) || o[0x149] <= 0 || o[0x149] >= 16) continue;
+		o[0x149] = 0; o[0x14a] = 0; o[0x14b] |= 1; o[0x1b] = 0;   // as FUN_0046634d ends a step
+		logf_("march fix: army %d finished its half step on (%d,%d)", a, o[0x0a], o[0x0b]);
+	}
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
@@ -23277,6 +23316,15 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a6270, kStep18, sizeof kStep18, h_ai_march, &o_ai_march);
 	if (!g_canSiege) g_fixSiegeGarrison = FALSE;
 	logf_("siege garrison fix %s", g_fixSiegeGarrison ? "on" : "off");
+	g_fixMarch = GetPrivateProfileIntA("Game", "MarchFix", 1, g_iniPath) != 0;
+	BYTE *mh = (BYTE *)MARCH_HALFWAY_AT;
+	g_canMarch = (mh[0] == 0xE9 && *(DWORD *)(mh + 1) + MARCH_HALFWAY_AT + 5 == (DWORD)march_stub) ||   // (the tests: in already)
+		(!memcmp(mh, kMarchHalfway, sizeof kMarchHalfway) && redirect(mh, sizeof kMarchHalfway, march_stub));
+	if (!g_canMarch) logf_("not hooked: unexpected code at %p", (void *)mh), g_fixMarch = FALSE;
+	static const BYTE kStep04M[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 }; // push ebp; mov ebp,esp; sub esp,4
+	g_canMarch = g_canMarch && hook_code((BYTE *)0x004651b9, kStep04M, sizeof kStep04M, h_turn_marches, &o_turn_marches);
+	if (!g_canMarch) g_fixMarch = FALSE;
+	logf_("march fix %s", g_fixMarch ? "on" : "off");
 	// Enemy sieges (F9 Battles, single player): at Any army, the default, the hooks only run the
 	// game's own functions.
 	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
