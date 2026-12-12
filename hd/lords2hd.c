@@ -24647,7 +24647,8 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 
 // Enemy sieges: at every Enemy tactics level, single player only, a computer lord's army
 // starts a siege only with at least g_lsiegeSet (2 or 3, F9 Battles: Enemy sieges need) times the castle's garrison in
-// men, or a full army (the game's army limit, 1500) where that is more than an army may hold. The garrison is the men of the army in the castle;
+// men, or 9/10 of a full army (the game's army limit: 1350 of 1500) where that is more: merging armies (lsiege_gather)
+// can't pass the limit, so a full army's need was seldom met. The garrison is the men of the army in the castle;
 // oil, walls and the castle's kind don't count; sieges already running are left alone. A siege starts when an
 // army steps onto an enemy castle's cell (FUN_004686a0 -> FUN_004a7ca2 -> FUN_004a7e0a), for every lord, so:
 // - the start (FUN_004a7ca2) turns a weaker computer army away (and it drops that target), whatever led it there;
@@ -24655,13 +24656,16 @@ static void __cdecl h_castle_enter(unsigned army, int county)
 //   county 0x57bf4b), an army's move to a county (FUN_004a64ca: a castle with a garrison means its castle cell)
 //   and the roaming army's target pick (FUN_004a0649, from FUN_004a5b1f: the nearest county of a lord it is at
 //   war with that borders its own, a defended castle counting 40 cells further) skip castles it is too weak for.
-// Too weak, the army goes for another county it can take; with none, back to its own nearest county's centre (not
-// into its castle, where it would stay as the garrison), and it waits there until a target is in reach.
+// Too weak, the army goes for another county it can take; with none, it gathers men (lsiege_gather): it joins the
+// biggest waiting army of its lord in the lord's county nearest it (not in a castle, where it would stay as the
+// garrison), and they merge, until one of them is strong enough for a target.
 // Army record 0x52f0b0 + a*0x1a4: +0 owner, +0x10 county now, +0x1a mode (2 roam), +0x150 free for an order,
 // +0x151 target county, +0x16/+0x17 the cell it walks to, +0x14c walking, +0x168 men. County 0x53f9b0 + c*0x300:
 // +5 owner, +0x6c/+0x6d centre cell, +0x1bc garrison army, +0x1c0 castle kind (0 none), +0x1c1 the old kind while
 // building, +0x1c2 a skip flag, +0x1c3 1 = being built. Players 0x57bf00 + p*0x160: +5 set for a human lord.
 static int g_lsiegeArmy;  // the army whose roaming step (FUN_004a5b1f) runs: the target pick picks for it
+static int g_lsiegeHold;      // the roaming army h_ai_walk left waiting where it stands (its step then walks nowhere)
+static int g_lsiegeSkipped;   // enemy counties the target pick left out as too strong for its army (lsiege_pick)
 typedef void (__cdecl *army_county_fn)(int, unsigned);
 typedef int (__cdecl *player_county_fn)(unsigned, int);
 typedef int (__cdecl *army_fn)(int);
@@ -24685,7 +24689,7 @@ static int lsiege_need(int garrisonMen)   // men an army needs to besiege a garr
 {
 	long long need = (long long)(g_lsiegeSet ? g_lsiegeSet : LSIEGE_FACTOR) * (garrisonMen > 0 ? garrisonMen : 0);
 	DWORD lim = army_limit();
-	if (lim > 0 && need > (long long)lim) need = lim;
+	if (lim > 0 && need > (long long)lim * 9 / 10) need = (long long)lim * 9 / 10;   // reachable by merging
 	return (int)need;
 }
 static BOOL computer_army(int a)
@@ -24717,7 +24721,8 @@ static int lsiege_pick(unsigned player, int from, int army)
 	if (from < 0 || from > n) return 0;
 	for (int c = 1; c <= n; c++) {
 		unsigned own = S3_CTY(c, 5);
-		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c) || lsiege_weak(army, c)) continue;
+		if (own == player || !g_atWar(player, own) || !g_bordersOwn(player, c)) continue;
+		if (lsiege_weak(army, c)) { g_lsiegeSkipped++; continue; }
 		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
 		if (S3_CTY(c, 0x1c0) && S3_GARRISON(c)) d += 40;
 		int loot = *(int *)(0x0053fc00 + c * 0x300), store = *(int *)(0x0053fbd4 + c * 0x300);
@@ -24748,8 +24753,62 @@ static void lsiege_log(int a, int c, const char *what, int to)
 		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
 		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
 }
-// Another county, or home: the army's orders as FUN_004a64ca leaves them.
-static void lsiege_elsewhere(int a, int c)
+// The lord's too-weak armies gather (1.9.1: before, a turned-away army was left with no target and marked busy, so
+// neither its roaming step nor the lord's campaign moved it again: the lord kept raising armies that stood apart).
+// b waits in county home: one of the lord's armies on the map there, roaming, with no target, not in a castle or a siege.
+static BOOL lsiege_waits(int b, unsigned owner, int home)
+{
+	return b > 0 && b < 0x97 && S3_ARMY(b, 8) == 1 && (unsigned)(signed char)S3_ARMY(b, 0) == owner && S3_ARMY(b, 0x10) == home &&
+		S3_ARMY(b, 0x1a) == 2 && !S3_ARMY(b, 0x151) && !S3_ARMY(b, 0x198) && !S3_ARMY(b, 0x199);
+}
+static void lsiege_glog(int a, const char *what, int to)
+{
+	static short last[0x97];   // (what it did last time, logged once)
+	short k = (short)(what[0] * 64 + to);
+	if (a <= 0 || a >= 0x97 || last[a] == k) return;
+	last[a] = k;
+	logf_("enemy sieges: army %d (lord %d, %d men) gathers men: %s %d", a, (signed char)S3_ARMY(a, 0), S3_MEN(a), what, to);
+}
+// For army a with no target in reach: walk to the biggest waiting army of its lord in the lord's county nearest it, to
+// merge with it (the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
+// centre; TRUE: the game should walk it there. FALSE: it waits where it stands, free for the lord's orders (+0x150,
+// as the game marks an army that has arrived), as the biggest one there or with no room to merge.
+static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
+{
+	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
+	int now = S3_ARMY(a, 0x10), home = lsiege_home(owner, from);
+	S3_ARMY(a, 0x151) = 0;
+	if (home) {
+		int m = 0, best = -1;
+		if (now == home) m = a, best = S3_MEN(a);
+		for (int b = 1; b < 0x97; b++)
+			if (b != a && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
+		DWORD lim = army_limit();
+		if (m && m != a && lim && (DWORD)(S3_MEN(a) + S3_MEN(m)) > lim) m = now == home ? a : 0;   // no room: wait apart
+		if (m && m != a) {
+			lsiege_glog(a, "joins army", m);
+			S3_ARMY(a, 0x150) = 0;
+			S3_ARMY(a, 0x16) = S3_ARMY(m, 0x0a);
+			S3_ARMY(a, 0x17) = S3_ARMY(m, 0x0b);
+			return TRUE;
+		}
+		if (!m) {
+			lsiege_glog(a, "to county", home);
+			S3_ARMY(a, 0x150) = 0;
+			g_walkCentre(a, (unsigned)home);
+			S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
+			S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
+			return TRUE;
+		}
+		lsiege_glog(a, "waits in county", home);
+	} else lsiege_glog(a, "waits, no county of its own", 0);
+	S3_ARMY(a, 0x150) = 1;
+	S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
+	S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
+	return FALSE;
+}
+// Another county, or gathering: the army's orders as FUN_004a64ca leaves them.
+static BOOL lsiege_elsewhere(int a, int c)   // FALSE: it waits where it stands
 {
 	unsigned owner = (unsigned)(signed char)S3_ARMY(a, 0);
 	int now = S3_ARMY(a, 0x10), from = now > 0 && now <= counties_n() ? now : c;
@@ -24758,21 +24817,10 @@ static void lsiege_elsewhere(int a, int c)
 		lsiege_log(a, c, "goes for county", alt);
 		S3_ARMY(a, 0x151) = (BYTE)alt;
 		o_ai_walk(a, (unsigned)alt);
-		return;
+		return TRUE;
 	}
-	S3_ARMY(a, 0x151) = 0;
-	S3_ARMY(a, 0x150) = 0;
-	int home = lsiege_home(owner, from);
-	if (home) {
-		lsiege_log(a, c, "back to county", home);
-		g_walkCentre(a, (unsigned)home);
-		S3_ARMY(a, 0x16) = (BYTE)*(int *)0x00569570;
-		S3_ARMY(a, 0x17) = (BYTE)*(int *)0x00569578;
-	} else {
-		lsiege_log(a, c, "stays, no county of its own", 0);
-		S3_ARMY(a, 0x16) = S3_ARMY(a, 0x0a);   // where it stands
-		S3_ARMY(a, 0x17) = S3_ARMY(a, 0x0b);
-	}
+	lsiege_log(a, c, "gathers men in county", lsiege_home(owner, from));
+	return lsiege_gather(a, from);
 }
 static void __cdecl h_siege_start(int army, unsigned county)
 {
@@ -24796,7 +24844,10 @@ static void __cdecl h_siege_start(int army, unsigned county)
 }
 static void __cdecl h_ai_walk(int army, unsigned county)
 {
-	if (lsiege_weak(army, (int)county)) { lsiege_elsewhere(army, (int)county); return; }
+	if (lsiege_weak(army, (int)county)) {
+		if (!lsiege_elsewhere(army, (int)county) && army == g_lsiegeArmy) g_lsiegeHold = army;   // (its roaming step: no walk)
+		return;
+	}
 	o_ai_walk(army, county);
 }
 static int __cdecl h_ai_target(unsigned player, int from)
@@ -24806,10 +24857,15 @@ static int __cdecl h_ai_target(unsigned player, int from)
 }
 static int __cdecl h_ai_roam(int army)
 {
-	int was = g_lsiegeArmy;
-	g_lsiegeArmy = army;
+	int was = g_lsiegeArmy, skipped = g_lsiegeSkipped;
+	g_lsiegeArmy = army; g_lsiegeSkipped = 0; g_lsiegeHold = 0;
 	int r = o_ai_roam(army);
-	g_lsiegeArmy = was;
+	if (g_lsiegeHold == army) r = 0;   // turned away to wait where it stands
+	// nothing in reach because of the rule (not a siege of its own, not an order): it gathers with the lord's others
+	if (!r && g_lsiegeSkipped && lsiege_on() && computer_army(army) && !S3_ARMY(army, 0x199) && !S3_ARMY(army, 0x151) &&
+		S3_ARMY(army, 0x1a) == 2)
+		r = lsiege_gather(army, S3_ARMY(army, 0x10));
+	g_lsiegeArmy = was; g_lsiegeSkipped = skipped;
 	return r;
 }
 static void __cdecl h_ai_campaign(int player, int army)
