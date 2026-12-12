@@ -103,6 +103,6 @@ TEST(difficulty_help_while_its_list_is_open)
 	*(int *)0x0055306c = 4; *(int *)0x005530f0 = 2; CHECK(!dif_help_on());    // closed
 	*(int *)0x005530f0 = 9; g_difHelp = FALSE; CHECK(!dif_help_on());         // DifficultyHelp=0
 	g_difHelp = TRUE;
-	CHECK_EQ((int)(sizeof kDifHelp / sizeof kDifHelp[0]), 6);                 // a heading, the four levels, a footnote
+	CHECK_EQ((int)(sizeof kDifHelp / sizeof kDifHelp[0]), 7);                 // a heading, the four levels, two footnotes (battles)
 	*(int *)0x005530f0 = f0; *(int *)0x0055306c = opt; *(int *)0x0057c8fc = bf;
 }

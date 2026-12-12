@@ -13246,6 +13246,7 @@ static const char *const kDifHelp[] = {
 	"hard: 700 to 1100 gold a turn, twice the goods; wages a tenth; 40 more weapons; militias 50; 4 ready fields.",
 	"impossible: 1200 to 1800 gold a turn, three times the goods; wages a tenth; 60 more weapons; militias 60; 4 fields.",
 	"A county you take loses 10, 30, 50 or 70 happiness. Your wages are a quarter of your men.",
+	"Battles: it doesn't change how they fight; F9's Enemy tactics does.",
 };
 static BOOL dif_help_on(void)
 {
@@ -13256,7 +13257,7 @@ static void dif_help_draw(HDC dc, int vw, int vh)
 	// the carved stone: game x 64 .. 367, y 8 .. 172 (as client_to_game_ maps the picture: al_to_game)
 	int x0 = MulDiv(64 + g_off - g_showX, vw, g_showW), x1 = MulDiv(367 + g_off - g_showX, vw, g_showW);
 	RECT b = { x0, MulDiv(8, vh, GAME_H), x1, MulDiv(172, vh, GAME_H) };
-	int fh = max(11, vh / 50), pad = fh / 2, edge = max(2, fh / 8);
+	int fh = max(11, vh / 53), pad = fh / 2, edge = max(2, fh / 8);
 	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
 	HGDIOBJ o = SelectObject(dc, f);
 	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
@@ -13267,7 +13268,7 @@ static void dif_help_draw(HDC dc, int vw, int vh)
 	RECT t = { b.left + pad, b.top + pad / 2, b.right - pad, b.bottom - pad / 2 };
 	int sel = *(int *)0x0053f290;
 	for (int i = 0; i < (int)(sizeof kDifHelp / sizeof kDifHelp[0]) && t.top < t.bottom; i++) {
-		SetTextColor(dc, i == 0 || i == 5 ? RGB(60, 40, 20) : i - 1 == sel ? RGB(150, 20, 10) : RGB(40, 30, 20));
+		SetTextColor(dc, i == 0 || i >= 5 ? RGB(60, 40, 20) : i - 1 == sel ? RGB(150, 20, 10) : RGB(40, 30, 20));
 		RECT r = t;
 		int h = DrawTextA(dc, kDifHelp[i], -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT);
 		t.top += h + (i == 0 || i == 4 ? pad / 2 : pad / 4);
