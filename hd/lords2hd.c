@@ -3024,7 +3024,7 @@ static BYTE *sprite_set_read(AFILE *f, int frame, long *bytes)
 // Seasonal art: lords2hd\sprites\<file>_<season>.bin, where there is one, stands in for <file>.bin in
 // that season (the Town Center's picture and overlays). The game keeps the season at 0x57c934 (1..4)
 // and loads the Town Center's files again each time it opens, so a new season shows from the next visit.
-// [Display] Seasons=0 (F10, Display: "Seasonal Town Center") keeps the original Town Center all year.
+// [Display] Seasons=0 (F10, Display: "Seasons: town, battles") keeps the original Town Center and battlefields all year.
 static const char *season_name(void)
 {
 	static const char *names[] = { "spring", "summer", "autumn", "winter" };
@@ -6288,7 +6288,7 @@ static const char *const kSystemNoWrite[] = {   // and after it, when Off can't 
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasonal Town Center", "Darker Town Center",
+	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Mop-Up archers", "Soldiers in big battles",
@@ -14924,7 +14924,7 @@ static void menu_scroll_draw(void)
 		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
-		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
+		ctext("Seasons, darker look: from the next town visit or battle", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_SYSTEM) { // under its two rows (they end at y0 + 104): why

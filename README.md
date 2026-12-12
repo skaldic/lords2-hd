@@ -548,7 +548,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
 | Display | County map zoom-out | On, Off | On | `CountyZoom` |
-| Display | Seasonal Town Center | On, Off (original) | On | `Seasons` |
+| Display | Seasons: town, battles | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
@@ -734,7 +734,7 @@ other mods.
 
 ![The Performance tab and the FPS counter](https://github.com/skaldic/lords2-hd/releases/latest/download/performance.jpg)
 
-With Battle zoom-out on, `Seasons` (Display, Seasonal Town Center) also makes the battlefields and their minimap
+With Battle zoom-out on, `Seasons` (Display, Seasons: town, battles) also makes the battlefields and their minimap
 follow the season, from the next battle, where `lords2hd\sprites` or `lords2hd.pak` has seasonal tiles for them.
 `SoftShadows=1` (off by default, only in `lords2hd.ini`, after a restart), also with Battle zoom-out on, makes troops'
 shadows darken the ground, tinted for the season, instead of being black.

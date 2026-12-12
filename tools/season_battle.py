@@ -18,8 +18,12 @@
 # near-black and a quarter steel or white cloth (L* about 78). On snow at L* 72 the pale parts melted into
 # it; on dark mud (L* 30) the dark troops do. So the snow is a softer grey, L* 65 to 70 (medium 66), and
 # the bare ground is frosty, L* about 47, and only ever a part of the field.
-# usage: season_battle.py <lords2hd.pak or a folder of t32_*.bin> <out folder> [-winter light|medium|heavy] [-preview]
-#   writes <out>\<sheet>_<season>.bin for spring, autumn, winter; -winter: how much snow (default medium);
+# Spring, summer and autumn have two looks too (season_details.py): the season as here (summer: the original),
+# and the same with its details (flowers and blossom; meadow grass going to seed; fallen leaves and softer
+# woods), blended in patches by the same pattern. -nodetails writes 1.9.0's single-look spring and autumn
+# and no summer sheet.
+# usage: season_battle.py <lords2hd.pak or a folder of t32_*.bin> <out folder> [-winter light|medium|heavy] [-nodetails] [-preview]
+#   writes <out>\<sheet>_<season>.bin for spring, summer, autumn, winter; -winter: how much snow (default medium);
 #   -preview also writes <out>\preview\<sheet>.png: the sheet in summer | spring | autumn | winter | bare
 #   winter, side by side.
 # Needs Python with numpy and scipy (and Pillow for -preview).
@@ -393,7 +397,9 @@ def main():
     global winter_look
     args = sys.argv[1:]
     preview = '-preview' in args
-    args = [a for a in args if a != '-preview']
+    plain = '-nodetails' in args
+    args = [a for a in args if a not in ('-preview', '-nodetails')]
+    if not plain: import season_details
     if '-winter' in args:
         i = args.index('-winter')
         if args[i + 1] not in WINTER: raise SystemExit('-winter: ' + ', '.join(WINTER))
@@ -406,10 +412,14 @@ def main():
     if missing: print('not found: ' + ', '.join(missing))
     for n, b in sheets.items():
         made = {'summer': b}
+        if not plain:   # summer: the original with its details
+            with open(os.path.join(dst, '%s_summer.bin' % n), 'wb') as f: f.write(season_details.with_details(b, b, 'summer', n))
         for season in SEASONS:
             out = recolour_sheet(b, season, n)
             check_same_frames(b, out)
             made[season] = out
+            if season != 'winter' and not plain:
+                out = season_details.with_details(b, out, season, n)
             if season == 'winter':
                 made['bare'] = recolour_sheet(b, season, n, True)
                 check_same_frames(b, made['bare'])
