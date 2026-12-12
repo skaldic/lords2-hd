@@ -301,6 +301,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Loading a save** (`LoadFix`): the computer's armies, peasant mobs, merchants and carts move again at
   once after a load; the game kept no map of where they may go in its saves, so they stood still until the
   season ended. Found by the open-lords2 project (their B108). Multiplayer: the host decides
+- **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
+  drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
+  at the end of the turn, or as soon as it's given an order
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few

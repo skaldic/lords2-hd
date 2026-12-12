@@ -124,6 +124,7 @@ TEST(hooks_all_go_in_4_3)
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);                    // Jen With a B's Mods on by default: messages kept up
 	CHECK(g_rationHooked && g_jenMods);
 	CHECK(g_lsiegeOk && g_canSiege);                       // Enemy sieges: their five hooks and the garrison fix's
+	CHECK(g_canMarch && g_fixMarch && o_turn_marches != NULL);   // the march fix: halfway steps, the turn's end
 	free(log);
 	t_unmap_game();
 }
@@ -397,5 +398,67 @@ static int t_null_calls(int wide)
 	t_unmap_game();
 	return bad;
 }
+/* The game's march tick, FUN_00465d28, run on the copied exe for army 10 halfway into a step on square (12,12).
+ * Mid-step the game handed its direction check two locals it never set; whatever an earlier call left in them (12,12
+ * in a saved game) made the check say "already there", and the march ended with the step half done: the army
+ * stuck for good, drawn half a square away from where a click picks it.
+ * The stack under the call is filled with 12s here, so the old code meets those leftovers every time. */
+__attribute__((naked)) static void t_march_tick_stale12(void)
+{
+	__asm__("pushl %edi\n\t" "leal -0x84(%esp), %edi\n\t" "movl $32, %ecx\n\t" "movl $0x0c, %eax\n\t" "cld\n\t" "rep stosl\n\t"
+		"popl %edi\n\t" "movl $0x00465d28, %eax\n\t" "call *%eax\n\t" "ret");
+}
+static void t_army_half_step(int a, int b)   // army 10, the one the tick is for, one tick into a step onto (a,b)
+{
+	*(int *)0x005533e8 = 10;
+	ARMY_B(10, 0x0052f0ba) = (BYTE)a; ARMY_B(10, 0x0052f0bb) = (BYTE)b;
+	ARMY_B(10, 0x0052f0b9) = 4;                 // facing
+	ARMY_B(10, 0x0052f1f9) = 1;                 // step 1 of 16
+	ARMY_B(10, 0x0052f1fa) = 0;
+	ARMY_B(10, 0x0052f1fb) = 0;                 // not at rest
+	ARMY_B(10, 0x0052f1fc) = 2;                 // marching
+	ARMY_B(10, 0x0052f1fd) = 1;                 // on a road: a step every tick
+	ARMY_B(10, 0x0052f200) = 0;
+}
+TEST(hooks_march_finishes_a_step_on_any_square)
+{
+	BOOL on;
+	char *log = t_install(0, &on);
+	if (!log) return;
+	free(log);
+	DWORD old;
+	REQUIRE(VirtualProtect((void *)0x00401000, 0x000e8000, PAGE_EXECUTE_READWRITE, &old));   // the game's code, to run it
+	t_army_half_step(12, 12);
+	t_march_tick_stale12();
+	CHECK_EQ(ARMY_B(10, 0x0052f1fc), 2);        // still marching
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 3);        // the step goes on
+	CHECK_EQ(ARMY_B(10, 0x0052f200), 0);
+	CHECK_EQ(ARMY_B(10, 0x0052f0b9), 4);        // facing as it was
+	for (int i = 0; i < 6; i++) t_march_tick_stale12();
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 15);
+	t_march_tick_stale12();                     // step 16: arrived, at rest on its square
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 0);
+	CHECK_EQ(ARMY_B(10, 0x0052f1fb) & 1, 1);
+	// at rest the jump still goes to the game's own code: no route left, so its march ends there
+	ARMY_B(10, 0x0052f204) = 15;                // moves allowed
+	ARMY_B(10, 0x0052f0b6) = 1;                 // (no new route asked for)
+	ARMY_B(10, 0x0052f1fb) = 1; ARMY_B(10, 0x0052f1fc) = 2; ARMY_B(10, 0x0052f0cc) = 0;
+	t_march_tick_stale12();
+	CHECK_EQ(ARMY_B(10, 0x0052f1fc), 0);
+	CHECK_EQ(ARMY_B(10, 0x0052f200), 1);
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 0);
+	// MarchFix=0, and a multiplayer game without the host's rule: the game's own (the army stuck)
+	g_fixMarch = FALSE;
+	t_army_half_step(12, 12);
+	t_march_tick_stale12();
+	CHECK_EQ(ARMY_B(10, 0x0052f1fc), 0); CHECK_EQ(ARMY_B(10, 0x0052f1f9), 1);
+	g_fixMarch = TRUE; MP_SESSION = 1;
+	t_army_half_step(12, 12);
+	t_march_tick_stale12();
+	CHECK_EQ(ARMY_B(10, 0x0052f1fc), 0); CHECK_EQ(ARMY_B(10, 0x0052f1f9), 1);
+	MP_SESSION = 0;
+	t_unmap_game();
+}
+
 TEST(hooks_no_null_trampoline_called_4_3) { int bad = t_null_calls(0); if (bad >= 0) CHECK_EQ(bad, 0); }
 TEST(hooks_no_null_trampoline_called_widescreen) { int bad = t_null_calls(1); if (bad >= 0) CHECK_EQ(bad, 0); }

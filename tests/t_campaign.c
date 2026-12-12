@@ -174,6 +174,46 @@ TEST(siege_reinforcements_turned_away)
 	CHECK_EQ(t_calls, 4);
 }
 
+/* ================================ march fix: the end of a turn finishes half steps */
+
+static void __cdecl t_turn_marches(void)   // the game's FUN_004651b9: every march stopped, no moves used
+{
+	t_calls++;
+	for (int a = 1; a < 0x97; a++) ARMY_B(a, 0x0052f1fc) = 0, ARMY_B(a, 0x0052f203) = 0;
+}
+static void t_stuck_army(int a)   // as a stuck army was saved: one tick into a step, its march ended
+{
+	ARMY_B(a, 0x0052f0b8) = 1;                  // an army
+	ARMY_B(a, 0x0052f1f9) = 1; ARMY_B(a, 0x0052f1fa) = 2; ARMY_B(a, 0x0052f1fb) = 0x08;
+	ARMY_B(a, 0x0052f0cb) = 1;                  // its walking picture
+	ARMY_B(a, 0x0052f1fc) = 0;
+}
+TEST(march_turn_end_finishes_half_steps)
+{
+	g_fixMarch = TRUE;
+	o_turn_marches = t_turn_marches;
+	t_stuck_army(10);
+	ARMY_B(11, 0x0052f0b8) = 1; ARMY_B(11, 0x0052f1fb) = 1; ARMY_B(11, 0x0052f0cb) = 5;   // at rest: left alone
+	ARMY_B(12, 0x0052f1fc) = 2; ARMY_B(12, 0x0052f203) = 7;                                // marching: stopped (the game's)
+	h_turn_marches();
+	CHECK_EQ(t_calls, 1);
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 0);        // as the step's end leaves it: at rest on its square
+	CHECK_EQ(ARMY_B(10, 0x0052f1fa), 0);
+	CHECK_EQ(ARMY_B(10, 0x0052f1fb), 0x09);
+	CHECK_EQ(ARMY_B(10, 0x0052f0cb), 0);
+	CHECK_EQ(ARMY_B(11, 0x0052f1fb), 1); CHECK_EQ(ARMY_B(11, 0x0052f0cb), 5);
+	CHECK_EQ(ARMY_B(12, 0x0052f1fc), 0); CHECK_EQ(ARMY_B(12, 0x0052f203), 0);
+	CHECK_EQ(ARMY_B(13, 0x0052f1fb), 0);        // an empty slot: nothing made up
+	g_fixMarch = FALSE;                         // off, and multiplayer without the host's rule: the game's own
+	t_stuck_army(10);
+	h_turn_marches();
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 1); CHECK_EQ(ARMY_B(10, 0x0052f1fb), 0x08);
+	g_fixMarch = TRUE; MP_SESSION = 1;
+	h_turn_marches();
+	CHECK_EQ(ARMY_B(10, 0x0052f1f9), 1);
+	CHECK_EQ(t_calls, 3);
+}
+
 /* ================================ Enemy sieges: twice the garrison (LSIEGE_FACTOR; F9 Battles: 2x, 3x, Any army) */
 
 /* 10 counties along a line (centre cell x = +0x6c). Lord 1 is human, lords 2 and 3 the computer; every lord is at war
