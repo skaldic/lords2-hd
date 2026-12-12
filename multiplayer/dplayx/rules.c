@@ -65,6 +65,7 @@ static void ru_recompute(const char *why)
     InterlockedExchange(&ru_have, 1);
     frame[0] = v; frame[1] = 0;
     for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 8);
+    lv_roster_send();   /* lobby.c: who is in, with what, to the joiners that show it */
 }
 
 /* host, cs held: the joiner's T_CAPS */
@@ -78,6 +79,7 @@ static void ru_on_caps(int ci, const BYTE *f, DWORD n)
     memcpy(id, f, RU_ID); id[RU_ID] = 0;
     SLOG("rules: conn %d is '%s', can %08lx%s", ci, id, (unsigned long)G.conns[ci].ru_can,
          memcmp(f, ru_id, RU_ID) ? " - not this patch: the original rules" : "");
+    lv_on_caps(ci, f, n);   /* lobby.c: its version, after id and can */
 }
 
 /* host, cs held: the game starts (its start message, or the lock if that never came): the rules stay as they are, and
@@ -92,6 +94,7 @@ static void ru_lock(const char *why)
     SLOG("rules: %08lx for this game (%s)", (unsigned long)ru_rules, why);
     frame[0] = (DWORD)ru_rules; frame[1] = 1;
     for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 8);
+    lv_roster_send();   /* lobby.c: frozen */
 }
 
 /* host, cs held, before the game's message is queued: the game's start message freezes the rules. It is message type
@@ -113,7 +116,8 @@ static void ru_info(BYTE *info)
 /* joiner, cs held, the host's INFO in hand and G.jout set: tell a host that listens who we are */
 static void ru_join(const BYTE *info, DWORD n)
 {
-    BYTE b[RU_ID + 4];
+    BYTE b[RU_ID + 4 + 32];   /* + lobby.c's version part (an older host reads id and can) */
+    int k;
     ru_host_aware = n >= RU_INFO && !memcmp(info + 92, "L2RU", 4) && *(const DWORD *)(info + 96) == RU_VER;
     if (!ru_host_aware || !ru_set) {
         SLOG("rules: %s - the original rules", !ru_host_aware ? "the host does not decide them (an older dplayx)" : "no HD ddraw here");
@@ -121,7 +125,8 @@ static void ru_join(const BYTE *info, DWORD n)
     }
     memcpy(b, ru_id, RU_ID);
     *(DWORD *)(b + RU_ID) = ru_can;
-    jsend(T_CAPS, b, sizeof b);
+    k = lv_caps_tail(b + RU_ID + 4);
+    jsend(T_CAPS, b, RU_ID + 4 + k);
 }
 
 /* joiner, cs held: the host's T_RULES */

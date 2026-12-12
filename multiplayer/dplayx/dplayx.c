@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DLL_VERSION 14  /* 14: the lords2-relay internet lobby (relay.c): a host lists its game, the address box's "Internet games" lists the rooms in the game's own session list, Open(join) of a room pairs through the relay; game wire unchanged, bumped so v13 and v14 never share a game; later in 14, no bump (Lords2 HD's rules.c, an older v14 ignores it): T_INFO 100 bytes with the "L2RU" marker, T_CAPS 15, T_RULES 16 - the host decides the game's fixes, so one game runs the host's rules and another the original ones, never mixed within a game; 13: session clock - the host's T_PONG carries its session time, every log line is stamped [S <s>] in it, on every PC (diag.c; a v12 peer would send 16-byte pings, so v12 is refused), a summary per session in session.txt, desync.txt gone (the summary and dplayx.log have it), settings in lords2hd.ini; 12: diag.c, T_PING / T_PONG between the DLLs (a v11 peer would not answer them, so v11 is refused) and one DIAG line per second instead of per-message heartbeat lines; game traffic unchanged; 11: AI rally globals (0x56d89c, 0x522f70/74) zeroed at every battle setup on every peer + hashed as battle region ai-rally - battles differ from v10, so v10 is refused; 10: ghost hub (the host's game leaves a locked game -> this process keeps relaying for the joiners and T_HOST makes the lowest remaining player the game host via DPSYS_HOST); 9: peer trust (host validates every game message header and the sender rules, joiner takes host-only messages only from the host), resync authority = host by default, idle-socket caps, receive-queue backpressure; 8: victory fix (standings recomputed after a remote lord is removed), speed-10 and battle pace gated like SP, resync F1-F3 - game results differ from v7, so v7 is refused; 7: per-conn writer threads, sync v7 (epoch, stamped player, save-rest region), T_RESYNC (resync.c, RS_VER 1), pace in PROTO; 6 (+ Connect address box, wire unchanged): pace patch (peers must step alike); 5: T_SYNC frames (sync.c, per-turn sync check); 4: re-host bind fallback, mismatched peers see the game listed; the wire value is PROTO */
+#define DLL_VERSION 14  /* 14: the lords2-relay internet lobby (relay.c): a host lists its game, the address box's "Internet games" lists the rooms in the game's own session list, Open(join) of a room pairs through the relay; game wire unchanged, bumped so v13 and v14 never share a game; later in 14, no bump (Lords2 HD's rules.c, an older v14 ignores it): T_INFO 100 bytes with the "L2RU" marker, T_CAPS 15, T_RULES 16 - the host decides the game's fixes, so one game runs the host's rules and another the original ones, never mixed within a game; then (lobby.c, resume.c, no bump: appended bytes and frames only an aware peer gets) T_INFO 136 bytes with "L2LI", T_CAPS + "L2LV", T_REJECT + "L2RJ", T_ROSTER 17, T_SAVE 18 - the lobby shows versions and rules, a resumed save is checked and sent; 13: session clock - the host's T_PONG carries its session time, every log line is stamped [S <s>] in it, on every PC (diag.c; a v12 peer would send 16-byte pings, so v12 is refused), a summary per session in session.txt, desync.txt gone (the summary and dplayx.log have it), settings in lords2hd.ini; 12: diag.c, T_PING / T_PONG between the DLLs (a v11 peer would not answer them, so v11 is refused) and one DIAG line per second instead of per-message heartbeat lines; game traffic unchanged; 11: AI rally globals (0x56d89c, 0x522f70/74) zeroed at every battle setup on every peer + hashed as battle region ai-rally - battles differ from v10, so v10 is refused; 10: ghost hub (the host's game leaves a locked game -> this process keeps relaying for the joiners and T_HOST makes the lowest remaining player the game host via DPSYS_HOST); 9: peer trust (host validates every game message header and the sender rules, joiner takes host-only messages only from the host), resync authority = host by default, idle-socket caps, receive-queue backpressure; 8: victory fix (standings recomputed after a remote lord is removed), speed-10 and battle pace gated like SP, resync F1-F3 - game results differ from v7, so v7 is refused; 7: per-conn writer threads, sync v7 (epoch, stamped player, save-rest region), T_RESYNC (resync.c, RS_VER 1), pace in PROTO; 6 (+ Connect address box, wire unchanged): pace patch (peers must step alike); 5: T_SYNC frames (sync.c, per-turn sync check); 4: re-host bind fallback, mismatched peers see the game listed; the wire value is PROTO */
 /* PROTO digits: thousands = DLL_VERSION, hundreds = pace patch applied (0/1), tens = 2*exe_ok + slowlink (0..3),
  * units = mpfix (0/1). g_exe_ok / g_pace_ok / g_mpfix are set in exepatch.c, g_slowlink once at load from
  * LOTR2NET_SLOWLINK. DLL_VERSION 7 carries resync wire version RS_VER 1 (a peer of another DLL version is refused). */
@@ -113,7 +113,8 @@ typedef struct Out {
     char tag[16];
 } Out;
 typedef struct { int used; SOCKET s; Out *o; int haveplayer, ncreate, sync_n, rs_n, bad_lord, dt_tok, dt_over, dt_rate, dg_n; DWORD sync_t, rs_t, lord, dt_t, dg_t; u_long ip;
-    int ru_has; DWORD ru_can; char ru_id[RU_ID]; } Conn;   /* ru_*: its T_CAPS (rules.c) */   /* ip: the peer's address (F3 per-address caps) */   /* lord: the one lord slot this conn may speak for (resync.c rs_conn_lord) */
+    int ru_has; DWORD ru_can; char ru_id[RU_ID];
+    int lv_has; DWORD lv_feat; char lv_ver[16]; } Conn;   /* ru_*: its T_CAPS (rules.c); lv_*: its version part of it (lobby.c) */   /* ip: the peer's address (F3 per-address caps) */   /* lord: the one lord slot this conn may speak for (resync.c rs_conn_lord) */
 
 static CRITICAL_SECTION cs;
 static struct {
@@ -831,12 +832,17 @@ static int jsend(BYTE type, const void *p, DWORD n)
     return 0;
 }
 
+static void lv_roster_send(void);                          /* lobby.c */
+static void lv_on_caps(int ci, const BYTE *f, DWORD n);    /* lobby.c */
+static int lv_caps_tail(BYTE *b);                          /* lobby.c */
 #include "sync.c"
 #include "resync.c"
 #include "trust.c"
 #include "diag.c"
 #include "sesslog.c"
 #include "rules.c"
+#include "lobby.c"
+#include "resume.c"
 
 /* ---- v10 ghost hub. The game asks for DPSESSION_MIGRATEHOST and handles DPSYS_HOST (FUN_004b8c3a ->
  * FUN_0043e6a2(4): that peer's game takes the host flag 0x553248 and the host duties). Our joiners reach only the hub
@@ -1010,7 +1016,7 @@ static DWORD WINAPI conn_thread(LPVOID a)
     SOCKET s = ca->s;
     int gen = ca->gen, ci = -1, i, have = 0, tmo = 0;
     DWORD tj;
-    BYTE type, *f, info[RU_INFO];
+    BYTE type, *f, info[LV_INFO];
     DWORD n, ver, mode;
     Out *o;
     u_long ip = ca->ip;
@@ -1044,7 +1050,7 @@ static DWORD WINAPI conn_thread(LPVOID a)
     }
     if (ver != PROTO) {
         logf_("handshake: version mismatch peer=%lu mine=%lu (PROTO digits: thousands = dll version, hundreds = pace patch applied, tens = 2*exe_ok + slowlink where exe_ok = running exe is the known 5 Jun 1997 build, units = mpfix 1/0; both players need the same build, the same exe, the same LOTR2NET_SLOWLINK and the same mpfix setting) - rejecting", ver, PROTO);
-        reject(s, DPERR_UNAVAILABLE);
+        lv_reject(s, DPERR_UNAVAILABLE, LV_REJ_VERSION);   /* lobby.c: + our reason, which a newer joiner shows */
         closesocket(s);
         return 0;
     }
@@ -1065,8 +1071,9 @@ static DWORD WINAPI conn_thread(LPVOID a)
     if (mode == MODE_ENUM) {
         int locked = G.locked || ru_frozen;
         fill_info(info);
+        ru_info(info); lv_info(info);   /* lobby.c: the host's version and rules for the session list (an older joiner reads 92 of up to 256) */
         LeaveCriticalSection(&cs);
-        if (locked) reject(s, DPERR_NOSESSIONS); else sendf(s, T_INFO, info, 92);   /* direct: an enum conn has no writer */
+        if (locked) lv_reject(s, DPERR_NOSESSIONS, LV_REJ_STARTED); else sendf(s, T_INFO, info, LV_INFO);   /* direct: an enum conn has no writer */
         logf_("enum request answered (locked=%d)", locked);
         closesocket(s);
         return 0;
@@ -1075,7 +1082,7 @@ static DWORD WINAPI conn_thread(LPVOID a)
         LeaveCriticalSection(&cs);
         /* rules.c: once the rules are frozen (the game's start message went out) the game has started: no new player */
         logf_("join refused: locked=%d rules frozen=%d players=%d pending from this address=%d", G.locked, ru_frozen, pl_count(), conns_pending_ip(ip));
-        reject(s, DPERR_ACTIVEPLAYERS);
+        lv_reject(s, DPERR_ACTIVEPLAYERS, (G.locked || ru_frozen) ? LV_REJ_STARTED : LV_REJ_FULL);
         closesocket(s);
         return 0;
     }
@@ -1100,12 +1107,14 @@ static DWORD WINAPI conn_thread(LPVOID a)
     G.conns[ci].rs_n = 0; G.conns[ci].rs_t = 0;
     G.conns[ci].dg_n = 0; G.conns[ci].dg_t = 0;
     G.conns[ci].ru_has = 0; G.conns[ci].ru_can = 0;   /* rules.c: until its T_CAPS */
+    G.conns[ci].lv_has = 0; G.conns[ci].lv_feat = 0; memset(G.conns[ci].lv_ver, 0, sizeof G.conns[ci].lv_ver);   /* lobby.c */
     G.conns[ci].dt_tok = DATA_BURST; G.conns[ci].dt_over = 0; G.conns[ci].dt_t = GetTickCount(); G.conns[ci].dt_rate = data_rate();
     InterlockedIncrement(&g_live);
     tj = GetTickCount();
     fill_info(info);
     ru_info(info);   /* rules.c: + the marker (an older joiner reads only the first 92 bytes) */
-    osend(o, T_INFO, info, RU_INFO);
+    lv_info(info);   /* lobby.c: + the host's version and rules */
+    osend(o, T_INFO, info, LV_INFO);
     logf_("joiner connected as conn %d", ci);
     LeaveCriticalSection(&cs);
 
@@ -1200,7 +1209,9 @@ static DWORD WINAPI conn_thread(LPVOID a)
             Player *p = pl_find(*(DWORD *)f);
             if (p && p->conn == ci) { host_remove_player(p, ci); G.conns[ci].haveplayer = 0; ru_recompute("a player left"); }
         } else if (type == T_CAPS) {
-            ru_on_caps(ci, f, n);   /* rules.c */
+            ru_on_caps(ci, f, n);   /* rules.c (and lobby.c's part) */
+        } else if (type == T_SAVE && n >= 4 && G.conns[ci].haveplayer && !G.ghost) {
+            sv_on_host_frame(ci, f, n);   /* resume.c: a joiner's answer about its copy of the save the game loads */
         } else if (type == T_DATA && n >= 8) {
             DPID from = ((DWORD *)f)[0], to = ((DWORD *)f)[1];
             DWORD len = n - 8;
@@ -1345,15 +1356,25 @@ static DWORD join_body(LPVOID a)
     for (;;) {
         BYTE type, *f;
         DWORD n;
-        int q;
+        int q, sv;
         f = o->dead ? NULL : readf(s, &type, &n);   /* after kill_sock: straight to host lost */
         if (f && type == T_RESYNC) {   /* resync.c: file chunks, merged and written outside cs (this thread only) */
             rs_on_frame(f, n, gen);
             free(f);
             continue;
         }
+        if (f && type == T_SAVE) {   /* resume.c: the host's save check and file, written outside cs (this thread only) */
+            sv_on_frame(f, n, o, gen);
+            free(f);
+            continue;
+        }
+        sv = f && type == T_DATA ? sv_join_pre(f, n) : 0;   /* resume.c: the game's load message: is our copy the host's? */
         EnterCriticalSection(&cs);
         if (G.gen != gen) { LeaveCriticalSection(&cs); free(f); break; }
+        if (svhold.on && GetTickCount() - svhold.t >= SV_HOLD_MS) {   /* resume.c: the host's file never came */
+            sv_note("Resuming: the host's save did not arrive in time - the load may fail");
+            sv_release(o, gen, "timed out");
+        }
         if (!f) {
             int k;
             logf_("host connection lost");
@@ -1408,6 +1429,8 @@ static DWORD join_body(LPVOID a)
             dg_on_frame(-1, type, f, n);
         } else if (type == T_RULES) {
             ru_on_rules(f, n);   /* rules.c */
+        } else if (type == T_ROSTER) {
+            lv_on_roster(f, n);   /* lobby.c */
         } else if (type == T_HOST && n >= 4) {   /* v10: the hub's game left; this player plays the game host now */
             DPID id = *(DWORD *)f;
             logf_("game host is now player %08lx%s", (unsigned long)id, id == G.myid ? " - this game (DPSYS_HOST)" : "");
@@ -1417,7 +1440,10 @@ static DWORD join_body(LPVOID a)
             }
             G.gamehost = id;
         } else if (type == T_DATA && n >= 8) {
+            if (sv < 0) sv_hold_begin(sv, f, n);   /* resume.c: our copy is the host's: OK to the host, and the message goes on */
             if (n - 8 > MAXRECV) logf_("oversize data %lu > %d from host - dropped", n - 8, MAXRECV);
+            else if (sv > 0) sv_hold_begin(sv, f, n);   /* resume.c: hold the load message until the host's file is written */
+            else if (svhold.on) sv_hold_add(f, n);  /* resume.c: what follows the held load message waits behind it, in order */
             else if ((q = queue_push_wait(((DWORD *)f)[0], ((DWORD *)f)[1], f + 8, n - 8, o, gen, "host link")) != 0 && q != 3) {
                 /* still full after QWAIT: dropping a game message is a certain desync, end the session cleanly instead */
                 logf_("receive queue full or no memory (%d) - treating it as host lost", QMAX);
@@ -1542,6 +1568,7 @@ static void do_close(int may_ghost)
         rs_reset();
         tr_reset();
         ru_reset();   /* rules.c: no rules outside a session */
+        lv_reset(); sv_reset();   /* lobby.c, resume.c */
         G.open = 0; G.host = 0; G.locked = 0; G.connected = 0; G.myid = 0; G.pidWaiting = 0; G.gamehost = 0;
     }
     LeaveCriticalSection(&cs);
@@ -1680,7 +1707,8 @@ static DPHR WINAPI dp2_Open(Obj *t, DPSD2 *d, DWORD flags)
             DWORD code = (f && type == T_REJECT && n >= 4) ? *(DWORD *)f : (DWORD)DPERR_UNAVAILABLE;
             if (!(code & 0x80000000u)) code = (DWORD)DPERR_UNAVAILABLE;   /* never hand back a success-shaped code from the wire */
             logf_("Open(join) rejected/failed, code=%08lx", code);
-            if (g_menu == 1) snprintf(g_menu_msg, sizeof g_menu_msg, "The host refused: game started or full");
+            lv_on_refused(f && type == T_REJECT ? f : NULL, f ? n : 0, code);   /* lobby.c: why, in words, for ddraw */
+            if (g_menu == 1) lstrcpynA(g_menu_msg, lv_refused, sizeof g_menu_msg);
             free(f);
             closesocket(s);
             return (DPHR)code;
@@ -1698,6 +1726,7 @@ static DPHR WINAPI dp2_Open(Obj *t, DPSD2 *d, DWORD flags)
         G.jsock = s; G.jout = jo; G.lsock = INVALID_SOCKET; G.host = 0; G.open = 1; G.connected = 1; G.myid = 0;
         G.gen++;
         ru_reset(); ru_join(f, n);   /* rules.c: T_CAPS to a host that decides the rules, before our CREATEPL */
+        lv_join(f, n);               /* lobby.c: the host's version and rules */
         clk_open(0);
         ja->s = s; ja->gen = jagen = G.gen; ja->o = jo;
         if (!G.evPid) G.evPid = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -2548,25 +2577,27 @@ static DPHR WINAPI dp2_EnumSessions(Obj *t, DPSD2 *want, DWORD timeout, ENUMSESS
 #define ENUM_WAIT_MS 400
 #define ENUM_FRESH_MS 10000
 static CRITICAL_SECTION enumcs;
-static struct { int running, have, result; LONG gen; DWORD t, seq; char target[140]; BYTE info[92]; } EN;
+static struct { int running, have, result; LONG gen; DWORD t, seq; char target[140]; BYTE info[LV_INFO]; DWORD ninfo, rtt; } EN;   /* info: up to LV_INFO bytes (lobby.c), ninfo of them sent; rtt: HELLO to INFO, ms */
 typedef struct { char host[128]; int port; LONG gen; } EArg;
 
 static DWORD WINAPI enum_thread(LPVOID a)
 {
     EArg *ea = (EArg *)a;
     SOCKET s;
-    BYTE h[16], type, *f = NULL, info[92];
-    DWORD n = 0;
+    BYTE h[16], type, *f = NULL, info[LV_INFO];
+    DWORD n = 0, t0, rtt = 0;
     int res = 0;   /* 0 no answer, 1 session info, 2 refused */
     s = dial_to(ea->host, ea->port, 800);
     if (s != INVALID_SOCKET) {
         memcpy(h, MAGIC, 8);
         *(DWORD *)(h + 8) = PROTO;
         *(DWORD *)(h + 12) = MODE_ENUM;
+        t0 = GetTickCount();
         sendf(s, T_HELLO, h, 16);
         f = readf2(s, &type, &n, 256, 3000);
+        rtt = GetTickCount() - t0;   /* the list's ping: one request and its answer (the dial is not counted) */
         closesocket(s);
-        if (f && type == T_INFO && n >= 92) { memcpy(info, f, 92); res = 1; }
+        if (f && type == T_INFO && n >= 92) { if (n > LV_INFO) n = LV_INFO; memset(info, 0, sizeof info); memcpy(info, f, n); res = 1; }
         else if (f) res = 2;
         free(f);
     }
@@ -2576,7 +2607,7 @@ static DWORD WINAPI enum_thread(LPVOID a)
     EN.result = res;
     EN.gen = ea->gen;
     snprintf(EN.target, sizeof EN.target, "%s:%d", ea->host, ea->port);
-    if (res == 1) memcpy(EN.info, info, 92);
+    if (res == 1) { memcpy(EN.info, info, LV_INFO); EN.ninfo = n; EN.rtt = rtt; }
     EN.t = GetTickCount();
     EN.seq++;
     LeaveCriticalSection(&enumcs);
@@ -2591,8 +2622,8 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
     char host[128], target[140];
     int port, r = -1;
     LONG gen = g_enum_gen;
-    DWORD t0 = GetTickCount(), myseq = 0;
-    BYTE info[92];
+    DWORD t0 = GetTickCount(), myseq = 0, ninfo = 92, rtt = 0;
+    BYTE info[LV_INFO];
     if (name && nn) name[0] = 0;
     get_target(host, &port);
     snprintf(target, sizeof target, "%s:%d", host, port);
@@ -2613,7 +2644,7 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
         if (EN.have && EN.gen == gen && !strcmp(EN.target, target) && GetTickCount() - EN.t < ENUM_FRESH_MS) {
             r = EN.result == 1 ? 1 : EN.result == 2 ? -2 : 0;
             myseq = EN.seq;
-            if (r == 1) memcpy(info, EN.info, 92);
+            if (r == 1) { memcpy(info, EN.info, LV_INFO); ninfo = EN.ninfo; rtt = EN.rtt; }
             if (!EN.running) break;   /* nothing newer is coming */
         }
         if (GetTickCount() - t0 >= ENUM_WAIT_MS) break;
@@ -2625,7 +2656,7 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
     if (seq) *seq = myseq;
     if (r == 1) {
         DPSD2 d;
-        char nm[64];
+        char nm[64], raw[64];
         DWORD to = 0;
         memset(&d, 0, sizeof d);
         d.dwSize = sizeof d;
@@ -2635,8 +2666,9 @@ static int enum_once(DPSD2 *want, ENUMSESS_CB cb, void *ctx, char *name, int nn,
         memcpy(&d.guidInstance, info + 12, 16);
         memcpy(&d.guidApplication, info + 12, 16); /* game compares nothing; real DP echoes the app guid */
         if (want) d.guidApplication = want->guidApplication;
-        memcpy(nm, info + 28, 64);
-        nm[63] = 0;
+        memcpy(raw, info + 28, 64);
+        raw[63] = 0;
+        lv_list_name(raw, info, ninfo, rtt, nm, sizeof nm);   /* lobby.c: + the host's version, rules and ping, when it said */
         d.lpszSessionName = nm;
         logf_("EnumSessions: callback '%s' %lu/%lu (round %lu)", nm, d.dwCurrentPlayers, d.dwMaxPlayers, myseq);
         cb(&d, &to, 0, ctx);
@@ -2700,6 +2732,7 @@ static DPHR WINAPI dp2_Send(Obj *t, DPID from, DPID to, DWORD flags, BYTE *buf, 
     if (!m) { logf_("Send: out of memory"); return DPERR_GENERIC; }
     ((DWORD *)m)[0] = from; ((DWORD *)m)[1] = to; memcpy(m + 8, buf, size);
     rs_host_send(m + 8, size);   /* host, msg 0x16: may ship the resync file first and turn the verdict into a rollback */
+    sv_host_send(to, m + 8, size);   /* host, msg 0x1d (load a save): every joiner checks its copy first (resume.c) */
     tr_on_host_send(to, buf, size);   /* host: our 0x02 tells which lord each joiner plays (trust.c) */
     tr_on_send_offer(buf, size);      /* host: our 0x49 offers may be answered with 0x4a / 0x4b */
     EnterCriticalSection(&cs);

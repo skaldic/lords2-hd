@@ -6135,6 +6135,11 @@ static void bl_gpu_release(void);
 static BOOL bl_wz_gpu(const DWORD *src, int top, int fw, int fh, const int *xi, const BYTE *xw, const int *yi, const BYTE *yw);   // (the zoom on the card)
 static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWORD *src, int sw, int sh);   // the tilted battlefield (tl_apply)
 static void tl_gpu_release(void);
+static BOOL ml_any(void);   // multiplayer lobby info (ml_poll): the lobby boxes and banners
+static void ml_gpu(ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh);
+static void ml_gpu_release(void);
+static void ml_cpu(HDC dc, int vw, int vh);
+static void ml_frame_check(const DWORD *src, int sw, int sh);
 static void gpu_fail(const char *why, HRESULT hr)
 {
 	logf_("GPU drawing off (%s, %08lx): the CPU draws", why, (unsigned long)hr);
@@ -6147,6 +6152,7 @@ static void gpu_teardown(int state)
 	if (g_gpu.ctx) ID3D11DeviceContext_ClearState(g_gpu.ctx);
 	bl_gpu_release();
 	tl_gpu_release();
+	ml_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -6491,6 +6497,7 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 			if (gpu_upload(g_gpu.ovl, g_gpu.ovlBits, ow, oh, ow)) gpu_pass(GP_KEY, g_gpu.ovlV, ow, oh, bv, v->left, v->top, ow, oh, 0);
 		}
 	}
+	if (ml_any()) ml_gpu(bv, v, vw, vh);   // multiplayer lobby boxes and banners
 	ID3D11ShaderResourceView *none = NULL;
 	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
 	if (g_timing && perf_now() - tSub0 > 30) logf_("gpu: slow draw: back buffer %.1f, passes %.1f, overlay %.1f ms (view %dx%d, source %dx%d)", tSub1 - tSub0, tSub2 - tSub1, perf_now() - tSub2, vw, vh, sw, sh);
@@ -6661,11 +6668,12 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 {
 	int vw = v->right - v->left, vh = v->bottom - v->top;
 	BITMAPINFOHEADER bi = { sizeof bi, sw, -sh, 1, 32, BI_RGB };
-	BOOL cr = g_upscaleCR, menu = g_menuOpen, shot = g_shotViewWanted, stats = g_statsOn, note = bspeed_note_on();
+	BOOL cr = g_upscaleCR, menu = g_menuOpen, shot = g_shotViewWanted, stats = g_statsOn, note = bspeed_note_on(), ml = ml_any();
+	if (ml) ml_frame_check(src, sw, sh);   // multiplayer lobby: is this the setup panel?
 	perf_mark(PS_COMPOSE);
 	if (g_gpuWanted && g_gpu.state >= 0 && gpu_present(v, src, sw, sh)) return;
 	int al = alerts_overlay();
-	if (!cr && !menu && !shot && !stats && !note && !al) {
+	if (!cr && !menu && !shot && !stats && !note && !al && !ml) {
 		SetStretchBltMode(dc, gdiMode);
 		if (gdiMode == HALFTONE) SetBrushOrgEx(dc, 0, 0, NULL);
 		StretchDIBits(dc, v->left, v->top, vw, vh, 0, 0, sw, sh, src, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
@@ -6704,6 +6712,7 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	if (stats) perf_draw(g_outDC, vw, vh);
 	if (note) bspeed_note_draw(g_outDC, vw, vh);
 	if (al) alerts_overlay_draw(g_outDC, vw, vh);
+	if (ml) ml_cpu(g_outDC, vw, vh);   // multiplayer lobby boxes and banners
 	GdiFlush();
 	if (shot && InterlockedExchange(&g_shotViewWanted, 0)) { // testing: the picture as on screen
 		char path[MAX_PATH];
@@ -23893,6 +23902,8 @@ static BOOL mp_rules_id(char *id, size_t size, const char *path)
 	return TRUE;
 }
 
+static void ml_version_set(HMODULE dp);   // multiplayer lobby info (below)
+static void ml_poll(void);
 static void mp_rules_sync(void)
 {
 	static BOOL looked;
@@ -23906,6 +23917,7 @@ static void mp_rules_sync(void)
 		set = dp ? (RulesSetFn)GetProcAddress(dp, "LF_NetRulesSet") : NULL;
 		g_rulesGet = dp ? (RulesGetFn)GetProcAddress(dp, "LF_NetRulesGet") : NULL;
 		if (!set || !g_rulesGet) set = NULL, g_rulesGet = NULL;
+		ml_version_set(set ? dp : NULL);   // the lobby info: our version to dplayx
 		// the id: this DLL's own file (wherever it was loaded from); none if it can't be read, and dplayx then
 		// plays the original rules (no id = not this patch)
 		char me[MAX_PATH] = "";
@@ -23944,6 +23956,348 @@ static void mp_rules_sync(void)
 			logf_("multiplayer battle controls: %s", bc);
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multiplayer lobby info (our dplayx.dll's lobby.c and resume.c: LF_NetLobbyGet). Before, a joiner with another
+// version of the patch silently switched every player to the original rules and Classic battle controls, and a
+// refused join showed only in dplayx.log. Now:
+//   - on the multiplayer setup screen each human player's empty portrait box shows that player's patch version, this
+//     PC's ping to it, and whether it plays the host's fixes (the host's box: the rules the game will play);
+//   - as the game starts, a banner says when it plays the original rules or Classic battle controls instead of what
+//     the host offered, and which player causes it (ml_fallback_text);
+//   - a refused join says why, and a resumed save says what the check of every player's copy found.
+// The version: build.ps1 -Version 1.9.1 (make_release passes its own) defines L2HD_VERSION_RAW; a build without it
+// says "dev". Our own code.
+#ifdef L2HD_VERSION_RAW
+#define ML_STR2(x) #x
+#define ML_STR(x) ML_STR2(x)
+#define L2HD_VERSION ML_STR(L2HD_VERSION_RAW)
+#else
+#define L2HD_VERSION "dev"
+#endif
+enum { ML_SAME, ML_OTHER, ML_NOINFO, ML_UNKNOWN };   // a player's kind (lobby.c: as the host sees it)
+typedef struct { DWORD dpid, lord, kind, can, rtt_ms; int you, host; char name[32], ver[20]; } MlPlayer;   // = lobby.c's LvPlayer
+typedef struct {                                     // = lobby.c's LvLobby
+	DWORD size;
+	int open, host, started, rules_known, host_aware;
+	DWORD rules, want, fixmask;
+	int n;
+	MlPlayer pl[8];
+	char refused[200], resume[160];
+} MlLobby;
+_Static_assert(sizeof(MlPlayer) == 80 && sizeof(MlLobby) == 4 + 20 + 12 + 4 + 8 * 80 + 360, "lobby.c's layout");
+typedef int (WINAPI *LobbyGetFn)(MlLobby *);
+typedef void (WINAPI *VersionSetFn)(const char *, DWORD);
+#define ML_BANNER_MS 15000      // the fallback banner, from the game's start
+static SRWLOCK g_mlLock = SRWLOCK_INIT;
+static MlLobby g_ml;            // the last LF_NetLobbyGet (g_mlLock)
+static char g_mlBanner[240];    // the banner's words now, "" none (g_mlLock)
+static volatile LONG g_mlBoxes; // a multiplayer lobby before the start, on a menu (mode 2): the boxes, if the setup panel shows
+static volatile LONG g_mlSetup; // the picture is the setup panel (ml_frame_check)
+static volatile LONG g_mlOn;    // boxes or a banner may be drawn: the picture goes through ml_cpu / ml_gpu
+static BOOL ml_any(void) { return g_mlOn != 0; }
+// Every menu panel (title and shield, expansion choice, the setup panel) is screen 31, mode 2: the setup panel is the
+// one whose chat box (the 640x480 screen's x 180-460, y 20-130) is black, where the others have stone. 44 of 48
+// points dark (chat text is thin). src: the game's picture, sw x sh (the 640 screen in its middle, scaled to sh).
+static BOOL ml_is_setup(const DWORD *src, int sw, int sh)
+{
+	if (!src || sw <= 0 || sh <= 0) return FALSE;
+	double s = sh / 480.0;
+	int x0 = (int)((sw - 640 * s) / 2), dark = 0;
+	for (int j = 0; j < 6; j++) for (int i = 0; i < 8; i++) {
+		int x = x0 + (int)((180 + i * 40) * s), y = (int)((20 + j * 22) * s);
+		if (x < 0 || x >= sw || y >= sh) return FALSE;
+		DWORD p = src[(size_t)y * sw + x];
+		dark += ((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) < 60;
+	}
+	if (dark < 44) return FALSE;
+	for (int j = 0; j < 3; j++) {   // and the left column's parchment between the portraits is light (a dark loading frame is not the panel)
+		int x = x0 + (int)(6 * s), y = (int)((92 + 94 * j) * s);
+		if (x < 0 || x >= sw || y >= sh) return FALSE;
+		DWORD p = src[(size_t)y * sw + x];
+		if (((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) < 300) return FALSE;
+	}
+	return TRUE;
+}
+static void ml_frame_check(const DWORD *src, int sw, int sh)   // put_picture, each new picture while the boxes are wanted
+{
+	if (!g_mlBoxes) { InterlockedExchange(&g_mlSetup, 0); return; }
+	if (!src) return;
+	LONG now = ml_is_setup(src, sw, sh);
+	if (InterlockedExchange(&g_mlSetup, now) != now) logf_("multiplayer lobby: the setup panel %s", now ? "shows (the portrait boxes on)" : "is gone");
+}
+
+// A player's name; with the lord's row on the setup panel (1-5, top down) when another player has the same name (the
+// game names every player "Nobleman" until the campaign starts)
+static void ml_name(const MlLobby *L, const MlPlayer *p, char *s, size_t n)
+{
+	BOOL twin = FALSE;
+	for (int i = 0; i < L->n; i++) if (&L->pl[i] != p && L->pl[i].dpid != p->dpid && !strcmp(L->pl[i].name, p->name)) twin = TRUE;
+	if (!p->name[0]) snprintf(s, n, "player %lu", (unsigned long)p->lord);
+	else if (twin && p->lord) snprintf(s, n, "%.31s (lord %lu)", p->name, (unsigned long)p->lord);
+	else snprintf(s, n, "%.31s", p->name);
+}
+static const char *ml_rule_name(int bit) { return bit < RU_COUNT ? kRuleName[bit] : bit == RU_BC_MODERN ? "Modern battle controls" : "a rule"; }
+
+// The words in a player's portrait box: version, ping (or "you" / "host"), and how it stands with the rules. bad[i]:
+// that line is why the game falls back (red).
+static void ml_box_lines(const MlLobby *L, const MlPlayer *p, char ln[3][24], int bad[3])
+{
+	memset(ln, 0, 3 * 24);
+	bad[0] = bad[1] = bad[2] = 0;
+	if (p->kind == ML_NOINFO) snprintf(ln[0], 24, "older patch");
+	else if (p->ver[0]) snprintf(ln[0], 24, "HD %.15s", p->ver);
+	else snprintf(ln[0], 24, p->kind == ML_UNKNOWN ? "HD ?" : "HD (no version)");
+	bad[0] = p->kind == ML_OTHER || p->kind == ML_NOINFO;
+	if (p->you) snprintf(ln[1], 24, p->host ? "you, host" : "you");
+	else if (p->rtt_ms) snprintf(ln[1], 24, p->host ? "host, %lu ms" : "%lu ms", (unsigned long)p->rtt_ms);
+	else if (p->host) snprintf(ln[1], 24, "host");
+	DWORD fixes = L->want & L->fixmask;
+	if (p->host) { if (L->rules_known) snprintf(ln[2], 24, L->rules & L->fixmask ? "fixes on" : "original"); }
+	else if (p->kind == ML_OTHER || p->kind == ML_NOINFO) { if (fixes) snprintf(ln[2], 24, "other build"), bad[2] = 1; }
+	else if (p->kind == ML_SAME) {
+		if (fixes & ~p->can) snprintf(ln[2], 24, "lacks a fix"), bad[2] = 1;
+		else snprintf(ln[2], 24, "same build");
+	}
+}
+
+// The fallback banner: when the game plays the original rules (or fewer fixes) or Classic battle controls instead of
+// what the host offered, why, naming the player. 0 (out "") when the game plays what the host offered.
+static int ml_fallback_text(const MlLobby *L, char *out, size_t cap)
+{
+	out[0] = 0;
+	if (!L->open) return 0;
+	if (!L->host && !L->host_aware) {
+		snprintf(out, cap, "This game plays the original rules and Classic battle controls: the host runs an older Lords2 HD or another dplayx.dll.");
+		return 1;
+	}
+	if (!L->rules_known) return 0;
+	if (!L->host && L->host_aware == 2) {   // a host whose dplayx decides the rules but says no version: an older patch
+		if (L->rules & (RU_FIX_MASK | 1u << RU_BC_MODERN)) return 0;   // (it plays something: the same build after all)
+		snprintf(out, cap, "This game plays the original rules and Classic battle controls: the host runs an older Lords2 HD (every player needs the same version).");
+		return 1;
+	}
+	DWORD lost = L->want & ~L->rules & (L->fixmask | 1u << RU_BC_MODERN);
+	if (!lost) return 0;
+	BOOL fixes = (lost & L->fixmask) != 0, allFixes = fixes && !(L->rules & L->fixmask), bc = lost >> RU_BC_MODERN & 1;
+	const char *what = allFixes && bc ? "the original rules and Classic battle controls" : allFixes ? "the original rules" :
+		fixes && bc ? "fewer fixes and Classic battle controls" : fixes ? "fewer fixes" : "Classic battle controls";
+	char why[200] = "", nm[40];
+	int k = 0;
+	// a player without this same build first (it turns every rule off), then one that can't run a rule that is off
+	for (int i = 0; i < L->n && k < 2; i++) {
+		const MlPlayer *p = &L->pl[i];
+		if (p->kind != ML_OTHER && p->kind != ML_NOINFO) continue;
+		ml_name(L, p, nm, sizeof nm);
+		size_t m = strlen(why);
+		if (p->kind == ML_NOINFO) snprintf(why + m, sizeof why - m, "%s%s runs an older patch", k ? "; " : "", nm);
+		else if (p->ver[0]) snprintf(why + m, sizeof why - m, "%s%s runs Lords2 HD %.15s (every player needs the same)", k ? "; " : "", nm, p->ver);
+		else snprintf(why + m, sizeof why - m, "%s%s runs another Lords2 HD build", k ? "; " : "", nm);
+		k++;
+	}
+	for (int i = 0; i < L->n && !k; i++) {
+		const MlPlayer *p = &L->pl[i];
+		DWORD miss = lost & ~p->can;
+		if (p->kind != ML_SAME || !miss) continue;
+		int bit = 0;
+		while (!(miss >> bit & 1)) bit++;
+		ml_name(L, p, nm, sizeof nm);
+		snprintf(why, sizeof why, "%s's game can't run the %s", nm, ml_rule_name(bit));
+		k++;
+	}
+	if (!k) snprintf(why, sizeof why, "not every player can run them");
+	snprintf(out, cap, "This game plays %s: %s.", what, why);
+	return 1;
+}
+
+// The boxes: on the setup screen, a human player's portrait box (the 640x480 screen's x 84-148, y 10+94*row, 64
+// high; the row is the lord, 1-5, top down) shows ml_box_lines. dc's (0, 0) is the view's (ox, oy).
+static void ml_rows_rect(int vw, int vh, int row, RECT *b)
+{
+	double s = vh / 480.0;
+	int x0 = (int)((vw - 640 * s) / 2);   // the 640 screen in the middle of a wider view
+	b->left = x0 + (int)(84 * s); b->right = x0 + (int)(148 * s);
+	b->top = (int)((10 + 94 * row) * s); b->bottom = (int)((74 + 94 * row) * s);
+}
+static void ml_rows_draw(HDC dc, int ox, int oy, int vw, int vh, const MlLobby *L)
+{
+	double s = vh / 480.0;
+	int fh = max(9, (int)(64 * s / 5.2));
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Arial");
+	HGDIOBJ o = SelectObject(dc, f);
+	HBRUSH k = CreateSolidBrush(RGB(14, 10, 6));
+	SetBkMode(dc, TRANSPARENT);
+	for (int i = 0; i < L->n; i++) {
+		const MlPlayer *p = &L->pl[i];
+		if (p->lord < 1 || p->lord > 5) continue;
+		RECT b;
+		ml_rows_rect(vw, vh, (int)p->lord - 1, &b);
+		OffsetRect(&b, -ox, -oy);
+		FillRect(dc, &b, k);
+		char ln[3][24];
+		int bad[3], lh = fh + fh / 5, y = b.top + (b.bottom - b.top - 3 * lh) / 2;
+		ml_box_lines(L, p, ln, bad);
+		for (int j = 0; j < 3; j++, y += lh) {
+			if (!ln[j][0]) continue;
+			RECT r = { b.left + 1, y, b.right - 1, y + lh };
+			SetTextColor(dc, bad[j] ? RGB(255, 96, 72) : j == 0 ? RGB(240, 222, 160) : RGB(196, 214, 196));
+			DrawTextA(dc, ln[j], -1, &r, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+		}
+	}
+	DeleteObject(k);
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
+// The banner: a parchment label at the top of the view, as the battle speed's note, wrapped.
+#define ML_BANNER_TOP(vh) ((vh) / 18)                  // below the game's menu bar
+#define ML_BANNER_H(vh) (ML_BANNER_TOP(vh) + (vh) / 5)   // the most it takes (the GPU's texture)
+static void ml_banner_draw(HDC dc, int ox, int oy, int vw, int vh, const char *s)
+{
+	int fh = max(14, vh / 34), pad = fh / 2, edge = max(2, fh / 8), top = ML_BANNER_TOP(vh);
+	HFONT f = CreateFontA(-fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
+	HGDIOBJ o = SelectObject(dc, f);
+	RECT t = { 0, 0, vw * 3 / 4, 0 };
+	DrawTextA(dc, s, -1, &t, DT_CALCRECT | DT_WORDBREAK | DT_CENTER | DT_NOPREFIX);
+	int h = min(t.bottom, ML_BANNER_H(vh) - top - pad - 2 * edge);
+	RECT b = { (vw - t.right) / 2 - pad - ox, top - oy, (vw + t.right) / 2 + pad - ox, top + h + pad - oy };
+	RECT e = { b.left - edge, b.top - edge, b.right + edge, b.bottom + edge };
+	HBRUSH be = CreateSolidBrush(RGB(92, 52, 24)), bp = CreateSolidBrush(RGB(222, 196, 140));
+	FillRect(dc, &e, be);
+	FillRect(dc, &b, bp);
+	DeleteObject(be); DeleteObject(bp);
+	SetBkMode(dc, TRANSPARENT);
+	SetTextColor(dc, RGB(120, 20, 10));
+	RECT r = { b.left + pad, b.top + pad / 2, b.right - pad, b.bottom };
+	DrawTextA(dc, s, -1, &r, DT_WORDBREAK | DT_CENTER | DT_NOPREFIX);
+	SelectObject(dc, o);
+	DeleteObject(f);
+}
+static void ml_snapshot(MlLobby *L, char *banner, BOOL *boxes)
+{
+	AcquireSRWLockShared(&g_mlLock);
+	*L = g_ml;
+	memcpy(banner, g_mlBanner, sizeof g_mlBanner);
+	*boxes = g_mlBoxes && g_mlSetup;
+	ReleaseSRWLockShared(&g_mlLock);
+}
+// The CPU's picture (vw x vh on dc)
+static void ml_cpu(HDC dc, int vw, int vh)
+{
+	MlLobby L; char banner[sizeof g_mlBanner]; BOOL boxes;
+	ml_snapshot(&L, banner, &boxes);
+	if (boxes) ml_rows_draw(dc, 0, 0, vw, vh, &L);
+	if (banner[0]) ml_banner_draw(dc, 0, 0, vw, vh, banner);
+}
+// The GPU's: each part drawn by GDI into a bitmap only when what it shows changes, kept on the card, keyed onto the
+// picture (magenta: see-through) every frame.
+static struct { ID3D11Texture2D *t; ID3D11ShaderResourceView *v; int w, h; DWORD key; } g_mlTex[2];
+static HDC g_mlDC; static HBITMAP g_mlBmp; static DWORD *g_mlBits; static int g_mlBW, g_mlBH;
+static void ml_gpu_release(void)
+{
+	for (int i = 0; i < 2; i++) { REL(g_mlTex[i].v); REL(g_mlTex[i].t); g_mlTex[i].w = g_mlTex[i].h = 0; g_mlTex[i].key = 0; }
+}
+static DWORD ml_fnv(DWORD h, const void *p, size_t n) { const BYTE *b = p; while (n--) h = (h ^ *b++) * 16777619u; return h; }
+static void ml_gpu_part(int k, ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh, int x, int y, int w, int h,
+	DWORD key, const MlLobby *L, const char *banner)
+{
+	if (w <= 0 || h <= 0) return;
+	if (g_mlTex[k].w != w || g_mlTex[k].h != h) {
+		g_mlTex[k].key = 0;
+		if (!gpu_tex(&g_mlTex[k].t, &g_mlTex[k].v, NULL, w, h, TRUE)) { g_mlTex[k].w = 0; return; }
+		g_mlTex[k].w = w; g_mlTex[k].h = h;
+	}
+	if (g_mlTex[k].key != key) {
+		if (w > g_mlBW || h > g_mlBH) {
+			int bw = max(w, g_mlBW), bh = max(h, g_mlBH);
+			if (g_mlDC) { DeleteDC(g_mlDC); DeleteObject(g_mlBmp); g_mlDC = NULL; g_mlBW = g_mlBH = 0; }
+			BITMAPINFOHEADER ob = { sizeof ob, bw, -bh, 1, 32, BI_RGB };
+			g_mlBmp = CreateDIBSection(NULL, (BITMAPINFO *)&ob, DIB_RGB_COLORS, (void **)&g_mlBits, NULL, 0);
+			if (!g_mlBmp) return;
+			g_mlDC = CreateCompatibleDC(NULL);
+			SelectObject(g_mlDC, g_mlBmp);
+			g_mlBW = bw; g_mlBH = bh;
+		}
+		for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) g_mlBits[(size_t)j * g_mlBW + i] = 0xff00ff;
+		if (k == 0) ml_rows_draw(g_mlDC, x, y, vw, vh, L); else ml_banner_draw(g_mlDC, x, y, vw, vh, banner);
+		GdiFlush();
+		if (!gpu_upload(g_mlTex[k].t, g_mlBits, w, h, g_mlBW)) return;
+		g_mlTex[k].key = key;
+	}
+	gpu_pass(GP_KEY, g_mlTex[k].v, w, h, bv, v->left + x, v->top + y, w, h, 0);
+}
+static void ml_gpu(ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh)
+{
+	MlLobby L; char banner[sizeof g_mlBanner]; BOOL boxes;
+	ml_snapshot(&L, banner, &boxes);
+	DWORD dims = ml_fnv(2166136261u, &vw, sizeof vw);
+	dims = ml_fnv(dims, &vh, sizeof vh);
+	if (boxes) {
+		RECT a, z;
+		ml_rows_rect(vw, vh, 0, &a); ml_rows_rect(vw, vh, 4, &z);
+		ml_gpu_part(0, bv, v, vw, vh, a.left, a.top, a.right - a.left, z.bottom - a.top, ml_fnv(dims, &L, sizeof L), &L, banner);
+	}
+	if (banner[0]) ml_gpu_part(1, bv, v, vw, vh, 0, 0, vw, min(vh, ML_BANNER_H(vh)), ml_fnv(dims, banner, strlen(banner)), &L, banner);
+}
+
+// Called by sync_log_thread every 250 ms (only there: its statics): the lobby from dplayx, the banner's words.
+static LobbyGetFn g_lobbyGet;
+static void ml_version_set(HMODULE dp)
+{
+	VersionSetFn vs = dp ? (VersionSetFn)GetProcAddress(dp, "LF_NetVersionSet") : NULL;
+	g_lobbyGet = dp ? (LobbyGetFn)GetProcAddress(dp, "LF_NetLobbyGet") : NULL;
+	if (vs) vs(L2HD_VERSION, RU_FIX_MASK & ~(1u << RU_ORDERS));   // (the new battle orders are no fix)
+	logf_("multiplayer lobby info: %s (this patch: %s)", g_lobbyGet && vs ? "on" : "off (an older dplayx.dll)", L2HD_VERSION);
+}
+static void ml_poll(void)
+{
+	static DWORD last, fbT;
+	static BOOL started;
+	static char fb[240], lastLog[400], lastBanner[240];
+	if (!g_lobbyGet) return;
+	DWORD now = GetTickCount();
+	if (now - last < 250) return;
+	last = now;
+	MlLobby L;
+	memset(&L, 0, sizeof L);
+	L.size = sizeof L;
+	g_lobbyGet(&L);
+	int mode = *(int *)0x0052af94;
+	BOOL mp = *(int *)0x00553030 != 0;
+	if (!L.open) started = FALSE, fbT = 0;
+	else if (mode == 3 && mp && !started) {   // the game has started (a new one, or a save loaded): once a session
+		started = TRUE;
+		if (ml_fallback_text(&L, fb, sizeof fb)) { fbT = now ? now : 1; logf_("multiplayer banner: %s", fb); }
+	}
+	char banner[sizeof g_mlBanner] = "";
+	if (L.refused[0] && mode != 3) snprintf(banner, sizeof banner, "%s", L.refused);
+	else if (fbT && now - fbT < ML_BANNER_MS && mode == 3) snprintf(banner, sizeof banner, "%s", fb);
+	else if (L.resume[0] && L.open) snprintf(banner, sizeof banner, "%s", L.resume);
+	BOOL boxes = mode == 2 && mp && L.open && !L.started && L.n > 0;
+	// the log: the boxes' words when they change (not the pings), and each new banner
+	if (boxes) {
+		char s[400] = "";
+		for (int i = 0; i < L.n; i++) {
+			char ln[3][24], nm[40]; int bad[3];
+			MlPlayer p = L.pl[i];
+			p.rtt_ms = 0;
+			ml_box_lines(&L, &p, ln, bad);
+			ml_name(&L, &p, nm, sizeof nm);
+			size_t m = strlen(s);
+			snprintf(s + m, sizeof s - m, "%s%.31s (lord %lu): %s / %s / %s", i ? "; " : "", p.name[0] ? p.name : nm, (unsigned long)p.lord, ln[0], ln[1], ln[2]);
+		}
+		if (strcmp(s, lastLog)) { snprintf(lastLog, sizeof lastLog, "%s", s); logf_("multiplayer lobby: %s", s); }
+	}
+	if (banner[0] && strcmp(banner, lastBanner)) logf_("multiplayer note: %s", banner);
+	snprintf(lastBanner, sizeof lastBanner, "%s", banner);
+	AcquireSRWLockExclusive(&g_mlLock);
+	BOOL changed = memcmp(&L, &g_ml, sizeof L) || strcmp(banner, g_mlBanner) || (LONG)boxes != g_mlBoxes;
+	g_ml = L;
+	memcpy(g_mlBanner, banner, sizeof banner);
+	InterlockedExchange(&g_mlBoxes, boxes);
+	InterlockedExchange(&g_mlOn, boxes || banner[0]);
+	ReleaseSRWLockExclusive(&g_mlLock);
+	if (changed) { InterlockedExchange(&g_forcePresent, 1); mark_dirty(); }
 }
 
 // dir = the session's folder, no trailing backslash; "" = none (MpLogs=0, or no dplayx.dll of ours)
@@ -23998,6 +24352,7 @@ static DWORD WINAPI sync_log_thread(LPVOID unused)
 		BOOL mp = *(int *)0x00553030 != 0;
 		if (g_mpLogs && mp && !inSession) mp_session_start(mpDir, sizeof mpDir);
 		if (inSession && !mp && mpDir[0]) logf_("multiplayer session ended");
+		ml_poll();   // the multiplayer lobby info and its banners (here: every 250 ms, input or not)
 		inSession = mp;
 		// On request (a test drops lords2hd-sync.req, holding a name): every record's checksum to lords2hd-sync-<name>.txt
 		FILE *rq = fopen(req, "r");

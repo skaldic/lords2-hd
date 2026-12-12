@@ -78,6 +78,8 @@
  *       one DPERR_ACTIVEPLAYERS, an unreachable relay DPERR_NOCONNECTION
  *   T42 (v14, last) with a module named GameRanger.dll loaded (a copy of version.dll), a host with a relay set is not
  *       listed and EnumSessions shows no relay rooms: GameRanger keeps its own path
+ *   T44 (lobby.c) the lobby: versions in the enum and join answers, T_CAPS and T_ROSTER, LF_NetLobbyGet, the session
+ *       list name, a refusal with its reason (L2RJ), shown in words on a joiner
  *   T37 (v12 settings) a lotr2net.ini beside the DLL at load moves into lords2hd.ini [Multiplayer]: keys lords2hd.ini
  *       lacks are copied, its own (ghost=1) win, other sections stay, the old file becomes lotr2net.ini.old
  */
@@ -474,7 +476,9 @@ static DWORD WINAPI fake_host3(LPVOID p)
 }
 
 /* T43 (rules.c): a raw joiner's hello; the answer's type, *len = its payload length, up to cap bytes in out */
-static int hello_len(DWORD proto, BYTE *out, int cap, int *len, SOCKET *keep)
+static int hello_mode(DWORD proto, DWORD mode, BYTE *out, int cap, int *len, SOCKET *keep);
+static int hello_len(DWORD proto, BYTE *out, int cap, int *len, SOCKET *keep) { return hello_mode(proto, 2, out, cap, len, keep); }
+static int hello_mode(DWORD proto, DWORD mode, BYTE *out, int cap, int *len, SOCKET *keep)   /* (T44: mode 1, an enum) */
 {
     struct sockaddr_in a;
     BYTE h[21], hdr[5];
@@ -491,7 +495,7 @@ static int hello_len(DWORD proto, BYTE *out, int cap, int *len, SOCKET *keep)
     *(DWORD *)h = 17; h[4] = 1;
     memcpy(h + 5, "LOTR2NET", 8);
     *(DWORD *)(h + 13) = proto;
-    *(DWORD *)(h + 17) = 2;                           /* MODE_JOIN */
+    *(DWORD *)(h + 17) = mode;                        /* 2 MODE_JOIN, 1 MODE_ENUM */
     send(s, (char *)h, 21, 0);
     while (got < 5 && (r = recv(s, (char *)hdr + got, 5 - got, 0)) > 0) got += r;
     if (got < 5) { closesocket(s); return 0; }
@@ -509,6 +513,49 @@ static void send_caps(SOCKET s, const char *id, DWORD can)
     strcpy((char *)f + 5, id);
     *(DWORD *)(f + 29) = can;
     send(s, (char *)f, 33, 0);
+}
+/* T44 (lobby.c): T_CAPS with the version part: id, can, "L2LV", version[16], features */
+static void send_caps_lv(SOCKET s, const char *id, DWORD can, const char *ver)
+{
+    BYTE f[57];
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 53; f[4] = 15;
+    strcpy((char *)f + 5, id);
+    *(DWORD *)(f + 29) = can;
+    memcpy(f + 33, "L2LV", 4);
+    strcpy((char *)f + 37, ver);
+    send(s, (char *)f, 57, 0);
+}
+/* T44: the next T_ROSTER (17) on a raw joiner's conn into b; 0 = none within its timeout */
+static int next_roster(SOCKET s, BYTE *b, int cap)
+{
+    int k, ty;
+    for (k = 0; k < 30; k++) {
+        ty = readframe(s, b, cap);
+        if (!ty) break;
+        if (ty == 17) return 1;
+    }
+    return 0;
+}
+/* T44 joiner side: a host that refuses with lobby.c's reason: another version ("8.8.8") */
+static DWORD g44_proto;
+static DWORD WINAPI fake_host44(LPVOID p)
+{
+    SOCKET l = (SOCKET)p, s = accept(l, NULL, NULL);
+    BYTE in[64], f[37];
+    if (s == INVALID_SOCKET) return 0;
+    recv(s, (char *)in, 21, 0);
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 33; f[4] = 3;                       /* T_REJECT: code, "L2RJ", PROTO, version[16], why */
+    *(DWORD *)(f + 5) = 0x80004005;                   /* DPERR_UNAVAILABLE */
+    memcpy(f + 9, "L2RJ", 4);
+    *(DWORD *)(f + 13) = g44_proto;
+    strcpy((char *)f + 17, "8.8.8");
+    *(DWORD *)(f + 33) = 1;                           /* LV_REJ_VERSION */
+    send(s, (char *)f, 37, 0);
+    Sleep(500);
+    closesocket(s);
+    return 0;
 }
 /* T43: the next T_RULES on a raw joiner's conn (0xdead = none within its timeout); its locked word in g43_locked */
 static DWORD g43_locked;
@@ -1907,7 +1954,7 @@ int main(int argc, char **argv)
         DWORD me43 = 0, alone = 0, a1 = 0, b1 = 0, b2 = 0, c1 = 0, c2 = 0, w1 = 0, s1 = 0, s1lk = 0, d1 = 0, l1 = 0, l1lk = 0, lk = 0, after = 0, j1 = 0, j2 = 0, id43 = 0, hostv = 0;
         int have_alone = 0, len = 0, mark = 0, ty, none = 0, jhave = 0, sdata = 0, late = 0, k43;
         SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
-        BYTE ib[128];
+        BYTE ib[200];   /* INFO: 136 bytes since lobby.c */
         char *oldhost = getenv("LOTR2NET_HOST"), keephost[160] = "";
         if (oldhost) snprintf(keephost, sizeof keephost, "LOTR2NET_HOST=%s", oldhost);
         if (!rset || !rget) result("T43 the host decides the game's fixes", 0, "LF_NetRulesSet / LF_NetRulesGet not exported");
@@ -1919,7 +1966,7 @@ int main(int argc, char **argv)
             ((CPL)dp->vt[6])(dp, &me43, &nm, NULL, NULL, 0, 0);
             have_alone = rget(&alone);                                 /* the host alone: 0x0b */
             ty = hello_len(proto, ib, sizeof ib, &len, &ja);           /* A: this patch, can 0111 -> 0011 */
-            mark = ty == 2 && len == 100 && !memcmp(ib + 92, "L2RU", 4) && *(DWORD *)(ib + 96) == 1;
+            mark = ty == 2 && len >= 100 && !memcmp(ib + 92, "L2RU", 4) && *(DWORD *)(ib + 96) == 1;
             send_caps(ja, "L2HD test 1", 0x07);
             make_player(ja, "a43");
             a1 = next_rules(ja);
@@ -2006,6 +2053,113 @@ int main(int argc, char **argv)
             result("T43 the host decides the game's fixes", none && hr == 0 && have_alone && alone == 0x0b && mark && a1 == 0x03 && b1 == 0 && b2 == 0x03 &&
                    c1 == 0 && c2 == 0x03 && w1 == 0x01 && s1 == 0x01 && s1lk == 1 && sdata && late && lk == 0x01 && after == 0x01 && d1 == 0x0b && l1 == 0x0b && l1lk == 1 &&
                    !strcmp(g43_id, "L2HD test 1") && g43_can == 0x06 && jhave && j1 == 0x05 && j2 == 0x07, buf);
+        }
+    }
+    {   /* T44 (lobby.c): what the lobby shows. Host side: the enum and join answers carry the host's version, want and
+         * rules (136 bytes, "L2LI" at 100; "L2RU" stays at 92), a joiner's T_CAPS carries its version, every joiner that
+         * sent one gets T_ROSTER (each player, its kind and version) when a player joins, LF_NetLobbyGet shows the same,
+         * the session list names the host's version and rules, a refusal carries "L2RJ", the host's PROTO, version and
+         * why. Joiner side: a host's "L2RJ" refusal in words. (Resuming a save needs the game's exe: two-copy test.) */
+        typedef void (WINAPI *RSET)(const char *, DWORD, DWORD);
+        typedef void (WINAPI *VSET)(const char *, DWORD);
+        typedef struct { DWORD dpid, lord, kind, can, rtt_ms; int you, host; char name[32], ver[20]; } LP;
+        typedef struct { DWORD size; int open, host, started, rules_known, host_aware; DWORD rules, want, fixmask; int n; LP pl[8]; char refused[200], resume[160]; } LL;
+        typedef int (WINAPI *LGET)(LL *);
+        RSET rset = (RSET)GetProcAddress(m, "LF_NetRulesSet");
+        VSET vset = (VSET)GetProcAddress(m, "LF_NetVersionSet");
+        LGET lget = (LGET)GetProcAddress(m, "LF_NetLobbyGet");
+        if (!rset || !vset || !lget) result("T44 lobby: versions, roster, refusals", 0, "LF_NetVersionSet / LF_NetLobbyGet not exported");
+        else {
+            NAME_ nm = {sizeof nm, 0, "host44", NULL};
+            DWORD me44 = 0;
+            SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, je = INVALID_SOCKET, jr = INVALID_SOCKET;
+            BYTE eb[200], ib[200], rb[600], r2[600], xb[200];
+            int ty, ety, elen = 0, len = 0, xlen = 0, enumi, info, rost = 0, rost2 = 0, lob, named, rej, jref, k, ha = 0, aa = 0, bb = 0, ln = 0;
+            DWORD lw = 0, lr = 0;
+            LL L;
+            HR hj;
+            char *oldhost = getenv("LOTR2NET_HOST"), keephost[160] = "", lbuf[300] = "";
+            if (oldhost) snprintf(keephost, sizeof keephost, "LOTR2NET_HOST=%s", oldhost);
+            ((CLOSE)dp->vt[4])(dp);
+            vset("9.9.9", 0x0f);
+            rset("L2HD test 1", 0x0f, 0x0b);
+            hr = ((OPEN)dp->vt[24])(dp, &sd, 2);
+            ((CPL)dp->vt[6])(dp, &me44, &nm, NULL, NULL, 0, 0);
+            ety = ty = hello_mode(proto, 1, eb, sizeof eb, &elen, &je);   /* the enum answer */
+            if (je != INVALID_SOCKET) closesocket(je);
+            enumi = ty == 2 && elen == 136 && !memcmp(eb + 92, "L2RU", 4) && !memcmp(eb + 100, "L2LI", 4) && !strcmp((char *)eb + 104, "9.9.9") &&
+                    *(DWORD *)(eb + 120) == 0x0b && *(DWORD *)(eb + 124) == 0x0b && *(DWORD *)(eb + 132) == 0x0f;
+            ty = hello_len(proto, ib, sizeof ib, &len, &ja);            /* A: this patch, version 1.2.3, can 0111 */
+            info = ty == 2 && len == 136 && !memcmp(ib + 100, "L2LI", 4) && !strcmp((char *)ib + 104, "9.9.9");
+            send_caps_lv(ja, "L2HD test 1", 0x07, "1.2.3");
+            make_player(ja, "a44");
+            if (next_roster(ja, rb, sizeof rb)) {                       /* host and A, rules 0011 */
+                DWORD n = *(DWORD *)(rb + 16);
+                for (k = 0; k < (int)n && k < 8; k++) {
+                    BYTE *e = rb + 20 + 32 * k;                         /* dpid, lord, kind, can, version[16] */
+                    if ((*(DWORD *)(e + 8) & 0x100) && (*(DWORD *)(e + 8) & 0xff) == 0 && !strcmp((char *)e + 16, "9.9.9")) ha = 1;
+                    if (*(DWORD *)(e + 8) == 0 && *(DWORD *)(e + 12) == 0x07 && !strcmp((char *)e + 16, "1.2.3")) aa = 1;
+                }
+                rost = *(DWORD *)rb == 1 && *(DWORD *)(rb + 4) == 0x03 && *(DWORD *)(rb + 8) == 0x0b && n == 2 && ha && aa;
+            }
+            hello_len(proto, xb, sizeof xb, &xlen, &jb);                /* B: another build, no version part (an older patch) */
+            send_caps(jb, "L2HD test 2", 0x0f);
+            make_player(jb, "b44");
+            if (next_roster(ja, r2, sizeof r2)) {                       /* A hears of B: kind 1 (another build), rules 0 */
+                DWORD n = *(DWORD *)(r2 + 16);
+                for (k = 0; k < (int)n && k < 8; k++) if (*(DWORD *)(r2 + 20 + 32 * k + 8) == 1 && !r2[20 + 32 * k + 16]) bb = 1;
+                rost2 = *(DWORD *)(r2 + 4) == 0 && n == 3 && bb;
+            }
+            memset(&L, 0, sizeof L); L.size = sizeof L;
+            lob = lget(&L) == 1; ln = L.n; lw = L.want; lr = L.rules;
+            lob = lob && L.open && L.host && L.n == 3 && L.want == 0x0b && L.rules == 0 && L.fixmask == 0x0f && L.rules_known;
+            for (k = 0; k < L.n; k++) {
+                size_t q = strlen(lbuf);
+                snprintf(lbuf + q, sizeof lbuf - q, "%s[%s kind %lu ver '%s'%s%s]", k ? " " : "", L.pl[k].name, (unsigned long)L.pl[k].kind, L.pl[k].ver, L.pl[k].you ? " you" : "", L.pl[k].host ? " host" : "");
+                if (L.pl[k].you && !(L.pl[k].host && !strcmp(L.pl[k].ver, "9.9.9"))) lob = 0;
+                if (!strcmp(L.pl[k].name, "b44") && L.pl[k].kind != 1) lob = 0;
+                if (!strcmp(L.pl[k].name, "a44") && strcmp(L.pl[k].ver, "1.2.3")) lob = 0;
+            }
+            _putenv("LOTR2NET_HOST=localhost");
+            g_cb = 0; g_cbname[0] = 0;
+            ((ENUMS)dp->vt[13])(dp, &sd, 1000, cb, NULL, 0);           /* the session list: the host's version and rules */
+            {   /* the host's version and rules, then the list query's round trip: "(HD 9.9.9, original: mixed versions, 0 ms)" */
+                const char *p = strstr(g_cbname, "(HD 9.9.9, original: mixed versions, ");
+                char *e = NULL;
+                named = g_cb == 1 && p && (strtoul(p + 37, &e, 10), e && e > p + 37 && !strcmp(e, " ms)"));
+            }
+            ty = hello_len(proto - 1, xb, sizeof xb, &xlen, &jr);       /* another PROTO: refused with the reason */
+            if (jr != INVALID_SOCKET) closesocket(jr);
+            rej = ty == 3 && xlen == 32 && !memcmp(xb + 4, "L2RJ", 4) && *(DWORD *)(xb + 8) == proto && !strcmp((char *)xb + 12, "9.9.9") && *(DWORD *)(xb + 28) == 1;
+            closesocket(ja); closesocket(jb);
+            ((CLOSE)dp->vt[4])(dp);
+            {   /* joiner side: the host's reason in words, for the HD ddraw */
+                SOCKET l = socket(AF_INET, SOCK_STREAM, 0);
+                struct sockaddr_in a;
+                HANDLE th;
+                memset(&a, 0, sizeof a);
+                a.sin_family = AF_INET;
+                a.sin_addr.s_addr = inet_addr("127.0.0.1");
+                a.sin_port = htons(47705);
+                bind(l, (struct sockaddr *)&a, sizeof a);
+                listen(l, 1);
+                g44_proto = proto;
+                th = CreateThread(NULL, 0, fake_host44, (LPVOID)l, 0, NULL);
+                _putenv("LOTR2NET_HOST=127.0.0.1:47705");
+                vset("1.0.0", 0x0f);
+                hj = ((OPEN)dp->vt[24])(dp, &sd, 1);
+                memset(&L, 0, sizeof L); L.size = sizeof L;
+                lget(&L);
+                jref = hj != 0 && strstr(L.refused, "8.8.8") && strstr(L.refused, "1.0.0");
+                WaitForSingleObject(th, 5000);
+                closesocket(l);
+            }
+            if (keephost[0]) _putenv(keephost); else _putenv("LOTR2NET_HOST=");
+            rset(NULL, 0, 0);
+            vset(NULL, 0);
+            sprintf(buf, "open %08lx; enum answer %d (type %d, %d bytes); join INFO %d (%d bytes); roster host+A %d; A hears of B %d; LobbyGet %d (n %d want %02lx rules %02lx: %s); list name %d '%s'; refusal %d (%d bytes); joiner sees '%s' %d",
+                    (unsigned long)hr, enumi, ety, elen, info, len, rost, rost2, lob, ln, (unsigned long)lw, (unsigned long)lr, lbuf, named, g_cbname, rej, xlen, L.refused, jref);
+            result("T44 lobby: versions, roster, refusals", hr == 0 && enumi && info && rost && rost2 && lob && named && rej && jref, buf);
         }
     }
     if (rl_raw_list(NULL, 0) < 0) printf("SKIP T42: no lords2-relay on 127.0.0.1:%d\n", RELAY_PORT);

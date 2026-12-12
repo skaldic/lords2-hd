@@ -36,6 +36,7 @@ typedef struct { DPID from, to; DWORD seq, us, ss_lo, ss_hi, ok; } DgPing;   /* 
 typedef struct {
     DPID id;
     DWORD sent, n, sum_us, min_us, max_us, rx, hb, gap_us, hb_us;
+    DWORD last_rtt_us;   /* the last second's mean round trip that had an answer (lobby.c shows it); carries over */
     int hb_seen;
     BYTE hb_tick;
 } DgPeer;
@@ -154,7 +155,7 @@ static DgPeer *dg_peer(DPID id)   /* dgcs held; a new id takes a free row, none 
         if (!D.peer[i].id && fr < 0) fr = i;
     }
     if (fr < 0) return NULL;
-    D.peer[fr].id = id;
+    D.peer[fr].id = id; D.peer[fr].last_rtt_us = 0;
     return &D.peer[fr];
 }
 
@@ -389,6 +390,7 @@ static void dg_second(DWORD *seq)
     memcpy(snap, D.peer, sizeof snap);
     for (i = 0; i < MAXPL; i++) {   /* the id and the last heartbeat carry over */
         DgPeer *r = &D.peer[i];
+        if (r->n) r->last_rtt_us = r->sum_us / r->n;
         r->sent = r->n = r->sum_us = r->min_us = r->max_us = r->rx = r->hb = r->gap_us = 0;
     }
     sim = D.sim; ticks = D.ticks; pump_n = D.pump_n; pump_sum = D.pump_sum_us; pump_max = D.pump_max_us;

@@ -360,8 +360,18 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   new rules (high ground, enemy sieges, garrison sizes, more soldiers, group lanes) stay off in
   multiplayer.
 - **1.7.0 players can play with 1.8.0 or 1.9.0 players.** Everyone then plays Classic, with the original
-  rules: the campaign fixes are off. The game doesn't show a message about this, so for Modern or the
-  host's fixes, every player needs 1.8.0 or newer.
+  rules: the campaign fixes are off. For Modern or the host's fixes, every player needs 1.8.0 or newer.
+- **The lobby shows each player's version.** On the setup screen, each human player's empty portrait
+  shows their patch version, your ping to them and whether they can play the host's fixes (red when a
+  player makes the game fall back). The host's portrait shows the rules the game will play. The game list
+  of a typed address shows the host's version, whether its game plays the fixes and your ping to it.
+- **When a game falls back** to the original rules or Classic battle controls, a banner says so as it
+  starts, and which player causes it (another version, or a fix their game can't run). A refused join
+  says why: another version, other multiplayer settings, the game has started, or it's full.
+- **Resuming a saved game:** every player needs their own copy of the save (the host's `.sva`, each
+  joiner's `.svb`). When the host loads one, each player's copy is checked first. A missing or
+  different copy is replaced by the host's (with your own view kept; an old different copy is kept as
+  `.svb.old`), and a banner says what happened. Players with 1.9.0 or older load their own copy as before.
 - **Multiplayer logs:** each multiplayer game writes a folder `lords2hd-mp\<date and time>\` in the
   game's folder from the moment a second player joins the lobby, with what's needed to debug the
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
