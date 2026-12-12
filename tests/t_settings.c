@@ -293,6 +293,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
+	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
 	default: return g_bfSet[i - M_BF_PATH];
 	}

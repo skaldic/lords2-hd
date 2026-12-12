@@ -316,7 +316,7 @@ TEST(jen_reset_all_to_default)
 	CHECK_EQ(GetPrivateProfileIntA("Game", "RationFix", 0, g_iniPath), 1);
 	CHECK_EQ(GetPrivateProfileIntA("Game", "InnerDoor", 0, g_iniPath), DOOR_IN);
 	CHECK(g_jenMods);                                         // the switch itself stays
-	for (int i = M_JEN_RATION; i < M_COUNT; i++) CHECK(menu_desc(i, 0) != NULL && menu_desc(i, 1) != NULL); // every row described
+	for (int i = M_JEN_RATION; i <= M_JEN_COST_LAST; i++) CHECK(menu_desc(i, 0) != NULL && menu_desc(i, 1) != NULL); // every row described (the Mods panel's)
 	t_shipped_settings();
 }
 
