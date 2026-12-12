@@ -110,6 +110,7 @@ static void t_reset(void)
 #include "t_town.c"
 #include "t_retreat.c"        /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_smallfixes.c"
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {

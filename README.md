@@ -522,6 +522,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Battle screen | Army bar | On, Off | On | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
+| (ini only) | Result scroll stays after its video (seconds, a click closes it) | 0 (the game's own: it goes with the video) to 60 | 6 | `BattleResultHold` |
 | Battle screen | Battle speed keys | On, Off | On | `BattleSpeedKeys` |
 | Battle screen | Minimap outlines | On, Off | Off | `MinimapPop` |
 | Battle screen | Soldiers in big battles | Original, More (a prototype: fewer men per soldier, next battle) | Original | `MoreFigures` |
@@ -543,8 +544,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Economy | Uncapped resources | Off (original: 999 a season), On (99,999,999) | Off | `UncappedResources` |
 | Economy | Resource multiplier | 1x (original) to 10x | 1x | `ResourceMultiplier` |
 | Buildings | Castle garrisons | Original (150 to 600), Army size (1500 each, or the Army size below) | Original | `GarrisonLimits` |
-| Buildings | Inner castle door | 1000, 2500, 5000, 10000, 20000, 50000, 100000 | 5000 | `InnerDoor` |
-| Buildings | Outer castle door | 5000, 10000, 20000, 40000, 80000, 100000 | 20000 | `OuterDoor` |
+| Buildings | Inner castle door | 1000, 2500, then every 5000 up to 80000, 100000 | 5000 | `InnerDoor` |
+| Buildings | Outer castle door | Every 5000 up to 80000, 100000 | 20000 | `OuterDoor` |
 | Buildings | Wooden palisade | Original, River Island | Original | `PalisadeDesign` |
 | Buildings | Motte and bailey | Original, Wooden Palace | Original | `MotteDesign` |
 | Buildings | Norman keep | Original, Leeds Castle, Expanded Keep | Original | `KeepDesign` |
@@ -552,7 +553,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Buildings | Royal castle | Original, Chambers, Island Castle, Goodrich | Original | `RoyalCastleDesign` |
 | Units | Pillaging | On (original), Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
-| Units | Scaled army icons | Off (original: 300 and 600), On | Off | `ScaledArmyIcons` |
+| Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
@@ -664,8 +665,8 @@ Uncapped game speed lets the game speed go past 10 (set back to 10 when turned o
 average steers each county's births towards that population in the long run, by Jen's formula. Uncapped resources
 lifts the cap of 999 on a season's wood, iron and stone, and the resource multiplier multiplies them (not the
 blacksmith's weapons); choosing 2x or more in the panel turns Uncapped resources on (in the ini, set both). Army size is the most men in an army; castle
-garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to a fifth and
-two fifths of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
+garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to 1/5 and
+2/5, 2/5 and 3/5, or 3/5 and 4/5 of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
 stat to step through half to three times its original value (attack speed: 2x or 4x faster or slower; peasants
 have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
 the merchant's sell price plus share for you and the computer lords, and is never below the sell price (so

@@ -320,8 +320,8 @@ TEST(f10_changes_are_saved_and_read_back)
 {
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? 7 :
-			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
+			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
 		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
@@ -820,6 +820,15 @@ TEST(jen_econ_mods_go_in_and_out)
 	CHECK_EQ(*(DWORD *)0x00465257, ICON_1);
 	menu_change(M_JEN_ICONS);
 	CHECK_EQ(*(DWORD *)0x00465257, 400); CHECK_EQ(*(DWORD *)0x004652b7, 800);
+	menu_change(M_JEN_ICONS);                   // 2/5 and 3/5
+	CHECK_EQ(*(DWORD *)0x00465257, 800); CHECK_EQ(*(DWORD *)0x004652b7, 1200);
+	menu_change(M_JEN_ICONS);                   // 3/5 and 4/5
+	CHECK_EQ(*(DWORD *)0x00465257, 1200); CHECK_EQ(*(DWORD *)0x004652b7, 1600);
+	{ char iv[96]; BOOL irs; menu_value(M_JEN_ICONS, iv, sizeof iv, &irs); CHECK(!strcmp(iv, "3/5 and 4/5 (2 men from 1200, 3 from 1600)")); }
+	menu_change(M_JEN_ICONS);                   // off: the game's own
+	CHECK_EQ(*(DWORD *)0x00465257, ICON_1); CHECK_EQ(*(DWORD *)0x004652b7, ICON_2);
+	menu_change(M_JEN_ICONS);                   // (back to 1/5 and 2/5)
+	CHECK_EQ(*(DWORD *)0x00465257, 400);
 	menu_change(M_JEN_GARRISON); CHECK_EQ(CASTLE_CAP[0], 2000);
 	// Unit stats and costs (archers): melee scaled as Jen's, the range in cells x 8, the sell price at once, a buy price
 	CHECK_EQ(g_unitSel, 1);
