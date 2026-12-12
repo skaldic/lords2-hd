@@ -243,6 +243,7 @@ static int g_testSeason;      // [Debug] TestSeason=1..4: season_name answers th
 static int g_wheelZoom = 1;     // [Display] WheelZoom: the wheel zooms a zoomed-out battle's field in and out (wz_wheel): 0 off,
                                 // 1 up to 2x (the game's normal size), 2 up to 4x
 static BOOL g_countyZoom = TRUE; // [Display] CountyZoom: the wheel shows the county map zoomed out (cz_draw)
+static BOOL g_czMiddle = TRUE;   // [Display] CountyZoomMiddle: the wheel stops at the middle level (CZ_MIDDLE) on its way
 static BOOL g_czCheckAll;       // [Debug] CountyZoomCheck: after every zoomed-out draw, the game's memory checked unchanged
 static BOOL g_perfLogOn;       // [Debug] PerfLog: every picture's timings to lords2hd-perf.csv
 static volatile LONG g_menuOpen; // the settings panel (F10) is up
@@ -340,6 +341,7 @@ static void read_settings(void)
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
+	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
 	g_czCheckAll = GetPrivateProfileIntA("Debug", "CountyZoomCheck", 0, g_iniPath) != 0;
 	g_coView = GetPrivateProfileIntA("Display", "CountyOverlay", 0, g_iniPath);
 	if (g_coView < 0 || g_coView >= CO_VIEWS) g_coView = 0;
@@ -2863,7 +2865,12 @@ static BOOL g_czPendNew;            // (game thread) g_czPend is finished, its f
 static volatile LONG g_czReadyNew;  // (g_lock) g_czReady's frame was copied to the screen surface
 static volatile LONG g_czReadyChanged; // and a picture copied since the presenter's last differs
 static const cz_buf *g_czLastPub;   // (game thread) the last one copied: g_czReady or g_czShown, only read
-static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel)
+static volatile LONG g_czOut;       // the player zoomed the county map out (cz_wheel): 1 out, CZ_MIDDLE half way
+#define CZ_MIDDLE 2                 // the middle level: the middle two thirds of the zoomed-out picture, at 1.5 times
+// (g_czMiddle: above, by g_countyZoom)
+// A point of the zoomed-out picture as it shows (p of n, from the field's corner) -> the zoomed-out picture's own,
+// in thirds of a pixel (the middle level), or whole pixels (out).
+static int cz_src3(int p, int n) { return g_czOut == CZ_MIDDLE ? (n / 6) * 3 + 2 * p : 3 * p; }
 static volatile LONG g_czGen = 1;   // counts the zooms out: an older picture is not shown
 #define MAP_ZOOM_NOW() (*(int *)0x0057cb18)   // (MAP_ZOOM, below)
 static volatile LONG g_czShowing;   // the screen shows it (present)
@@ -5289,6 +5296,41 @@ static void scroll_overlays_lay(int sw)
 		}
 	}
 }
+// The game's hover box (FUN_00476e95 draws it at 0x4eb268/0x4eb270 while 0x4eac00 holds its text, outlined by
+// FUN_00403cf4 in colour 0x3f): hovering the side panel puts it to the cursor's left, reaching over the field, and
+// the zoomed-out county map covered that part (a player's picture: "ed next", its number below the box). Found in the
+// frame by its outline, its pixels as composed are kept before the map goes on (tip_catch) and put back (tip_lay).
+#define TIP_MAX_W 240
+#define TIP_MAX_H 64
+static DWORD g_tipKeep[(2 * TIP_MAX_W) * (2 * TIP_MAX_H)];
+static int g_tipC0, g_tipY, g_tipW, g_tipH;   // frame column, row and size of the box kept (g_tipW 0: none)
+// The box's size from its outline: its top row and left column of colour 0x3f from frame column c0, row y. FALSE: no box there.
+static BOOL tip_find(const BYTE *f8, int sw, int c0, int y, int *w, int *h)
+{
+	if (c0 < 0 || y < 0 || c0 >= sw || y >= GAME_H || f8[y * sw + c0] != 0x3f) return FALSE;
+	int a = 0, b = 0;
+	while (c0 + a < sw && a < TIP_MAX_W && f8[y * sw + c0 + a] == 0x3f) a++;
+	while (y + b < GAME_H && b < TIP_MAX_H && f8[(y + b) * sw + c0] == 0x3f) b++;
+	if (a < 16 || b < 8 || f8[(y + b - 1) * sw + c0 + a - 1] != 0x3f) return FALSE;
+	*w = a; *h = b;
+	return TRUE;
+}
+static void tip_catch(int sx, int sw)
+{
+	g_tipW = 0;
+	if (!*(int *)0x0053f250 || !*(int *)0x004eac00) return;
+	int c0 = *(int *)0x004eb268 + g_off - sx, y = *(int *)0x004eb270, w, h;
+	if (!tip_find(g_frame8, sw, c0, y, &w, &h)) return;
+	for (int r = 0; r < 2 * h; r++) memcpy(g_tipKeep + r * (2 * w), g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, 2 * w * 4);
+	g_tipC0 = c0; g_tipY = y; g_tipW = w; g_tipH = h;
+}
+static void tip_lay(int sw)
+{
+	int w = g_tipW, c0 = g_tipC0, y = g_tipY;
+	if (!w) return;
+	for (int r = 0; r < 2 * g_tipH; r++) memcpy(g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, g_tipKeep + r * (2 * w), 2 * w * 4);
+	g_tipW = 0;
+}
 static void text_overlay(int sx, int sw)
 {
 	if (!g_txt || !g_hdText) return;
@@ -5410,8 +5452,11 @@ static const DWORD kReclaimMenSites[] = { 0x0044c15a, 0x0044c167, 0x0044c16e, 0x
 static const DWORD kReclaimStageSites[3] = { 0x0044c19f, 0x0044c1c1, 0x0044c1e3 };
 static DWORD reclaim_stage(int k, int work) { return (DWORD)((k * work + 3) / 4); } // as Jen's: 200, 400, 600 for 800
 // The F10 choices (the ini takes any value from 1 to the most)
-static const int kDoorInSteps[] = { 1000, 2500, 5000, 10000, 20000, 50000, 100000 };
-static const int kDoorOutSteps[] = { 5000, 10000, 20000, 40000, 80000, 100000 };
+// Every 5000 up to 80000 (a player asked for finer steps than Jen's), then 100000.
+static const int kDoorInSteps[] = { 1000, 2500, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000,
+	65000, 70000, 75000, 80000, 100000 };
+static const int kDoorOutSteps[] = { 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000, 65000, 70000,
+	75000, 80000, 100000 };
 static const int kReclaimWorkSteps[] = { 200, 400, 800, 1600, 3200 };
 static const int kReclaimMenSteps[] = { 100, 200, 400, 800 };
 static const int kPopSteps[] = { 0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000 };   // (0: the game's own)
@@ -5499,7 +5544,7 @@ static BOOL reclaim_hold(int work, int men)
 #define GAME_SPEED ((int *)0x0053f230)
 // Black Death (FUN_00448f6f, the plague in a county): a county under 100 people is spared it. Off (Jen's Disabled):
 // every county is (the jge after "under 100?" nopped; the event still comes up, as Jen's). Milder (Jen's 50% Reduced):
-// the people it takes (40, 30, 20 or 30 in a hundred by difficulty, DAT_0053fbab) halved, and the county's DAT_0053f9bb
+// the people it takes (40, 30, 20 or 30 in a hundred by season, 0x57c934: winter, spring, summer, autumn; DAT_0053fbab) halved, and the county's DAT_0053f9bb
 // loses 10 instead of 20, capped at 63 instead of 25.
 static const JenSite kPlagueOff[] = { { 0x00448f83, 6, { 0x0F, 0x8D, 0x23, 0x00, 0x00, 0x00 }, { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 } } };
 static const JenSite kPlagueMild[] = {
@@ -5748,7 +5793,8 @@ static void jen_econ_sync(BOOL on)
 		if (ok) g_jeNow.army = army;
 		logf_("army size: %s%d", ok ? "" : "failed: unexpected code; ", army);
 	}
-	int lim = g_jeNow.army, icon1 = on && g_jenIcons ? lim / 5 : ICON_1, icon2 = on && g_jenIcons ? lim * 2 / 5 : ICON_2;
+	int lim = g_jeNow.army, icon1 = on && g_jenIcons ? lim * g_jenIcons / 5 : ICON_1,
+		icon2 = on && g_jenIcons ? lim * (g_jenIcons + 1) / 5 : ICON_2;   // (1 to 3: from 1/5 and 2/5 up to 3/5 and 4/5)
 	if (g_jeOk[JE_ICONS] && (icon1 != g_jeNow.icon1 || icon2 != g_jeNow.icon2)) {
 		BOOL ok = dwords_put(&kIconSites[0], 1, g_jeNow.icon1, icon1) && dwords_put(&kIconSites[1], 1, g_jeNow.icon2, icon2);
 		g_jeOk[JE_ICONS] = ok;
@@ -6273,7 +6319,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_JEN_RESMUL: snprintf(v, n, "%dx%s%s", g_jenResMul, g_jenResMul == 1 ? " (original)" : "", g_jeOk[JE_RESMUL] ? "" : " (unavailable)"); break;
 	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", g_jenArmy, g_jenArmy == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
 	case M_JEN_ICONS:
-		if (g_jenIcons) snprintf(v, n, "On (2 men from %d, 3 from %d)%s", g_jenArmy / 5, g_jenArmy * 2 / 5, g_jeOk[JE_ICONS] ? "" : " (unavailable)");
+		if (g_jenIcons) snprintf(v, n, "%d/5 and %d/5 (2 men from %d, 3 from %d)%s", g_jenIcons, g_jenIcons + 1, g_jenArmy * g_jenIcons / 5, g_jenArmy * (g_jenIcons + 1) / 5, g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		else snprintf(v, n, "Off (original: 300 and 600)%s", g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
@@ -6416,8 +6462,8 @@ static void resound_sample(void)
 	case M_JEN_MPMSG: g_mpMsgFix = !g_mpMsgFix; ini_set("Game", "MpMessageFix", g_mpMsgFix); mpmsg_apply(g_jenMods && g_mpMsgFix); break;
 	case M_JEN_FIELDS: g_jenFieldLoss = !g_jenFieldLoss; ini_set("Game", "FieldDestruction", g_jenFieldLoss); break;
 	case M_JEN_PILLAGE: g_jenPillage = !g_jenPillage; ini_set("Game", "Pillaging", g_jenPillage); break;
-	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, 7); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
-	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, 6); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
+	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, (int)ARRAYSIZE(kDoorInSteps)); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
+	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, (int)ARRAYSIZE(kDoorOutSteps)); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
 	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
@@ -6436,7 +6482,7 @@ static void resound_sample(void)
 		if (g_jenResMul > 1 && !g_jenUncap) { g_jenUncap = TRUE; ini_set("Game", "UncappedResources", 1); }
 		break;
 	case M_JEN_ARMY: g_jenArmy = step_next(g_jenArmy, kArmySteps, 7); ini_set("Game", "ArmySize", g_jenArmy); break;
-	case M_JEN_ICONS: g_jenIcons = !g_jenIcons; ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
+	case M_JEN_ICONS: g_jenIcons = (g_jenIcons + 1) % 4; ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: g_unitSel = (g_unitSel + 1) % UNITS; break;
 	}
 	if (menu_unit_row(i)) unit_step(g_unitSel, menu_unit_stat(i));
@@ -7053,6 +7099,39 @@ static void gpu_pass(int ps, ID3D11ShaderResourceView *srv, int sw, int sh, ID3D
 static void perf_draw(HDC dc, int vw, int vh);
 static void gpu_record(ID3D11Texture2D *back, const RECT *v);
 
+// ---- Battle result hold ([Display] BattleResultHold, seconds; single player) -----------------------------------
+// After a battle the game shows its result scroll (screen 0x2b; the battle report beside it), plays a video in it
+// (screen 0x22), and goes on once a counter, DAT_00568470, passes 5000. FUN_004782c5 adds one every pass of the main
+// loop (FUN_004b99c0), the battle's steps add more (FUN_00477dfc); a click (FUN_0042ff10) sets it to 5001, and so does
+// the end of the video (FUN_0042e060). The main loop runs thousands of passes a second now, so the scroll went as soon
+// as its video ended (a player: too quick to read the losses). Now, for BattleResultHold seconds after the video (or
+// after the scroll opened, if it plays none) the counter is put back to 0 before each pass, and the video's end doesn't
+// count as a click; then it is set past 5000, so the scroll goes then (the game's own count took another 10 s or so,
+// as fast as the PC runs the loop). A click still closes it at once (the counter is then past 5000 before the pass:
+// left alone). 0 = the game's own.
+#define RESULT_COUNT (*(int *)0x00568470)
+static BOOL fix_on(BOOL fix);
+static int g_resultHold = 6;     // seconds
+static DWORD g_resultSince;      // when the scroll opened or its video ended (0: not open, or the video playing)
+typedef void (__cdecl *result_tick_fn)(void);
+static result_tick_fn o_result_tick, o_video_end;   // FUN_004782c5, FUN_0042e060
+static BOOL result_screen(void) { BYTE s = *(BYTE *)0x004eac50; return (s == 0x2b || s == 0x22) && *(int *)0x0057c8fc == 2; }
+static void result_hold(DWORD now)
+{
+	if (!result_screen() || *(BYTE *)0x004eac50 == 0x22) { g_resultSince = 0; return; }   // (the video: counted from its end)
+	if (!g_resultSince) { g_resultSince = now ? now : 1; logf_("battle result scroll: held %d s from now (count %d)", g_resultHold, RESULT_COUNT); }
+	if (!fix_on(g_resultHold > 0) || RESULT_COUNT > 5000) return;
+	RESULT_COUNT = now - g_resultSince < (DWORD)g_resultHold * 1000 ? 0 : 5001;
+	if (RESULT_COUNT > 5000) logf_("battle result scroll: %d s up, it goes", g_resultHold);
+}
+static void __cdecl h_result_tick(void) { result_hold(GetTickCount()); o_result_tick(); }
+// The video's end on the result scroll: not a click (the counter as it was; the hold then runs from now).
+static void result_video_end(int before)
+{
+	if (fix_on(g_resultHold > 0) && result_screen() && before <= 5000 && RESULT_COUNT == 0x1389) RESULT_COUNT = before;
+}
+static void __cdecl h_video_end(void) { int before = RESULT_COUNT; o_video_end(); result_video_end(before); }
+
 // ---- Battle speed keys ([Game] BattleSpeedKeys=1, single player) --------------------------------------------
 // The game runs a battle in logic steps. Each frame FUN_004bb978 (h_logic_steps) says how many to run: 0 or 1, one
 // once 10 * (10 - game speed / 10) + 2 ms have passed since the last (the game speed slider, DAT_0053f230: 12 ms at
@@ -7101,6 +7180,9 @@ static void save_note(const char *s, DWORD ms)
 	g_noteAnywhere = TRUE; g_noteMs = ms;
 }
 static BOOL save_key(WPARAM vk, LPARAM lp);   // (below, by the saves)
+static BOOL hold_key(WPARAM vk, LPARAM lp);   // H: hold position (below, by EngageFix)
+static BOOL hold_char(WPARAM ch);
+static BOOL g_holdEatChar;      // the H typed after it: not the game's
 // The game's steps this frame (FUN_004bb978's count) -> the steps to run. Called every frame, paused too.
 static int bspeed_steps(int n)
 {
@@ -7891,14 +7973,14 @@ static BOOL cz_wheel(WPARAM wp, LPARAM lp)
 	if (!g_countyZoom || !g_battleZoom || !g_off || !g_wideScreen || g_scale != SCALE_SMOOTH || !county_map_on() || !map_screen(*(BYTE *)0x004eac50) || MAP_ZOOM_NOW() != 0 ||
 		menu_doubled() || g_menuOpen || map_message_up()) { acc = 0; return FALSE; }
 	acc += (short)HIWORD(wp);
-	LONG to = g_czOut;
-	if (acc <= -WHEEL_DELTA) to = 1;
-	if (acc >= WHEEL_DELTA) to = 0;
+	LONG to = g_czOut;   // normal (0), the middle level (CZ_MIDDLE), out (1): a notch a level
+	if (acc <= -WHEEL_DELTA) to = to == 0 && g_czMiddle ? CZ_MIDDLE : 1;
+	if (acc >= WHEEL_DELTA) to = to == 1 && g_czMiddle ? CZ_MIDDLE : 0;
 	if (acc <= -WHEEL_DELTA || acc >= WHEEL_DELTA) acc = 0;
 	if (to != g_czOut) {
-		if (to) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown)
+		if (to && !g_czOut) InterlockedIncrement(&g_czGen);   // (a picture from an earlier zoom out is not shown; the middle level and out show the same one)
 		InterlockedExchange(&g_czOut, to);
-		if (g_clickLog) logf_("county zoom: %s", to ? "out" : "in");
+		if (g_clickLog) logf_("county zoom: %s", to == CZ_MIDDLE ? "middle" : to ? "out" : "in");
 		InterlockedExchange(&g_forcePresent, 1);
 		mark_dirty();
 	}
@@ -10406,6 +10488,21 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1)
 	const BYTE *s = cz->pix + (CZ_M + 24 + y) * pitch + CZ_M;
 	DWORD *d = g_frame2x + Y * 2 * sw;
 	const DWORD *h = g_showTiles && g_czHdPal && cz->hd ? cz->hd + y * cz->w : NULL;
+	if (g_czOut == CZ_MIDDLE) {   // its middle two thirds, 1.5 times: each picture pixel from the four nearest
+		int fy = cz_src3(y, cz->h), ya = fy / 3, wy = fy % 3, yb = min(ya + 1, cz->h - 1);
+		const BYTE *sa = cz->pix + (CZ_M + 24 + ya) * pitch + CZ_M, *sb = cz->pix + (CZ_M + 24 + yb) * pitch + CZ_M;
+		const DWORD *ha = h ? cz->hd + ya * cz->w : NULL, *hb = h ? cz->hd + yb * cz->w : NULL;
+		for (int x = x0; x < x1; x++) {
+			int fx = cz_src3(x, cz->w), xa = fx / 3, wx = fx % 3, xb = min(xa + 1, cz->w - 1);
+			DWORD c[4] = { ha && ha[xa] ? ha[xa] : g_lut[sa[xa]], ha && ha[xb] ? ha[xb] : g_lut[sa[xb]],
+				hb && hb[xa] ? hb[xa] : g_lut[sb[xa]], hb && hb[xb] ? hb[xb] : g_lut[sb[xb]] };
+			int w[4] = { (3 - wx) * (3 - wy), wx * (3 - wy), (3 - wx) * wy, wx * wy };
+			DWORD r = 0, g = 0, b = 0;
+			for (int k = 0; k < 4; k++) { r += (c[k] >> 16 & 0xff) * w[k]; g += (c[k] >> 8 & 0xff) * w[k]; b += (c[k] & 0xff) * w[k]; }
+			d[x] = (r + 4) / 9 << 16 | (g + 4) / 9 << 8 | (b + 4) / 9;
+		}
+		return;
+	}
 	if (h) for (int x = x0; x < x1; x++) d[x] = h[x] ? h[x] & 0xffffff : g_lut[s[x]];
 	else for (int x = x0; x < x1; x++) d[x] = g_lut[s[x]];
 }
@@ -10603,10 +10700,12 @@ static BOOL present(void)
 		if (czOver && !(czRef && cz_over_find(czRefPix, sx, sw))) { czOn = czOver = FALSE; InterlockedExchange(&g_czShowing, 0); }
 		g_czHdPal = cz_map_pal(pal);
 		scroll_overlays_catch(sx, sw);
+		if (czOn && !czOver) tip_catch(sx, sw); else g_tipW = 0;   // (the hover box: over the zoomed-out map too)
 		if (czOver) cz_field_over(cz, sw);
 		else if (czOn) cz_field(cz, sw, czWin);
 		co_tint(sx, sw, czOn && !czOver && !czWin ? (int)(cz - g_czB) : czOn ? -2 : -1);   // the county overlay (under the army scroll)
 		scroll_overlays_lay(sw);
+		tip_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		video_overlay(pal, sx, sw);
@@ -11689,7 +11788,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		WPARAM w = MAKEWPARAM(0, (short)((int)wp * WHEEL_DELTA)); LPARAM l = MAKELPARAM((WORD)(short)p.x, (WORD)(short)p.y);
 		BOOL county = cz_wheel(w, l), ours = county || wz_wheel(w, l);
 		logf_("remote wheel %d at %ld,%ld: %s, zoom level %ld, county map %s", (int)wp, (long)p.x, (long)p.y, ours ? "zoom" : "the game's",
-			(long)g_wzLevel, g_czOut ? "zoomed out" : "normal");
+			(long)g_wzLevel, g_czOut == CZ_MIDDLE ? "middle" : g_czOut ? "zoomed out" : "normal");
 		return 0;
 	}
 	if (n == 13) { // testing: save the next frame 1x as lords2hd-shot1x.bmp
@@ -11739,6 +11838,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (esc_before_menu(hwnd, WM_KEYDOWN, wp, 0)) return 0;   // (as window_proc)
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
+		if (hold_key(wp, 0)) { g_holdEatChar = FALSE; return 0; }   // (as bspeed_key)
 		if (save_key(wp, 0)) return 0;
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
@@ -12572,6 +12672,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
+	if (msg == WM_KEYDOWN && hold_key(wp, lp)) return 0;   // H: hold position
+	if (msg == WM_CHAR && hold_char(wp)) return 0;
 	// A number typed into a quantity field (qty_key): the keys it takes, and their WM_CHAR, aren't the game's
 	static BOOL qtyAte;
 	if (msg == WM_KEYDOWN) {
@@ -15370,6 +15472,7 @@ static BOOL cz_pick(int arg, int *res)
 	int X, Y;
 	if (g_czMouse.on && g_czMouse.gx == mx && g_czMouse.gy == my) X = g_czMouse.x, Y = g_czMouse.y;
 	else X = 2 * (mx + g_extra) + 1, Y = 2 * my - 24 + 1;
+	if (g_czOut == CZ_MIDDLE) X = cz_src3(X, v.w) / 3, Y = cz_src3(Y - 24, v.h) / 3 + 24;   // (its place in the zoomed-out picture)
 	int sv[8] = { MAP_COLUMNS, MAP_FIRST_X, MAP_FIRST_COL, *(int *)0x005651b8, *(int *)0x00553244, *(int *)0x0056d67c, mx, my };
 	MAP_COLUMNS = v.nc; MAP_FIRST_X = v.fx; MAP_FIRST_COL = v.fc; *(int *)0x005651b8 = v.fr; *(int *)0x00553244 = v.fy;
 	*(int *)0x0056d67c = v.nr; *(int *)0x004e65fc = X; *(int *)0x004e65f4 = Y;
@@ -21180,6 +21283,68 @@ static BOOL engage_line_held(int me)
 	return FALSE;
 }
 
+// Hold position ([Game] HoldOrder=1, single player; a player's request: his swordsmen on a castle's stairs stepped
+// out to an enemy and left his archers open). H on the battlefield holds your selected groups, or lets them go
+// again when all of them already hold. A held group fights only an enemy right beside it, as a line by an obstacle
+// does (engage_idle), and its archers don't step back (archer_idle). Any new order that moves the group (a new
+// destination) ends its hold. Only our EngageFix steps idle units out, so without it there is nothing to hold.
+static BOOL g_holdOn = TRUE;          // [Game] HoldOrder
+static BYTE g_hold[0x51];             // by group: held
+static short g_holdX[0x51], g_holdY[0x51];   // its destination when held
+static int g_holdStep;                // the battle step last seen (a new battle starts again lower)
+static void hold_dest(int g, short *x, short *y) { *x = *(short *)(0x00566542 + g * 0x34); *y = *(short *)(0x00566544 + g * 0x34); }
+static void hold_new_battle(void)
+{
+	int step = *(int *)0x0057c998;
+	if (step < g_holdStep) memset(g_hold, 0, sizeof g_hold);
+	g_holdStep = step;
+}
+// The group holds (its order not changed since); one that moved is let go here.
+static BOOL hold_on(int g)
+{
+	if (g < 1 || g > 0x50 || !g_hold[g] || !fix_on(g_holdOn)) return FALSE;
+	hold_new_battle();
+	if (!g_hold[g]) return FALSE;
+	short x, y;
+	hold_dest(g, &x, &y);
+	if (x == g_holdX[g] && y == g_holdY[g]) return TRUE;
+	g_hold[g] = 0;
+	if (g_blog && g_battleLog >= 1) blog("hold: group %d has a new order, its hold ends", g);
+	return FALSE;
+}
+// H: hold the selected groups, or let them go: how many held (minus: let go), 0 = none selected.
+static int hold_toggle(void)
+{
+	BYTE sel[0x51];
+	hold_new_battle();
+	int n = bc_groups(sel), all = n > 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g] && !hold_on(g)) all = 0;
+	for (int g = 1; g < 0x51; g++) if (sel[g]) {
+		g_hold[g] = (BYTE)!all;
+		hold_dest(g, &g_holdX[g], &g_holdY[g]);
+	}
+	return !n ? 0 : all ? -n : n;
+}
+static BOOL hold_key(WPARAM vk, LPARAM lp)
+{
+	if (vk != 'H' || g_menuOpen || !fix_on(g_holdOn) || !bnote_field()) return FALSE;
+	g_holdEatChar = TRUE;
+	if (lp & 0x40000000) return TRUE;   // held down: once a press
+	int r = hold_toggle();
+	char s[48];
+	if (!r) snprintf(s, sizeof s, "Hold: select your troops first");
+	else snprintf(s, sizeof s, r > 0 ? "Hold position (%d group%s)" : "Hold released (%d group%s)", abs(r), abs(r) == 1 ? "" : "s");
+	battle_note(s);
+	logf_("hold: %s", s);
+	return TRUE;
+}
+static BOOL hold_char(WPARAM ch)
+{
+	if (!g_holdEatChar) return FALSE;
+	g_holdEatChar = FALSE;
+	return ch == 'h' || ch == 'H';
+}
+
 // Called from h_idle for an idle unit.
 static void engage_idle(int me)
 {
@@ -21198,7 +21363,7 @@ static void engage_idle(int me)
 	g_eLastIdle[me] = g_btick;
 	engage_forget(me);
 	if ((unsigned)(me + g_btick) % 8) return;
-	BOOL held = engage_line_held(me);   // its formation holds a line by stakes, stones or water: only one beside it
+	BOOL ordered = hold_on(g), held = ordered || engage_line_held(me);   // held (H), or its formation holds a line by stakes, stones or water: only one beside it
 	int range = f[0x12] == 6 ? ENG_RANGE_KNIGHT : ENG_RANGE;
 	int best = 0, bestD = 99;
 	for (int e = 1; e < 0x51; e++) {
@@ -21226,7 +21391,7 @@ static void engage_idle(int me)
 	f[0x31] = 8;
 	g_bengage++;
 	if (g_blog && g_battleLog >= 1) blog("engage fig %d (side %d) -> enemy %d, %d steps away, anchor %d,%d%s", me, f[0x2c], best, bestD,
-		g_eAnchorX[me], g_eAnchorY[me], held ? ", holding a line" : "");
+		g_eAnchorX[me], g_eAnchorY[me], ordered ? ", told to hold" : held ? ", holding a line" : "");
 }
 
 // Archers save themselves: an idle archer or crossbowman with an enemy foot soldier or knight marching
@@ -21255,7 +21420,7 @@ static void archer_idle(int me)
 		int d = cheb(x, y, FIG_S(e, 0x20), FIG_S(e, 0x22));
 		if (d <= 2 && d < td && can_reach_soon(e, me)) { td = d; threat = e; }   // not one behind stakes
 	}
-	if (!threat || td < 1) return;
+	if (!threat || td < 1 || hold_on(g)) return;   // (held: it stands and shoots)
 	if (!archer_step_away(me, threat, "")) g_aNext[me] = g_btick + 82;   // cornered: fight, look again in a second
 }
 
@@ -26556,6 +26721,12 @@ static void install_game_fixes(void)
 	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
 	if (g_lsiegeSet) logf_("enemy sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
 	else logf_("enemy sieges off (any army)");
+	g_resultHold = GetPrivateProfileIntA("Display", "BattleResultHold", 6, g_iniPath);
+	if (g_resultHold < 0) g_resultHold = 0;
+	if (g_resultHold > 60) g_resultHold = 60;
+	BOOL rh = hook_code((BYTE *)0x004782c5, kNoLocals, sizeof kNoLocals, h_result_tick, &o_result_tick) &&
+		hook_code((BYTE *)0x0042e060, kNoLocals, sizeof kNoLocals, h_video_end, &o_video_end);
+	logf_("battle result scroll: held %d s at least%s", g_resultHold, rh ? "" : " (hook failed: the game's own)");
 	g_runBackground = GetPrivateProfileIntA("Game", "RunInBackground", 2, g_iniPath);
 	// a new key: 1.6.0's ini had MultiplayerFixes=0 (off in multiplayer), and an update keeps the player's ini
 	g_mpOffer = GetPrivateProfileIntA("Game", "HostOffersFixes", 1, g_iniPath) != 0;
@@ -26625,7 +26796,8 @@ static void install_game_fixes(void)
 	g_jenUncap = GetPrivateProfileIntA("Game", "UncappedResources", 0, g_iniPath) != 0;
 	g_jenResMul = max(1, min(RESMUL_MAX, (int)GetPrivateProfileIntA("Game", "ResourceMultiplier", 1, g_iniPath)));
 	g_jenArmy = max(ARMY_MIN, min(ARMY_MAX, (int)GetPrivateProfileIntA("Game", "ArmySize", 1500, g_iniPath)));
-	g_jenIcons = GetPrivateProfileIntA("Game", "ScaledArmyIcons", 0, g_iniPath) != 0;
+	g_jenIcons = GetPrivateProfileIntA("Game", "ScaledArmyIcons", 0, g_iniPath);   // 0 off, 1 to 3: from 1/5 .. 3/5 of the army size
+	if (g_jenIcons < 0 || g_jenIcons > 3) g_jenIcons = 1;
 	unit_read_ini();
 	jen_econ_hook();
 	jen_castle_check();
@@ -26658,6 +26830,7 @@ static void install_game_fixes(void)
 	if (g_battleSpeed > 1) logf_("battle speed x%d (test battles)", g_battleSpeed);
 	g_fixJitter = GetPrivateProfileIntA("Game", "JitterFix", 1, g_iniPath) != 0;
 	g_fixEngage = GetPrivateProfileIntA("Game", "EngageFix", 1, g_iniPath) != 0 && !g_chaseHookFailed;
+	g_holdOn = GetPrivateProfileIntA("Game", "HoldOrder", 1, g_iniPath) != 0;
 	logf_("engage fix %s", g_fixEngage ? "on" : "off");
 	g_fixGroupMove = GetPrivateProfileIntA("Game", "GroupMoveFix", 1, g_iniPath) != 0;
 	g_fixPathCounters = GetPrivateProfileIntA("Game", "PathCountersFix", 1, g_iniPath) != 0;
