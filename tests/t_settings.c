@@ -298,6 +298,7 @@ static int t_panel(int i)
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
+	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}
 }
@@ -320,6 +321,7 @@ TEST(f10_changes_are_saved_and_read_back)
 {
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
+		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? 7 :
 			i == M_JEN_DOOR_OUT ? 6 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
@@ -389,7 +391,7 @@ TEST(f10_readme_table_matches_the_panel)
 		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : it >= M_CO_VIEW && it <= M_CO_KEYS ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND || it == M_MODS); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
@@ -410,7 +412,7 @@ TEST(f10_system_tab_run_as_administrator)
 	CHECK_EQ(TAB_SYSTEM, 3);                    // F10's fourth tab, after Quality of life
 	REQUIRE(!strcmp(kMenuTab[TAB_SYSTEM], "System"));
 	CHECK(menu_tab_shown(TAB_SYSTEM));
-	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], -1);
+	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], M_MODS); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][2], -1);
 	CHECK(!strcmp(kMenuLabel[M_RUNASADMIN], "Run as administrator *"));
 	char v[96]; BOOL rs;
 	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);    // as it ships: as Windows starts it

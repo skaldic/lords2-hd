@@ -1589,6 +1589,8 @@ static int room_col(int x, int y, int *art)
 	return g >= 0 && g < GAME_W ? g : -1;
 }
 
+#include "mods.h"   // the mods\ folder: mods_game_file, mods_hd_file (afopen, aexists, h_load_file, h_file_size)
+
 // ---- The art pack (lords2hd.pak) -----------------------------------------------------------------
 // The HD art and the restored voices ship as one file next to the game: a header (magic, count, index
 // offset, version), the files' bytes one after another, and an index of their names, offsets and
@@ -1636,6 +1638,10 @@ static const PAK_ENTRY *pak_find(const char *path)
 }
 static AFILE *afopen(const char *path)
 {
+	char modPath[MAX_PATH];
+	int mod = mods_hd_file(path, modPath, sizeof modPath);   // (a mod's art first; or none, under a mod's 1x picture)
+	if (mod < 0) return NULL;
+	if (mod > 0) path = modPath;
 	FILE *f = fopen(path, "rb");
 	const PAK_ENTRY *e = f ? NULL : pak_find(path);
 	if (!f && !e) return NULL;
@@ -1649,7 +1655,13 @@ static AFILE *afopen(const char *path)
 	}
 	return a;
 }
-static BOOL aexists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES || pak_find(path); }
+static BOOL aexists(const char *path)
+{
+	char modPath[MAX_PATH];
+	int mod = mods_hd_file(path, modPath, sizeof modPath);
+	if (mod) return mod > 0;
+	return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES || pak_find(path);
+}
 static size_t afread(void *buf, size_t sz, size_t n, AFILE *a)
 {
 	if (a->f) return fread(buf, sz, n, a->f);
@@ -4030,6 +4042,8 @@ static void hv_start_read_ahead(const char *path)
 	struct hv_ahead *a = calloc(1, sizeof *a);
 	if (!a) return;
 	a->gen = InterlockedIncrement(&g_hvGen);
+	char modPath[MAX_PATH];
+	if (mods_hd_file(path, modPath, sizeof modPath) > 0) path = modPath;   // (a mod's HD frames: hv_open read them)
 	if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) { // a loose file
 		WIN32_FILE_ATTRIBUTE_DATA fa;
 		if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fa)) { free(a); return; }
@@ -4160,7 +4174,18 @@ static void *__stdcall h_SmackOpen(const char *name, DWORD flags, DWORD extra)
 	// the pack - Smacker is given the pack's handle at its place (SMACKFILEHANDLE, 0x1000) - in place
 	// of the game's own file.
 	HANDLE packed = INVALID_HANDLE_VALUE;
-	if (name && !(flags & 0x1000) && g_pak) {
+	// A mod's video: its disc-quality one (lords2hd\videos\) or the game's name, played from the mod's folder.
+	char modVid[MAX_PATH];
+	BOOL modded = FALSE;
+	if (name && !(flags & 0x1000) && g_modFileN) {
+		const char *base = strrchr(name, '\\'), *b2 = strrchr(name, '/');
+		base = max(base, b2); base = base ? base + 1 : name;
+		char path[MAX_PATH];
+		snprintf(path, sizeof path, "%s\\lords2hd\\videos\\%s", g_gameDir, base);
+		modded = mods_hd_file(path, modVid, sizeof modVid) > 0 || mods_game_file(base, modVid, sizeof modVid);
+		if (modded) { name = modVid; logf_("video %s: from a mod", base); }
+	}
+	if (name && !(flags & 0x1000) && g_pak && !modded) {
 		const char *base = strrchr(name, '\\'), *b2 = strrchr(name, '/');
 		base = max(base, b2); base = base ? base + 1 : name;
 		char path[MAX_PATH];
@@ -4355,8 +4380,19 @@ static HMMIO pak_sound(const char *loosePath, const char *base, DWORD flags)
 	if (a < STREAM_NAMES || a >= STREAM_NAMES + 2 * 16) {
 		const char *dot = strrchr(base, '.');
 		if (dot && !lstrcmpiA(dot, ".wav") && g_logLoads) logf_("sound opened: %s", base);
+		if (dot && !lstrcmpiA(dot, ".wav") && g_modFileN && !(flags & (MMIO_WRITE | MMIO_READWRITE | MMIO_CREATE))) {
+			// a mod's sound: its restored one (lords2hd\sound\, with Lords2Resounded on), else the game's name
+			char modPath[MAX_PATH];
+			snprintf(alt, sizeof alt, "%s\\lords2hd\\sound\\%s", g_gameDir, base);
+			if ((g_resounded && mods_hd_file(alt, modPath, sizeof modPath) > 0) || mods_game_file(base, modPath, sizeof modPath)) {
+				HMMIO h = o_mmioOpenA(modPath, info, flags);
+				if (h) return h;
+			}
+		}
 		if (dot && !lstrcmpiA(dot, ".wav") && g_resounded) { // Off: the game's own voices
 			snprintf(alt, sizeof alt, "%s\\lords2hd\\sound\\%s", g_gameDir, base);
+			char modPath[MAX_PATH];
+			if (mods_hd_file(alt, modPath, sizeof modPath) < 0) return o_mmioOpenA(name, info, flags);   // (under a mod's sound)
 			if (GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES) {
 				HMMIO h = o_mmioOpenA(alt, info, flags);
 				if (h) {
@@ -5951,7 +5987,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY)
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_MODS, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY; M_MODS: System, the mods that are on, mods.h)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -5996,7 +6032,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
-	{ M_RUNASADMIN, -1 },   // (System: kSystemNote under it)
+	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_MUARCH, -1 },
@@ -6150,6 +6186,16 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 		snprintf(v, n, "%s", g_runAsAdminSet ? "On" : menu_system_cant_apply() ? "Off (can't apply here)" : "Off");
 		*restart = g_runAsAdminSet != g_runAsAdmin && !menu_system_cant_apply();
 		break;
+	case M_MODS: { // the mods that are on (lords2hd.ini [Mods], read at the start); in a multiplayer game, whether they load
+		char list[200];
+		mods_list_text(list, sizeof list);
+		if (!g_modN) { snprintf(v, n, "None (mods folder, see README)"); break; }
+		if (g_modFileN && *(int *)0x00553030 && !mods_mp_ok())
+			snprintf(v, n, "Off here: %s", mp_rules_why() & RU_WHY_MODS ? "other players' differ" : "multiplayer");
+		else if (lstrlenA(list) > 30) snprintf(v, n, "%d: %.24s...", g_modN, list);
+		else snprintf(v, n, "%s", list);
+		break;
+	}
 	case M_RENDERER: // a restart: once the GPU has drawn into the window, Windows no longer shows the CPU's drawing there
 		snprintf(v, n, "%s", g_gpuWantedSet ? (g_gpuWanted && !gpu_drawing() ? "Graphics card (failed)" : "Graphics card") : "Processor");
 		*restart = g_gpuWantedSet != g_gpuWanted;
@@ -6254,7 +6300,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
 	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles",
-	"Overlay", "Info on hover", "Ledger and keys" };
+	"Overlay", "Info on hover", "Ledger and keys", "Mods" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
 static void ini_set(const char *sec, const char *key, int v)
@@ -6384,7 +6430,7 @@ static void resound_sample(void)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if (i >= M_JEN || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
+	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -6621,15 +6667,15 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		}
 	}
 	SetRectEmpty(&g_helpBtnW[0]); SetRectEmpty(&g_helpBtnW[1]);
-	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its one row: why (one paragraph, rows 2 to 4)
+	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its two rows: why (one paragraph, rows 3 to 5)
 		char note[400] = "";
 		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNote[k]); }
-		int top = ty + th + rowH / 2 + rowH;
+		int top = ty + th + rowH / 2 + rowH * 2;
 		RECT r = { bx + pad, top, bx + bw - pad, top + rowH * 3 };
 		SelectObject(dc, small);
 		SetTextColor(dc, RGB(80, 56, 30));
 		DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
-		if (menu_system_cant_apply()) { // rows 5 to 7: why Off does nothing here
+		if (menu_system_cant_apply()) { // rows 6 to 8: why Off does nothing here
 			note[0] = 0;
 			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNoWrite[k]); }
 			OffsetRect(&r, 0, rowH * 3);
@@ -13688,7 +13734,12 @@ static BOOL shield_loaded(const char *name, BYTE *buffer, int n, long offset)
 static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, long offset)
 {
 	int n = castle_design_read(__builtin_return_address(0), name, buffer, size); // (a siege's map: Jen's castle design)
-	if (n < 0) n = o_load_file(name, buffer, size, offset);
+	char modPath[MAX_PATH];   // (a mod's file is read in its place; everything below still goes by the game's name)
+	int mapFile = n < 0 ? maps_pl8_file(name) : -1;   // (map07-map10.pl8 for maps from mods: made up, see mods.h)
+	if (mapFile >= 0) n = maps_pl8_read(mapFile, buffer, size, offset);
+	if (n < 0) n = o_load_file(mods_game_file(name, modPath, sizeof modPath) ? modPath : name, buffer, size, offset);
+	maps_dat_overlay(name, buffer, n, offset);
+	n = maps_eng(name, buffer, n, (int)size, offset);
 	base01_note_load(name, buffer, n, offset);
 	shield_loaded(name, buffer, n, offset);
 	BOOL tiles = !_strnicmp(name, "base", 4) || !_strnicmp(name, "roads", 5) || !_strnicmp(name, "mtns", 4) ||
@@ -13708,6 +13759,78 @@ static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, lo
 	if (g_logLoads) logf_("load %s -> %p, %d bytes", name, buffer, n);
 	note_load(name);
 	return n;
+}
+
+// The game's file-size function (0x004af70c: long size(name), cdecl), used before BATTLES.ENG and the TROOPS lists
+// (and a save) are read whole: a mod's file has its own size, cut to the game's buffer (mods_size_cap).
+#define FILE_SIZE ((BYTE *)0x004af70c)
+static const BYTE kFileSizePrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }; // push ebp; mov ebp,esp; sub esp,8
+typedef long (__cdecl *file_size_t)(const char *);
+static file_size_t o_file_size;
+static long __cdecl h_file_size(const char *name)
+{
+	char modPath[MAX_PATH];
+	if (!mods_game_file(name, modPath, sizeof modPath)) return o_file_size(name);
+	long n = o_file_size(modPath), cap = mods_size_cap(name);
+	if (cap && n > cap) { logf_("mods: %s is %ld bytes, the game has room for %ld: cut", name, n, cap); n = cap; }
+	return n;
+}
+
+// The game's does-this-file-exist (0x004af767: bool exists(name), cdecl): yes for a mod's file and for the made-up
+// map07-map10.pl8 of maps from mods (the map list shows a slot only when its .pl8 exists).
+#define FILE_EXISTS ((BYTE *)0x004af767)
+typedef int (__cdecl *file_exists_t)(const char *);
+static file_exists_t o_file_exists;
+static int __cdecl h_file_exists(const char *name)
+{
+	char modPath[MAX_PATH];
+	if (maps_pl8_file(name) >= 0 || mods_game_file(name, modPath, sizeof modPath)) return 1;
+	return (BYTE)o_file_exists(name) != 0;   // (the game's returns its answer in AL only)
+}
+
+// The new game screen's map list (0x0046a101: void, made each time the screen opens): the made-up files' empty slots
+// out of it (maps_list_filter).
+#define MAP_LIST ((BYTE *)0x0046a101)
+typedef void (__cdecl *map_list_t)(void);
+static map_list_t o_map_list;
+static void __cdecl h_map_list(void)
+{
+	if (!o_map_list) return;   // (maps_mp_sync calls it too)
+	o_map_list();
+	int before = *(int *)0x00554018;
+	maps_list_filter();
+	logf_("map list: %d maps (%d left out: empty slots of the made-up map files)%s", *(int *)0x00554018, before - *(int *)0x00554018,
+		maps_on() ? "" : g_mapN ? "; maps from mods off in this game" : "");
+}
+
+// In a multiplayer session the map list was made before the players' mods were compared (at the start, or with the
+// host alone): when maps from mods go off for the game (a player has other mods) or on again, the list is made again,
+// and a map from a mod that was picked gives way to the list's first, the way a click picks one (FUN_00433905: its
+// minimap, its map, the counties and players that go with it). The rules freeze when the game starts, so this only
+// happens on the new game screen. (The game's thread: window_proc.)
+static void maps_mp_sync(void)
+{
+	static int was = -1;
+	if (!g_mapN || !o_map_list) return;
+	int on = maps_on();
+	if (was < 0 || !*(int *)0x00553030 || on == was) { was = on; return; }
+	was = on;
+	logf_("maps from mods: %s in this multiplayer game, the map list made again", on ? "on" : "off");
+	h_map_list();
+	const BYTE *list = (const BYTE *)0x0050a460;
+	int n = *(int *)0x00554018, sel = *(int *)0x0053f034;
+	if (on || n <= 0 || sel < L2MAP_FIRST || sel >= L2MAP_FIRST + L2MAP_SLOTS || !g_maps[sel - L2MAP_FIRST].data) return;
+	for (int i = 0; i < n; i++) if (list[i] == sel) return;   // (a map the player installed in that slot: it stays)
+	*(int *)0x0053e90c = 0;   // the list's first row shown
+	*(int *)0x0057cacc = 0;   // the row picked
+	*(int *)0x0053f034 = list[0];
+	((void (__cdecl *)(unsigned))0x0046a037)(list[0]);
+	((int (__cdecl *)(int))0x00467770)(list[0]);
+	((void (__cdecl *)(int))0x004298c1)(0);
+	((void (__cdecl *)(int))0x004ae5e2)(*(int *)0x0053e8a4);
+	((void (__cdecl *)(void))0x00433cc1)();
+	*(int *)0x0057c948 = 1; *(int *)0x0055ce94 = 1; *(int *)0x0057d340 = 2;   // (redrawn, as after a click)
+	logf_("maps from mods: the picked map %d was one, now map %d", sel, list[0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -14804,10 +14927,10 @@ static void menu_scroll_draw(void)
 		ctext("Seasons, darker look: from the next Town Center visit", x0, y0 + 200, MS_W, small, ink);
 		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_SYSTEM) { // under its one row (it ends at y0 + 89): why
-		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 100 + k * 13, MS_W, small, ink);
-		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 186)
-			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 147 + k * 13, MS_W, small, red);
+	if (g_menuTab == TAB_SYSTEM) { // under its two rows (they end at y0 + 104): why
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 115 + k * 13, MS_W, small, ink);
+		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 201)
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 162 + k * 13, MS_W, small, red);
 		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
@@ -17029,6 +17152,21 @@ enum { BC_HOST_ANY, BC_HOST_CLASSIC, BC_HOST_MODERN };
 enum { RU_BC_MODERN = 16, RU_BC_LOCK = 17 };   // (the campaign fixes keep bits 0-15)
 _Static_assert(RU_COUNT <= 16, "the campaign fixes reach the battle controls' rule bits");
 #define RU_FIX_MASK ((1u << RU_COUNT) - 1)
+// The mods (mods.h): RU_MODS is set when every player has the same mods (dplayx compares mods_hash, rules.c), and
+// only then do the mods' files load in a multiplayer game. Every player can and wants it once their dplayx takes the
+// hash (LF_NetModsSet); without that, or with no rules, it is 0 and the game's own files load.
+enum { RU_MODS = 20 };
+static BOOL g_modsToDplay;   // our dplayx took this player's mods hash
+static BOOL mods_mp_ok(void) { DWORD v = 0; return g_rulesGet && g_rulesGet(&v) && (v >> RU_MODS & 1); }
+// Why the host's rules are the original game's (dplayx's LF_NetRulesWhy; RU_WHY_*, mods.h). 0: none known.
+static DWORD mp_rules_why(void)
+{
+	typedef DWORD (WINAPI *WhyFn)(void);
+	static WhyFn why;
+	static BOOL looked;
+	if (!looked) { looked = TRUE; HMODULE dp = GetModuleHandleA("dplayx.dll"); why = dp ? (WhyFn)GetProcAddress(dp, "LF_NetRulesWhy") : NULL; }
+	return why ? why() : 0;
+}
 static int g_battleControls = BC_CLASSIC;        // [Game] BattleControls
 static int g_hostBattleControls = BC_HOST_ANY;   // [Game] HostBattleControls
 static BOOL g_bcModernCan;   // this ddraw can play Modern's orders in multiplayer: its hooks went in (g_bcOk, set at start-up)
@@ -24747,6 +24885,12 @@ static void mp_rules_sync(void)
 		BOOL crc = mp_rules_id(id, sizeof id, me);
 		if (!crc) set = NULL, logf_("multiplayer rules: can't read %s - the original rules in a multiplayer game", me[0] ? me : "ddraw.dll");
 		else logf_("multiplayer rules: %s (id %s)", set ? "the host decides" : "dplayx.dll can't tell (not ours): the original rules in a multiplayer game", id);
+		// the mods' hash, before the id (dplayx sends both when joining); an older dplayx can't compare it: no mods
+		// in a multiplayer game then
+		typedef void (WINAPI *ModsSetFn)(DWORD);
+		ModsSetFn modsSet = set && dp ? (ModsSetFn)GetProcAddress(dp, "LF_NetModsSet") : NULL;
+		if (modsSet) modsSet(g_modHash), g_modsToDplay = TRUE;
+		if (g_modFileN) logf_("multiplayer mods: hash %08lx%s", (unsigned long)g_modHash, modsSet ? ", on in a game where every player has the same" : " - dplayx.dll can't compare it: off in multiplayer games");
 	}
 	if (set) {
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
@@ -24758,6 +24902,7 @@ static void mp_rules_sync(void)
 			(g_fixLoadMap ? 1u << RU_LOADMAP : 0) | (g_fixMarch ? 1u << RU_MARCH : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
+		if (g_modsToDplay) can |= 1u << RU_MODS, want |= 1u << RU_MODS;   // (the same: the mods match)
 		if (can != lastCan || want != lastWant) set(id, can, want), lastCan = can, lastWant = want;
 	}
 	// in a multiplayer session (the lobby included, so they may change until the game starts): what it runs, each time
@@ -24771,11 +24916,17 @@ static void mp_rules_sync(void)
 		if (game) {
 			char s[160] = "", bc[160];
 			for (int r = 0; r < RU_COUNT; r++) if (v >> r & 1) snprintf(s + strlen(s), sizeof s - strlen(s), "%s%s", s[0] ? ", " : "", kRuleName[r]);
-			logf_("multiplayer game: %s", !known ? "no rules from the host: the original rules" : v & RU_FIX_MASK ? s : "the original rules (the host's choice, or a player without this patch)");
+			DWORD why = known && !v ? mp_rules_why() : 0;
+			logf_("multiplayer game: %s", !known ? "no rules from the host: the original rules" : v & RU_FIX_MASK ? s :
+				why & RU_WHY_MODS ? "the original rules (a player has other mods)" : why & RU_WHY_OTHER ? "the original rules (a player without this same patch)" :
+				"the original rules (the host's choice, or a player without this patch)");
+			if (g_modFileN) logf_("multiplayer mods: %s", known && (v >> RU_MODS & 1) ? "on (every player has the same)" :
+				why & RU_WHY_MODS ? "off in this game: a player has other mods" : "off in this game");
 			bc_describe(bc, sizeof bc, known, v, g_battleControls);
 			logf_("multiplayer battle controls: %s", bc);
 		}
 	}
+	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -25150,6 +25301,14 @@ static void mp_session_start(char *dir, size_t size)
 	fprintf(f, "game fixes in this game (the host decides): %s", !g_rulesGet ? "none (not our dplayx.dll: the original rules)" : !known ? "none (no rules from the host: the original rules)" : rules & RU_FIX_MASK ? "" : "none (the original rules)");
 	for (int r = 0; known && r < RU_COUNT; r++) if (rules >> r & 1) fprintf(f, "%s%s", rules & ((1u << r) - 1) ? ", " : "", kRuleName[r]);
 	fprintf(f, " (HostOffersFixes=%d)\n", g_mpOffer);
+	{
+		char list[256];
+		DWORD why = known && !rules ? mp_rules_why() : 0;
+		mods_list_text(list, sizeof list);
+		fprintf(f, "mods: %s, hash %08lx; %s\n", g_modN ? list : "none", (unsigned long)g_modHash,
+			known && (rules >> RU_MODS & 1) ? "every player has the same: on" : why & RU_WHY_MODS ? "a player has other mods: off, and the original rules" :
+			g_modFileN ? "off in this game" : "none in this game");
+	}
 	char bc[160];
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
@@ -26663,6 +26822,9 @@ static void install(void)
 	g_clNoWide = !o_redraw_map;   // county looks reset and pick per map redraw, in h_redraw_map
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
+	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
+	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
+	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
 }
 
 // A wide path in the ANSI code page, only if every letter has its own byte (no "?", no best fit: "Ł" as
@@ -26747,5 +26909,6 @@ static void mod_start(void)
 	// again on displays with scaling above 100%.
 	BOOL (WINAPI *aware)(void) = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
 	if (aware) aware();
+	mods_init(g_iniPath);   // (mods.h: before the hooks, which only take the file sizes with mods on)
 	install();
 }

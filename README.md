@@ -380,6 +380,59 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
   session. If a game desyncs or crashes, **every player** zips their folder for that game and posts it
   on the [community Discord](https://discord.gg/uBzaMGjUR) or in an issue. The ten newest games are kept.
+- **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
+  whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
+  original rules, as with players on different versions; F10, System, Mods then says why. Maps from
+  `.l2map` files are mod files too: every player needs the same ones.
+
+## Mods
+
+A mod is a folder in `mods\` in the game's folder, holding files with the game's own names: they are read
+in place of the game's files, which stay as they are. Turn a mod on in `lords2hd.ini`, one line each, and
+restart the game:
+
+```ini
+[Mods]
+; a folder in mods\ = 1 (on) or 0 (off); a mod higher in the list wins a file over the ones below it
+BetterText=1
+RedShields=1
+```
+
+A folder that isn't in the list stays off. **F10, System, Mods** lists the mods that are on, and
+`lords2hd.log` lists each mod's files and every file the game reads from one.
+
+**Making one:** copy the game file you want to change into the mod's folder and change the copy.
+
+- **Text:** `L2.eng` (the game's words), `BATTLES.ENG` and the `TROOPS*.ENG` lists of skirmish armies.
+  `L2.eng` has an index of where each line starts: change a line to one of the same length, or rebuild
+  the index. The game has room for 120,000 bytes of `L2.eng`, 7,999 of `BATTLES.ENG` and 23,007 of each
+  `TROOPS` list; a longer file is cut there.
+- **Pictures:** the `.pl8` files (the screens, the map, the units, the faces) and the `.256` palettes, in
+  the game's own format. A mod's picture replaces the HD art made from the original one, so the mod's
+  own shows: unless the mod also brings its HD version, with the art pack's name, in its own
+  `lords2hd\` folder (`mods\RedShields\lords2hd\sprites\misc_bat.bin`).
+- **Sounds and videos:** `.wav` files (and their restored versions in the mod's `lords2hd\sound\`) and
+  `.smk` videos.
+- **Maps and battlefields:** the files the game reads them from (`L2_maps.dat`, `mapNN.pl8`, the
+  battlefield pictures).
+- **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
+  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
+  names, after YinYang in the new game's map list, with their own names and county names. No game file
+  changes. Seventeen or more: the rest are left out, and the log says so. They take the place of a map
+  pack already installed in those slots while the mod is on. A save remembers the slot, not the map:
+  adding a map whose name sorts before another's moves that one, so keep the set the same while a
+  campaign on one of them goes on.
+- **HD art only:** a mod may hold nothing but a `lords2hd\` folder with art the art pack has (the
+  names are the game file's without its extension: `lords2hd\screens\title.bin` for `Title.pl8`,
+  `lords2hd\sprites\misc_bat.bin` for `Misc_bat.pl8`).
+- A `mod.ini` gives the name the panel shows (`[Mod]` `Name=Better text`); a `readme` file is the
+  mod's own. Neither is read as a game file.
+
+Never read from a mod: saves (`.sav`, `.svb`, `.sg2`), `castles.dat` (it goes into every save),
+`score.dat`, `lords2.inf`, the ini files and the programs. The hi-fi music (`lords2hd\music\`) isn't
+read from mods yet.
+
+**Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
 
 ## Install
 
@@ -510,6 +563,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Quality of life | Lords2Resounded | On, Off | On | `Resounded` |
 | Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
+| System | Mods | Lists the mods that are on (see [Mods](#mods)) | None | its own section, [Mods] |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
 | Battles | Enemy sieges need | 2x the garrison, 3x the garrison, Any army (original) | Any army (original) | `EnemySieges` |
 | Battles | Improved pathfinding | On, Off | On | `JitterFix` |

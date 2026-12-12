@@ -113,8 +113,8 @@ typedef struct Out {
     char tag[16];
 } Out;
 typedef struct { int used; SOCKET s; Out *o; int haveplayer, ncreate, sync_n, rs_n, bad_lord, dt_tok, dt_over, dt_rate, dg_n; DWORD sync_t, rs_t, lord, dt_t, dg_t; u_long ip;
-    int ru_has; DWORD ru_can; char ru_id[RU_ID];
-    int lv_has; DWORD lv_feat; char lv_ver[16]; } Conn;   /* ru_*: its T_CAPS (rules.c); lv_*: its version part of it (lobby.c) */   /* ip: the peer's address (F3 per-address caps) */   /* lord: the one lord slot this conn may speak for (resync.c rs_conn_lord) */
+    int ru_has; DWORD ru_can, ru_mods; char ru_id[RU_ID];
+    int lv_has; DWORD lv_feat; char lv_ver[16]; } Conn;   /* ru_*: its T_CAPS (rules.c; ru_mods: its mods' hash, 0 none); lv_*: its version part of it (lobby.c) */   /* ip: the peer's address (F3 per-address caps) */   /* lord: the one lord slot this conn may speak for (resync.c rs_conn_lord) */
 
 static CRITICAL_SECTION cs;
 static struct {
@@ -1106,7 +1106,7 @@ static DWORD WINAPI conn_thread(LPVOID a)
     G.conns[ci].sync_n = 0; G.conns[ci].sync_t = 0;
     G.conns[ci].rs_n = 0; G.conns[ci].rs_t = 0;
     G.conns[ci].dg_n = 0; G.conns[ci].dg_t = 0;
-    G.conns[ci].ru_has = 0; G.conns[ci].ru_can = 0;   /* rules.c: until its T_CAPS */
+    G.conns[ci].ru_has = 0; G.conns[ci].ru_can = 0; G.conns[ci].ru_mods = 0;   /* rules.c: until its T_CAPS */
     G.conns[ci].lv_has = 0; G.conns[ci].lv_feat = 0; memset(G.conns[ci].lv_ver, 0, sizeof G.conns[ci].lv_ver);   /* lobby.c */
     G.conns[ci].dt_tok = DATA_BURST; G.conns[ci].dt_over = 0; G.conns[ci].dt_t = GetTickCount(); G.conns[ci].dt_rate = data_rate();
     InterlockedIncrement(&g_live);
