@@ -1972,6 +1972,12 @@ static PALETTEENTRY g_sprPal[256]; // the palette when sprites were last stamped
 #define GAME_PAL ((const BYTE *)0x004ea1b0)
 static BOOL g_ownScroll; // the settings scroll is being drawn: its HD art is stamped whatever the palette
 static BYTE *g_txt, *g_txtShadow, *g_txtValid;     // the sharp letters' layer (text_overlay)
+static BYTE *g_txtBg, *volatile g_txtBgS;          // ... the colour each letter pixel was drawn over (text_overlay's soft edges)
+// Which HD layers the frame being composed shows (set by screen_sprites and tile_overlay, used and cleared
+// by text_overlay): what is under a letter is taken from them, as they would have shown it.
+static int g_ovlSpr;     // 1 the sprite layer (screen_sprites), 2 the same where g_tlOk (tile_overlay)
+static BOOL g_ovlTl;     // the map's tile layer, where g_tlOk
+static BYTE g_tlOk[256]; // the colours tile_overlay found unchanged
 static BYTE *volatile g_txtS, *volatile g_txtShadowS, *volatile g_txtValidS;  // ... as of the frame on screen (volatile: g_txtS is read first, set last)
 static int g_txtW, g_txtH; // the size all of them were made for (the back buffer's then)
 static BYTE g_tilePal[768];
@@ -3534,6 +3540,150 @@ static const DWORD *gp_ground(const BYTE *data, int index, int w, int h, const D
 	return state == GP_MIXED ? g_gpCell[r][c].mix : state == GP_BARE ? bare : plain;
 }
 
+// Soft edges for the side panel's icons (the cow, the logs, the grain...: misc_cty frames with transparent
+// pixels, drawn in the panel's column on the county map). Their HD art is opaque, and a stamp keeps only
+// the 2x2 blocks of the 1x outline, so on the HD plates (h_place_sprite) they showed the 1x staircase. Here
+// the outline at 2x is blurred into an alpha (SOFT_SIGMA, 2x pixels; a smoothstep a half step wide) and the
+// art's colours are bled past it, and each pixel is laid over the plate's own HD pixels: kept per panel
+// pixel (g_soUnder) when the layer still holds what the plate stamped, so stamping again gives the same
+// pixels. Outside the outline only pixels whose 1x colour is the plate's under them take the edge.
+#define SOFT_SIGMA 1.1f
+#define SOFT_W (640 - PANEL_X)
+typedef struct { BYTE *alpha; DWORD *col; } soft_frame; // 2w x 2h each; alpha NULL: the frame is solid
+static soft_frame *g_softFr[MAX_SPRITE_SETS];  // per set, per frame (made when first stamped)
+static const BYTE *g_softOf[MAX_SPRITE_SETS];  // the set data they were made from
+static DWORD g_softUsed[MAX_SPRITE_SETS];      // and that set's bind (new data can come back at the same address)
+static int g_softN[MAX_SPRITE_SETS];           // their number
+static DWORD *g_soUnder, *g_soOut;             // per panel pixel: the plate's 4 HD pixels, and what was written
+static BYTE *g_soUnderIdx, *g_soHas;           // the plate's 1x index (0: none kept), and "g_soOut is set"
+
+// The frame's alpha and colours (NULL when it has no transparent pixel or no memory). `n` frames in the set.
+static const soft_frame *soft_frame_get(int set, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h)
+{
+	int n = *(const int *)data;
+	if (g_softOf[set] != data || g_softUsed[set] != g_spriteSets[set].used) {
+		if (g_softFr[set]) {
+			for (int i = 0; i < g_softN[set]; i++) { free(g_softFr[set][i].alpha); free(g_softFr[set][i].col); }
+			free(g_softFr[set]);
+		}
+		g_softFr[set] = calloc(n, sizeof(soft_frame));
+		g_softOf[set] = g_softFr[set] ? data : NULL;
+		g_softUsed[set] = g_spriteSets[set].used;
+		g_softN[set] = g_softFr[set] ? n : 0;
+		if (!g_softFr[set]) return NULL;
+	}
+	soft_frame *f = &g_softFr[set][index];
+	if (f->alpha) return f;
+	if (f->col) return NULL; // (made before: solid)
+	int W = 2 * w, H = 2 * h, holes = 0;
+	for (int i = 0; i < w * h; i++) holes += !idx[i];
+	f->col = malloc(4);
+	if (!holes || !f->col) return NULL;
+	float *m = malloc(W * H * sizeof(float)), *t = malloc(W * H * sizeof(float));
+	BYTE *a = malloc(W * H), *known = malloc(W * H);
+	DWORD *col = malloc(W * H * 4);
+	if (!m || !t || !a || !known || !col) { free(m); free(t); free(a); free(known); free(col); return NULL; }
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) m[y * W + x] = idx[(y >> 1) * w + (x >> 1)] ? 1.0f : 0.0f;
+	float k[9], ks = 0;
+	for (int i = -4; i <= 4; i++) ks += k[i + 4] = expf(-(float)(i * i) / (2 * SOFT_SIGMA * SOFT_SIGMA));
+	for (int i = 0; i < 9; i++) k[i] /= ks;
+	// blurred across, then down; past the frame's edge as its edge pixel (an outline that reaches the edge stays solid there)
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * m[y * W + max(0, min(W - 1, x + i))];
+		t[y * W + x] = s;
+	}
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float s = 0;
+		for (int i = -4; i <= 4; i++) s += k[i + 4] * t[max(0, min(H - 1, y + i)) * W + x];
+		float u = s - 0.5f + 0.5f; // a half step wide: (s - 0.5) / 0.5 * 0.5 + 0.5 = s
+		u = u < 0 ? 0 : u > 1 ? 1 : u;
+		a[y * W + x] = (BYTE)(u * u * (3 - 2 * u) * 255 + 0.5f);
+	}
+	// colours: the art inside the outline, bled outwards (6 steps, the average of the known neighbours)
+	for (int i = 0; i < W * H; i++) { known[i] = m[i] != 0; col[i] = known[i] ? hd[i] & 0xffffff : 0; }
+	for (int pass = 0; pass < 6; pass++) {
+		BYTE *nk = (BYTE *)t; // (t is free now: the new known flags)
+		memcpy(nk, known, W * H);
+		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+			if (known[y * W + x]) continue;
+			int r = 0, g = 0, b = 0, c = 0;
+			for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+				int xx = x + dx, yy = y + dy;
+				if (xx < 0 || yy < 0 || xx >= W || yy >= H || !known[yy * W + xx]) continue;
+				DWORD p = col[yy * W + xx];
+				r += p >> 16 & 0xff; g += p >> 8 & 0xff; b += p & 0xff; c++;
+			}
+			if (c) { col[y * W + x] = (r / c) << 16 | (g / c) << 8 | (b / c); nk[y * W + x] = 1; }
+		}
+		memcpy(known, nk, W * H);
+	}
+	free(m); free(t); free(known);
+	free(f->col);
+	f->alpha = a; f->col = col;
+	return f;
+}
+
+// stamp_sprite for a panel icon with soft edges. FALSE: not one (the usual stamp follows).
+static BOOL soft_stamp(int set, const char *setName, const BYTE *data, int index, const BYTE *idx, const DWORD *hd, int w, int h, int x, int y)
+{
+	if (_strnicmp(setName, "misc_cty", 8) || !county_map_on() || IN_BATTLE_NOW() || g_ownScroll || x < PANEL_X || x + w > 640) return FALSE;
+	const soft_frame *f = soft_frame_get(set, data, index, idx, hd, w, h);
+	if (!f) return FALSE;
+	if (!g_soUnder) {
+		g_soUnder = malloc(SOFT_W * GAME_H * 16); g_soOut = malloc(SOFT_W * GAME_H * 16);
+		g_soUnderIdx = calloc(SOFT_W, GAME_H); g_soHas = calloc(SOFT_W, GAME_H);
+		if (!g_soUnder || !g_soOut || !g_soUnderIdx || !g_soHas) {
+			free(g_soUnder); free(g_soOut); free(g_soUnderIdx); free(g_soHas);
+			g_soUnder = g_soOut = NULL; g_soUnderIdx = g_soHas = NULL;
+			return FALSE;
+		}
+	}
+	int W = 2 * w;
+	for (int r = 0; r < h; r++) {
+		int fy = y + r;
+		if (fy < 0 || fy >= GAME_H) continue;
+		const BYTE *row = g_back->bits + fy * g_back->pitch;
+		for (int c = 0; c < w; c++) {
+			BYTE v = idx[r * w + c];
+			int fx = x + g_back->org + c;
+			if (fx < 0 || fx >= g_back->w || (v && row[fx] != v)) continue;
+			const BYTE *a0 = f->alpha + (2 * r) * W + 2 * c, *a1 = a0 + W;
+			BYTE al[4] = { a0[0], a0[1], a1[0], a1[1] };
+			if (!v && !(al[0] | al[1] | al[2] | al[3])) continue;
+			int p = fy * MAX_W + fx, q = fy * SOFT_W + (x + c - PANEL_X);
+			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
+			DWORD *u = g_soUnder + q * 4, *out = g_soOut + q * 4;
+			// the layer is not what was written here last: something else stamped it since (the plate)
+			if (!g_soHas[q] || o0[0] != out[0] || o0[1] != out[1] || o1[0] != out[2] || o1[1] != out[3]) {
+				g_soHas[q] = 0;
+				g_soUnderIdx[q] = g_sprValid[p] ? g_sprShadow[p] : 0;
+				u[0] = o0[0]; u[1] = o0[1]; u[2] = o1[0]; u[3] = o1[1];
+			}
+			BOOL under = g_soUnderIdx[q] && (v || g_soUnderIdx[q] == row[fx]);
+			if (!v && !under) continue; // an edge over something that is not the plate's HD: left as it is
+			const DWORD *h0 = hd + (2 * r) * W + 2 * c, *h1 = h0 + W;
+			const DWORD *c0 = f->col + (2 * r) * W + 2 * c, *c1 = c0 + W;
+			DWORD art[4] = { h0[0], h0[1], h1[0], h1[1] }, soft[4] = { c0[0], c0[1], c1[0], c1[1] }, res[4];
+			for (int k = 0; k < 4; k++) {
+				if (!under) { res[k] = art[k]; continue; } // no plate kept: as the plain stamp
+				int A = al[k];
+				DWORD s = soft[k], b = u[k];
+				res[k] = (((s >> 16 & 0xff) * A + (b >> 16 & 0xff) * (255 - A) + 127) / 255) << 16 |
+					(((s >> 8 & 0xff) * A + (b >> 8 & 0xff) * (255 - A) + 127) / 255) << 8 |
+					(((s & 0xff) * A + (b & 0xff) * (255 - A) + 127) / 255);
+			}
+			o0[0] = res[0]; o0[1] = res[1]; o1[0] = res[2]; o1[1] = res[3];
+			memcpy(out, res, 16);
+			g_soHas[q] = 1;
+			g_sprShadow[p] = v ? v : row[fx];
+			g_sprValid[p] = 1;
+			g_sprDirty[fy] = 1;
+		}
+	}
+	return TRUE;
+}
+
 // A set is let go: what was made from it too.
 static void gp_forget(const BYTE *data)
 {
@@ -3656,6 +3806,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		}
 		return;
 	}
+	if (soft_stamp(set, setName, data, index, idx, hd, w, h, x, y)) return; // the side panel's icons: soft edges
 	static int logged;
 	if (g_timing && logged < 60) {
 		int total = 0, hit = 0;
@@ -3928,6 +4079,7 @@ static void screen_sprites(const PALETTEENTRY *pal, int sx, int sw)
 	if (!g_sprLayer || county_map_on() || IN_BATTLE_NOW()) return;
 	for (int i = 1; i < 256; i++) // (colours only, and not 0, which GAME_PAL forces black: g_sprPal may come from it)
 		if (pal[i].peRed != g_sprPal[i].peRed || pal[i].peGreen != g_sprPal[i].peGreen || pal[i].peBlue != g_sprPal[i].peBlue) return;
+	g_ovlSpr = 1;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *ss = SPR_S + y * MAX_W + sx, *sv = SPR_V + y * MAX_W + sx;
@@ -4933,6 +5085,8 @@ static void tile_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	for (int i = 0; i < 256; i++)
 		ok[i] = pal[i].peRed >> 2 == g_tilePal[i * 3] && pal[i].peGreen >> 2 == g_tilePal[i * 3 + 1] &&
 			pal[i].peBlue >> 2 == g_tilePal[i * 3 + 2];
+	memcpy(g_tlOk, ok, sizeof ok);
+	g_ovlSpr = 2; g_ovlTl = TRUE;
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
 		const BYTE *sh = TL_S + y * MAX_W + sx, *va = TL_V + y * MAX_W + sx;
@@ -5094,9 +5248,9 @@ static void text_publish(int y0, int y1)
 	if (!g_txt || !g_back) return;
 	int W = g_txtW, H = g_txtH;
 	if (!g_txtS) {
-		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H); // (set last, as in spr_publish)
-		if (!l || !s || !v) { free(l); free(s); free(v); return; }
-		g_txtShadowS = s; g_txtValidS = v;
+		BYTE *l = malloc(W * H * 4), *s = calloc(W, H), *v = calloc(W, H), *b = calloc(W, H); // (set last, as in spr_publish)
+		if (!l || !s || !v || !b) { free(l); free(s); free(v); free(b); return; }
+		g_txtShadowS = s; g_txtValidS = v; g_txtBgS = b;
 		MemoryBarrier();
 		g_txtS = l;
 		rows_dirty(g_txtDirty, 0, H);
@@ -5107,6 +5261,7 @@ static void text_publish(int y0, int y1)
 		memcpy(g_txtS + y * W * 4, g_txt + y * W * 4, W * 4);
 		memcpy(g_txtShadowS + y * W, g_txtShadow + y * W, W);
 		memcpy(g_txtValidS + y * W, g_txtValid + y * W, W);
+		memcpy(g_txtBgS + y * W, g_txtBg + y * W, W);
 	}
 }
 
@@ -5140,7 +5295,8 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 		g_txt = malloc(W * H * 4);
 		g_txtShadow = malloc(W * H);
 		g_txtValid = calloc(W, H);
-		if (!g_txt || !g_txtShadow || !g_txtValid) { g_hdText = FALSE; return; }
+		g_txtBg = calloc(W, H);
+		if (!g_txt || !g_txtShadow || !g_txtValid || !g_txtBg) { g_hdText = FALSE; return; }
 		g_txtW = W; g_txtH = H;
 	}
 	if (W != g_txtW || H > g_txtH) return; // (a back buffer of another size: the layers are not its)
@@ -5162,7 +5318,7 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 			int f = fy * W + fx;
 			BYTE old = before[r * w + c], now = g_back->bits[fy * g_back->pitch + fx];
 			BYTE *t = g_txt + f * 4;
-			if (!(g_txtValid[f] && g_txtShadow[f] == old)) t[0] = t[1] = t[2] = t[3] = old;
+			if (!(g_txtValid[f] && g_txtShadow[f] == old)) { t[0] = t[1] = t[2] = t[3] = old; g_txtBg[f] = old; }
 			for (int i = 0; i < 4; i++) if (s[i]) t[i] = colour >= 0 ? (BYTE)colour : now;
 			g_txtShadow[f] = now;
 			g_txtValid[f] = 1;
@@ -5319,17 +5475,47 @@ static void tip_lay(int sw)
 	for (int r = 0; r < 2 * g_tipH; r++) memcpy(g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, g_tipKeep + r * (2 * w), 2 * w * 4);
 	g_tipW = 0;
 }
+static BYTE g_txtMark[MAX_W * GAME_H]; // text_overlay's: the letters shown (1 drawn soft, 2 as they are)
+static BYTE g_txtNear[MAX_W * GAME_H]; // ... the pixels next to a soft one (= its g_txtGen)
+static BYTE g_txtGen;
+static BYTE g_txtIn2[2 * MAX_W * 2 * GAME_H], g_txtCol2[2 * MAX_W * 2 * GAME_H]; // ... at 2x: the letter's own pixels, their colours
+static short g_txtRow0[GAME_H], g_txtRow1[GAME_H];
+// The soft edges at 2x: a letter's share of each pixel's 5x5 neighbourhood, weighted (1, 10, 22, 10, 1 each
+// way, about sigma 0.8: g_txtK2), sharpened (a straight edge stays where it was, the steps of a curve are
+// smoothed): g_txtAlpha, 0..255, by that weighted count.
+#define TXT_KSUM (44 * 44)
+static const int g_txtK1[5] = { 1, 10, 22, 10, 1 };
+static BYTE g_txtAlpha[TXT_KSUM + 1];
+static void txt_alpha_init(void)
+{
+	for (int n = 0; n <= TXT_KSUM; n++) {
+		float a = ((float)n / TXT_KSUM - 0.5f) * 1.5f + 0.5f;
+		a = a < 0 ? 0 : a > 1 ? 1 : a;
+		g_txtAlpha[n] = (BYTE)(a * a * (3 - 2 * a) * 255 + 0.5f);
+	}
+}
 static void text_overlay(int sx, int sw)
 {
+	int spr = g_ovlSpr;
+	BOOL tl = g_ovlTl;
+	g_ovlSpr = 0; g_ovlTl = FALSE;
 	if (!g_txt || !g_hdText) return;
 	int W = g_txtW;
 	if (sx < 0 || sx + sw > W || GAME_H > g_txtH || W != g_back->w) return; // (layers made for another back buffer size)
 	// what the frame on screen had (see text_publish); the live layer until the first copy
 	const BYTE *g_txt_ = g_txtS ? g_txtS : g_txt, *shadow = g_txtS ? g_txtShadowS : g_txtShadow, *valid = g_txtS ? g_txtValidS : g_txtValid;
+	const BYTE *bgL = g_txtS ? g_txtBgS : g_txtBg;
+	if (!bgL) return;
+	// 1. Each letter pixel the frame still shows: what was under the letter (the HD art there, else the
+	// colour doubled), the letter's own sub-pixels left for 2. Remembered ones (2) are drawn as they are.
+	int y0 = GAME_H, y1 = -1;
+	if (++g_txtGen == 0) { memset(g_txtNear, 0, sizeof g_txtNear); g_txtGen = 1; }
 	for (int y = 0; y < GAME_H; y++) {
 		const BYTE *fr = g_frame8 + y * sw;
+		BYTE *mk = g_txtMark + y * sw;
 		int f0 = y * W + sx;
 		DWORD *o0 = g_frame2x + (2 * y) * (2 * sw), *o1 = o0 + 2 * sw;
+		g_txtRow0[y] = (short)sw; g_txtRow1[y] = -1;
 		for (int x = 0; x < sw; x++) {
 			int f = f0 + x;
 			if (!valid[f] || fr[x] != shadow[f]) continue;
@@ -5342,10 +5528,104 @@ static void text_overlay(int sx, int sw)
 				if (around < 2) continue;
 			}
 			const BYTE *t = g_txt_ + f * 4;
-			o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
-			o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+			if (valid[f] == 2) {
+				o0[2 * x] = g_lut[t[0]]; o0[2 * x + 1] = g_lut[t[1]];
+				o1[2 * x] = g_lut[t[2]]; o1[2 * x + 1] = g_lut[t[3]];
+				mk[x] = 2;
+				continue;
+			}
+			mk[x] = 1;
+			for (int ny = max(y - 1, 0); ny <= min(y + 1, GAME_H - 1); ny++)
+				for (int nx = max(x - 1, 0); nx <= min(x + 1, sw - 1); nx++) g_txtNear[ny * sw + nx] = g_txtGen;
+			for (int q = 0; q < 4; q++) {
+				int I = (2 * y + (q >> 1)) * (2 * sw) + 2 * x + (q & 1);
+				g_txtIn2[I] = t[q] != bgL[f];
+				g_txtCol2[I] = t[q];
+			}
+			if (x < g_txtRow0[y]) g_txtRow0[y] = (short)x;
+			g_txtRow1[y] = (short)x;
+			if (y < y0) y0 = y;
+			y1 = y;
+			BYTE b = bgL[f];
+			if (fr[x] == b) continue; // (the frame shows what was under it: its HD pixels are there already)
+			DWORD u[4];
+			int i = y * MAX_W + sx + x;
+			if (spr && (spr == 1 || g_tlOk[b]) && SPR_V[i] && SPR_S[i] == b) {
+				const DWORD *s = SPR_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else if (tl && g_tlOk[b] && TL_V[i] && TL_S[i] == b) {
+				const DWORD *s = TL_L + (2 * y) * (2 * MAX_W) + 2 * (sx + x);
+				u[0] = s[0]; u[1] = s[1]; u[2] = s[2 * MAX_W]; u[3] = s[2 * MAX_W + 1];
+			}
+			else u[0] = u[1] = u[2] = u[3] = g_lut[b];
+			o0[2 * x] = u[0]; o0[2 * x + 1] = u[1];
+			o1[2 * x] = u[2]; o1[2 * x + 1] = u[3];
 		}
 	}
+	if (y1 < 0) { memset(g_txtMark, 0, (size_t)sw * GAME_H); return; }
+	// 2. The letters, laid over that with soft edges (g_txtAlpha), in the letter's colour (past its edge,
+	// its neighbours'). Between two of the letter's own colours the edge stays hard. Pixels next to a letter
+	// take its edge too. Only the pixels next to a soft letter pixel (g_txtNear).
+	if (!g_txtAlpha[TXT_KSUM]) txt_alpha_init();
+	int W2 = 2 * sw, H2 = 2 * GAME_H;
+	for (int Y = max(2 * y0 - 2, 0); Y <= min(2 * y1 + 3, H2 - 1); Y++) {
+		int by = Y >> 1, b0 = sw, b1 = -1;
+		for (int r = max(by - 1, y0); r <= min(by + 1, y1); r++)
+			if (g_txtRow1[r] >= 0) { b0 = min(b0, g_txtRow0[r]); b1 = max(b1, g_txtRow1[r]); }
+		const BYTE *nearRow = g_txtNear + by * sw, *mkRow = g_txtMark + by * sw, *inRow = g_txtIn2 + Y * W2, *colRow = g_txtCol2 + Y * W2;
+		DWORD *oRow = g_frame2x + Y * W2;
+		for (int bx = max(b0 - 1, 0); bx <= min(b1 + 1, sw - 1); bx++) {
+			if (nearRow[bx] != g_txtGen || mkRow[bx] == 2) continue;
+			int vs[6]; // the letter pixels summed down columns 2 bx - 2 .. 2 bx + 3 (5 rows, weighted)
+			if (Y >= 2 && Y < H2 - 2 && bx >= 1 && bx < sw - 1) { // (inside the frame: no edges to mind)
+				const BYTE *c = g_txtIn2 + (Y - 2) * W2 + 2 * bx - 2;
+				for (int k = 0; k < 6; k++)
+					vs[k] = c[k] + 10 * c[W2 + k] + 22 * c[2 * W2 + k] + 10 * c[3 * W2 + k] + c[4 * W2 + k];
+			}
+			else for (int k = 0; k < 6; k++) {
+				int X = 2 * bx - 2 + k, v = 0;
+				if (X >= 0 && X < W2)
+					for (int dy = -2; dy <= 2; dy++)
+						if (Y + dy >= 0 && Y + dy < H2 && g_txtIn2[(Y + dy) * W2 + X]) v += g_txtK1[dy + 2];
+				vs[k] = v;
+			}
+			if (!(vs[0] | vs[1] | vs[2] | vs[3] | vs[4] | vs[5])) continue;
+			for (int h = 0; h < 2; h++) {
+				int X = 2 * bx + h;
+				const int *v = vs + h; // v[0..4]: X - 2 .. X + 2
+				int n = v[0] + 10 * v[1] + 22 * v[2] + 10 * v[3] + v[4];
+				if (!n) continue;
+				int a = g_txtAlpha[n];
+				BOOL self = inRow[X];
+				if (self && a == 255) { oRow[X] = g_lut[colRow[X]]; continue; }
+				if (!a) continue;
+				DWORD c;
+				if (self) c = g_lut[colRow[X]];
+				else { // past the edge: its neighbours' colours, weighted as the kernel
+					int r = 0, g = 0, b = 0, ws = 0;
+					for (int dy = -2; dy <= 2; dy++) {
+						int YY = Y + dy;
+						if (YY < 0 || YY >= H2) continue;
+						for (int dx = -2; dx <= 2; dx++) {
+							int XX = X + dx;
+							if (XX < 0 || XX >= W2 || !g_txtIn2[YY * W2 + XX]) continue;
+							int w = g_txtK1[dx + 2] * g_txtK1[dy + 2];
+							DWORD q = g_lut[g_txtCol2[YY * W2 + XX]];
+							r += w * (q >> 16 & 255); g += w * (q >> 8 & 255); b += w * (q & 255); ws += w;
+						}
+					}
+					c = (DWORD)((r / ws) << 16 | (g / ws) << 8 | b / ws);
+				}
+				DWORD u = oRow[X];
+				int na = 255 - a;
+				oRow[X] = (DWORD)((((u >> 16 & 255) * na + (c >> 16 & 255) * a + 127) / 255) << 16 |
+					(((u >> 8 & 255) * na + (c >> 8 & 255) * a + 127) / 255) << 8 | ((u & 255) * na + (c & 255) * a + 127) / 255);
+			}
+		}
+	}
+	for (int Y = 2 * y0; Y <= 2 * y1 + 1; Y++) memset(g_txtIn2 + Y * W2, 0, W2);
+	memset(g_txtMark, 0, (size_t)sw * GAME_H);
 }
 
 static volatile LONG g_forcePresent; // the window needs repainting even if the frame is the same
@@ -15810,6 +16090,22 @@ static void __cdecl h_cell_top(int mode)
 	case 0x10: buf = *(BYTE **)0x0056898c; break;
 	}
 	if (buf) stamp_sprite(buf, TILE_FRAME, x, y - 36);
+}
+
+// FUN_0040a567 (the game's "place_sprite"): a frame copied whole, index 0 too, by FUN_004b432e, with no
+// clipping. The county map's side panel is drawn this way (misc_cty frames 54-59, 66, 91 and 92: the
+// plates, the slider's frame; frames 0-6 are the battle screen's panel), and none of the hooked blitters run for it, so
+// it stayed 1x. Stamped as they are, at the frame's own x and y (no clipped part to step past).
+typedef void (__cdecl *place_sprite_t)(const BYTE *, int, int, int);
+static place_sprite_t o_place_sprite;
+static void __cdecl h_place_sprite(const BYTE *buf, int frame, int x, int y)
+{
+	if (buf && frame >= 0 && !g_czPass) {
+		const short *rec = (const short *)(buf + frame * 16 + 8);
+		text_clear(x, y, rec[0], rec[1]);
+	}
+	o_place_sprite(buf, frame, x, y);
+	if (buf && frame >= 0) stamp_sprite(buf, frame, x, y);
 }
 
 // [Debug] DumpOverhang=1: runs the three overhang blitters once on numbered bytes, in a scratch
@@ -27053,6 +27349,7 @@ static void install(void)
 	hook_code((BYTE *)0x004b48b8, kBlitPrologue, 6, h_blit5, &o_blit[5]);
 	hook_code((BYTE *)0x004b49f7, kBlitPrologue, 6, h_blit6, &o_blit[6]);
 	hook_code((BYTE *)0x004b4cb8, kBlitPrologue, 6, h_blit7, &o_blit[7]);
+	hook_code((BYTE *)0x0040a567, kBlitPrologue, 6, h_place_sprite, &o_place_sprite);
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
