@@ -93,6 +93,7 @@ static void t_reset(void)
 #include "t_input.c"
 #include "t_qty.c"
 #include "t_hooks.c"
+#include "t_panel.c"
 #include "t_astar.c"
 #include "t_groupspeed.c"
 #include "t_catstop.c"     /* (after t_groupspeed.c: its stand-in mover) */

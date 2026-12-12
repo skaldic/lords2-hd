@@ -1,0 +1,145 @@
+/* t_panel.c - the county map's side panel in HD (h_place_sprite: FUN_0040a567, the game's place_sprite). Our own code.
+ * Included by tests.c. A made-up misc_cty in the game's format with its HD set, a 640 x 480 frame, and a stand-in for
+ * the game's place_sprite: a whole-frame copy, index 0 too, at x and y as given (FUN_004b432e does not clip). */
+
+static Surface t_pnBack;
+static BYTE t_pnBits[640 * 480];
+static BYTE t_pnSpr[256];                  // the game's file: frame records from byte 8, pixels after them
+static BYTE *t_pnHd;                       // its HD set
+static int t_pnCalls;
+#define T_PN_W 5
+#define T_PN_H 4
+#define T_PN_GROUND 0x11
+
+static void __cdecl t_pn_place(const BYTE *buf, int frame, int x, int y)
+{
+	t_pnCalls++;
+	const short *rec = (const short *)(buf + 8 + frame * 16);
+	const BYTE *px = buf + *(const int *)(rec + 2);
+	for (int r = 0; r < rec[1]; r++) memcpy(t_pnBits + (y + r) * 640 + x, px + r * rec[0], rec[0]);
+}
+// One frame: every pixel 0x60 + row + col, but its top left pixel index 0.
+static void t_pn_setup(void)
+{
+	memset(t_pnBits, T_PN_GROUND, sizeof t_pnBits);
+	t_pnBack.w = 640; t_pnBack.h = 480; t_pnBack.pitch = 640; t_pnBack.bits = t_pnBits; t_pnBack.org = 0;
+	g_back = &t_pnBack; g_primary = NULL; g_ownScroll = FALSE; g_czPass = FALSE;
+	memset(t_pnSpr, 0, sizeof t_pnSpr);
+	short *rec = (short *)(t_pnSpr + 8);
+	rec[0] = T_PN_W; rec[1] = T_PN_H;
+	*(int *)(rec + 2) = 64;
+	for (int r = 0; r < T_PN_H; r++) for (int c = 0; c < T_PN_W; c++) t_pnSpr[64 + r * T_PN_W + c] = r || c ? (BYTE)(0x60 + r + c) : 0;
+	int size = 8 + 4 + T_PN_W * T_PN_H * 17;
+	free(t_pnHd);
+	t_pnHd = calloc(1, size);
+	((int *)t_pnHd)[0] = 1; ((int *)t_pnHd)[1] = 8;
+	BYTE *p = t_pnHd + 8;
+	((WORD *)p)[0] = T_PN_W; ((WORD *)p)[1] = T_PN_H;
+	memcpy(p + 4, t_pnSpr + 64, T_PN_W * T_PN_H);
+	DWORD *hd = (DWORD *)(p + 4 + T_PN_W * T_PN_H);
+	for (int i = 0; i < 4 * T_PN_W * T_PN_H; i++) hd[i] = 0x00c0ffee;
+	memset(g_spriteSets, 0, sizeof g_spriteSets);
+	g_spriteSets[0].buf = t_pnSpr; g_spriteSets[0].data = t_pnHd; lstrcpyA(g_spriteSets[0].name, "misc_cty_seasonal");
+	if (!g_sprLayer) {
+		g_sprLayer = malloc((size_t)(2 * GAME_H) * (2 * MAX_W) * 4);
+		g_sprShadow = malloc(MAX_W * GAME_H); g_sprValid = calloc(1, MAX_W * GAME_H);
+	}
+	memset(g_sprValid, 0, MAX_W * GAME_H);
+	g_lateN = 0;
+	o_place_sprite = t_pn_place;
+	t_pnCalls = 0;
+	// what the clipping blitters leave behind: place_sprite never sets them, so they must not move the stamp
+	*(int *)0x0058fd50 = 7; *(int *)0x0058feac = 3;
+	*(int *)0x00591524 = 1; *(int *)0x00591528 = 2;
+}
+static void t_pn_teardown(void)
+{
+	memset(g_spriteSets, 0, sizeof g_spriteSets);
+	o_place_sprite = NULL;
+	g_back = NULL;
+	*(int *)0x0058fd50 = 0; *(int *)0x0058feac = 0;
+}
+static BOOL t_pn_stamped(int x, int y) { return g_sprValid[y * MAX_W + x] && g_sprLayer[(2 * y) * (2 * MAX_W) + 2 * x] == 0x00c0ffee; }
+
+TEST(panel_place_sprite_stamps_its_hd_art_where_the_game_put_the_frame)
+{
+	t_pn_setup();
+	h_place_sprite(t_pnSpr, 0, 478 + 3, 100);
+	CHECK_EQ(t_pnCalls, 1);
+	CHECK_EQ(t_pnBits[100 * 640 + 482], 0x61);   // the game's own copy ran
+	int stamped = 0;
+	for (int r = 0; r < T_PN_H; r++)
+		for (int c = 0; c < T_PN_W; c++) {
+			BOOL want = r || c;                       // index 0 is not stamped (the 1x pixel stays)
+			CHECK_EQ(t_pn_stamped(481 + c, 100 + r), want);
+			stamped += t_pn_stamped(481 + c, 100 + r);
+		}
+	CHECK_EQ(stamped, T_PN_W * T_PN_H - 1);
+	CHECK(!g_sprValid[100 * MAX_W + 480] && !g_sprValid[99 * MAX_W + 481]);   // nothing around it
+	CHECK(!g_sprValid[(100 - 3) * MAX_W + 481 - 7]);                           // not where the clip globals point
+	t_pn_teardown();
+}
+
+// A copy that leaves one pixel as something else (the game drew over it): the stamp skips that pixel.
+static void __cdecl t_pn_place_but_one(const BYTE *buf, int frame, int x, int y)
+{
+	t_pn_place(buf, frame, x, y);
+	t_pnBits[(y + 1) * 640 + x + 1] = 0x99;
+}
+
+TEST(panel_place_sprite_stamps_only_pixels_that_match_the_frame)
+{
+	t_pn_setup();
+	o_place_sprite = t_pn_place_but_one;
+	h_place_sprite(t_pnSpr, 0, 300, 200);
+	CHECK(!t_pn_stamped(301, 201));
+	CHECK(t_pn_stamped(302, 201));
+	CHECK(t_pn_stamped(301, 202));
+	t_pn_teardown();
+}
+
+TEST(panel_place_sprite_in_the_zoomed_out_maps_pass_is_only_recorded)
+{
+	t_pn_setup();
+	int n = g_czStampN;
+	g_czPass = TRUE;
+	h_place_sprite(t_pnSpr, 0, 481, 100);
+	g_czPass = FALSE;
+	CHECK_EQ(t_pnCalls, 1);
+	CHECK_EQ(g_czStampN, n + 1);                       // replayed with the rest of that pass
+	CHECK(!g_sprValid[100 * MAX_W + 482]);
+	g_czStampN = n;
+	t_pn_teardown();
+}
+
+TEST(panel_place_sprite_without_hd_art_changes_nothing)
+{
+	t_pn_setup();
+	memset(g_spriteSets, 0, sizeof g_spriteSets);   // no HD set bound to this buffer (HDTiles=0, or no file)
+	h_place_sprite(t_pnSpr, 0, 481, 100);
+	CHECK_EQ(t_pnCalls, 1);
+	CHECK(!g_sprValid[100 * MAX_W + 482]);
+	t_pn_teardown();
+}
+
+TEST(panel_place_sprite_clears_the_letters_it_covers)
+{
+	t_pn_setup();
+	BYTE *txt = calloc(640, 480);
+	BYTE *keep = g_txtValid;
+	g_txtValid = txt;
+	memset(txt + 100 * 640 + 470, 1, 30);           // letters across the frame's first row and beyond it
+	h_place_sprite(t_pnSpr, 0, 481, 100);
+	CHECK(!txt[100 * 640 + 481] && !txt[100 * 640 + 485]);
+	CHECK(txt[100 * 640 + 480] && txt[100 * 640 + 486]);
+	memset(txt + 100 * 640 + 470, 1, 30);
+	int n = g_czStampN;
+	g_czPass = TRUE;                                 // the zoomed-out map's own pass: not the frame's letters
+	h_place_sprite(t_pnSpr, 0, 481, 100);
+	CHECK(txt[100 * 640 + 481]);
+	g_czPass = FALSE;
+	g_czStampN = n;
+	g_txtValid = keep;
+	free(txt);
+	t_pn_teardown();
+}

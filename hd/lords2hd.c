@@ -13892,6 +13892,22 @@ static void __cdecl h_cell_top(int mode)
 	if (buf) stamp_sprite(buf, TILE_FRAME, x, y - 36);
 }
 
+// FUN_0040a567 (the game's "place_sprite"): a frame copied whole, index 0 too, by FUN_004b432e, with no
+// clipping. The county map's side panel is drawn this way (misc_cty frames 54-59, 66, 91 and 92: the
+// plates, the slider's frame; also frames 0-6 below it), and none of the hooked blitters run for it, so
+// it stayed 1x. Stamped as they are, at the frame's own x and y (no clipped part to step past).
+typedef void (__cdecl *place_sprite_t)(const BYTE *, int, int, int);
+static place_sprite_t o_place_sprite;
+static void __cdecl h_place_sprite(const BYTE *buf, int frame, int x, int y)
+{
+	if (buf && frame >= 0 && !g_czPass) {
+		const short *rec = (const short *)(buf + frame * 16 + 8);
+		text_clear(x, y, rec[0], rec[1]);
+	}
+	o_place_sprite(buf, frame, x, y);
+	if (buf && frame >= 0) stamp_sprite(buf, frame, x, y);
+}
+
 // [Debug] DumpOverhang=1: runs the three overhang blitters once on numbered bytes, in a scratch
 // frame, and writes where each source byte lands: lords2hd_overhang.txt, "type h src dx dy".
 static void dump_overhang(void)
@@ -23473,6 +23489,7 @@ static void install(void)
 	hook_code((BYTE *)0x004b48b8, kBlitPrologue, 6, h_blit5, &o_blit[5]);
 	hook_code((BYTE *)0x004b49f7, kBlitPrologue, 6, h_blit6, &o_blit[6]);
 	hook_code((BYTE *)0x004b4cb8, kBlitPrologue, 6, h_blit7, &o_blit[7]);
+	hook_code((BYTE *)0x0040a567, kBlitPrologue, 6, h_place_sprite, &o_place_sprite);
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
