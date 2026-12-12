@@ -15765,6 +15765,31 @@ static void __cdecl h_tc_tick(void)
 	tc_peasants_redraw();
 }
 
+// The Town Center's selection box (FUN_00412795, screen 5), as the game draws it, but kept inside the Town Center's
+// picture. The game clips it to the whole map (x 0-511, 376 rows), while each step only the picture is drawn again
+// (FUN_004120e0: vill at x 64, 363 x 320): a box dragged out past the picture left its lines on the map, and the
+// area it asked to be shown (FUN_004527a6) put the stale map there. Original game bug.
+typedef void (__cdecl *tc_box_t)(void);
+static tc_box_t o_tc_box;
+static void __cdecl h_tc_box(void)
+{
+	int *pending = (int *)0x00565408;
+	if (!*pending) return;
+	--*pending;
+	BYTE screen = *(BYTE *)0x004eac50;
+	if (screen != 5 && screen != 6) return;   // (2 draws nothing either)
+	((void (__cdecl *)(void))0x004120e0)();   // the picture again
+	if (*(BYTE *)0x004eac50 == 6) return;
+	int top = *(int *)0x0057c908;
+	int ax = *(int *)0x005530fc, ay = *(int *)0x005530f4, bx = *(int *)0x004e65fc, by = *(int *)0x004e65f4;   // start, mouse
+	int x0 = max(min(ax, bx), 0x40), x1 = min(max(ax, bx), 0x40 + 363 - 1);
+	int y0 = max(min(ay, by), top), y1 = min(max(ay, by), top + 320 - 1);
+	if (x1 < x0 || y1 < y0) return;
+	int w = x1 - x0 + 1, h = y1 - y0 + 1;
+	((void (__cdecl *)(int, int, int, int, int))0x00403cf4)(x0, y0, w, h, 0x20);   // (through h_box, as the game's call)
+	((void (__cdecl *)(int, int, int, int, int))0x004527a6)(x0, y0, w / 16 + 2, h / 16 + 2, 2);
+}
+
 // Overhang: trees, mountains, buildings and sheep are extra data after a tile's diamond, drawn
 // upwards by FUN_00406673. Their art, tools\build_overhang.ps1, is a tall picture 36 rows above the
 // cell, stored like a sprite under the tile file's name.
@@ -27032,6 +27057,8 @@ static void install(void)
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
 	hook_code((BYTE *)0x00412421, kBlitPrologue, 6, h_tc_tick, &o_tc_tick); // the Town Center's animations: its peasants in front (TownPeasantsOnTop)
+	{ static const BYTE kTcBox[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
+	  hook_code((BYTE *)0x00412795, kTcBox, sizeof kTcBox, h_tc_box, &o_tc_box); }   // the Town Center's selection box: inside its picture
 	static const BYTE kMenuHitPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
 	hook_code((BYTE *)0x0040e099, kMenuHitPrologue, 6, h_menu_hit, &o_menu_hit);
 	hook_code((BYTE *)0x00477249, kBlitPrologue, 6, h_tip_clamp, &o_tip_clamp);
