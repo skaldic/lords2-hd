@@ -9944,15 +9944,25 @@ static int sg_add(sg_tab *t, int at, const DWORD *hd, DWORD ver)
 // goes through a pixel's own short list with bt_put's rules, at the game's own size (one result pixel holds the four HD
 // pixels). "The frame shows it" is the frame's index, as in bt_flush. The sprite frames live in one buffer on the card,
 // each pixel as its four HD pixels, with the 1x index in the first one's top byte and troop_shade's answer in the second's.
-typedef struct { const BYTE *idx; const DWORD *hd; const BYTE *map; int x, y, w, h; BYTE kind, clear; } sg_job;   // x, y: world game pixels
+typedef struct { const BYTE *idx; const DWORD *hd; const BYTE *map; int x, y, w, h; BYTE kind, clear, mark; int at; DWORD ink; const struct sc_ov *ov; const DWORD *cellN; } sg_job;   // x, y: world game pixels
 #define SG_JOBS 8192
+// Step 5: what is drawn over the field after the draw call: the letters and the selection box as the pixels they changed
+// (SG_MARK: 256 | the index the frame had there | the one it has now << 16), and the Modern rings (SG_RING: each HD pixel's share of the ring's colour).
+// They go into the cells' lists behind the stamps, their pixels into a buffer of their own.
+enum { SG_MARK = 8, SG_RING = 16 };
+typedef struct sc_ov { short x, y, w, h; DWORD ink; int at; LONG out; DWORD call; } sc_ov;   // out: the stamps outside the calls (g_scOutN) there were before it; call: the last draw call before it
+#define SC_OVN 2048
+#define SC_OVPX (1 << 16)
+typedef struct { int n, used; BOOL over; sc_ov o[SC_OVN]; DWORD px[SC_OVPX]; } sc_ovs;
+static sc_ovs g_scOv[2], g_scOvP[2];   // [0] letters and box still in the frame, [1] the rings; P: published
+static DWORD g_scCellN[80 * 80], g_scCellNP[80 * 80];   // the draw call each cell was last drawn in: a letter from before it is gone there
 #define SG_ENT (1 << 17)         // places in the cells' lists
 #define SG_DEEP 4095             // the most stamps over one cell
 typedef struct { sg_job job[SG_JOBS]; int nJob, nEnt, deep; DWORD bin[80 * 80]; DWORD ent[SG_ENT]; } sg_bins;   // bin: first place << 12 | stamps
 #define SG_PX (6 << 20)          // the sprite frames' buffer: game pixels of 16 bytes (96 MB)
-enum { SGW_BUILT, SGW_SCREEN, SGW_MENU, SGW_NOHD, SGW_NOLIST, SGW_VIEW, SGW_GEN, SGW_TILE, SGW_FULL, SGW_OVER, SGW_MANY, SGW_SFULL, SGW_N };   // why a picture has no ground from the scene
-static const char *const kSgWhy[SGW_N] = { "built", "another screen or a scroll over the battlefield", "a drop-down is open", "no HD layer", "no list yet", "the list is of another view", "art loaded since the list", "a tile mixed again since the list", "the atlas is full", "the list overflowed", "too many stamps in view", "the sprite buffer is full" };
-enum { SGC_LIST = 1, SGC_BEFORE = 2, SGC_OUT = 4, SGC_RING = 8, SGC_SINCE = 16 };
+enum { SGW_BUILT, SGW_SCREEN, SGW_MENU, SGW_NOHD, SGW_NOLIST, SGW_VIEW, SGW_GEN, SGW_TILE, SGW_FULL, SGW_OVER, SGW_MANY, SGW_SFULL, SGW_MARKS, SGW_N };   // why a picture has no ground from the scene
+static const char *const kSgWhy[SGW_N] = { "built", "another screen or a scroll over the battlefield", "a drop-down is open", "no HD layer", "no list yet", "the list is of another view", "art loaded since the list", "a tile mixed again since the list", "the atlas is full", "the list overflowed", "too many stamps in view", "the sprite buffer is full", "too many letters or rings over the field" };
+enum { SGC_LIST = 1, SGC_BEFORE = 2, SGC_OUT = 4, SGC_RING = 8, SGC_SINCE = 16, SGC_MARK = 32, SGC_PANEL = 64 };
 static struct {
 	BOOL want; int why;
 	const BYTE *ci[80 * 80]; const DWORD *ch[80 * 80]; DWORD cv[80 * 80];   // the published cell record
@@ -9964,7 +9974,8 @@ static struct {
 	sg_bins b;
 	sg_tab stab; int soff[SG_SLOTS], sUsed; BOOL sHalo;   // the sprite frames: each slot's place in the buffer, in game pixels
 	int mul[3]; BOOL halo;         // the shadows' colour, winter's halo (stamp_kind)
-	ID3D11Buffer *spB, *jbB, *enB; ID3D11ShaderResourceView *spV, *jbV, *enV;
+	ID3D11Buffer *spB, *jbB, *enB, *ovB; ID3D11ShaderResourceView *spV, *jbV, *enV, *ovV;
+	DWORD ov[2 * SC_OVPX]; int ovN[2]; LONG marks, rings;
 	ID3D11Texture2D *hdT; ID3D11ShaderResourceView *hdV; ID3D11RenderTargetView *hdR;   // the field at the game's size, four HD pixels each
 	LONG spNew, spNewMax, spResets, spUsedMax, jobsMax, deepMax; long long jobs, ents; double tBin, tSp, tSpMax;
 } g_sg;
@@ -10013,15 +10024,17 @@ static const char kSc2Shader[] =
 "Buffer<uint> B : register(t6);\n"      // the sprite frames
 "Buffer<int4> J : register(t7);\n"      // the stamps: x, y, w, h (world); place in B, kind (4: clears first)
 "Buffer<uint> E : register(t8);\n"      // the cells' lists
+"Buffer<uint> O2 : register(t9);\n"     // the pixels of the letters, the box and the rings
 "cbuffer S : register(b1) { int4 D; int4 O; uint4 M; uint4 Q[64]; };\n" // D: the 1x picture's width and height, the field's width, the field on; O: world game x, y of picture pixel 0, 0; M: the shadow's r, g, b of 256; Q: the palette
 "uint3 ch(uint v) { return uint3((v >> 16) & 255, (v >> 8) & 255, v & 255); }\n"
 "uint shade(uint v) { uint3 c = min((ch(v) * M.rgb) >> 8, 255); return c.r << 16 | c.g << 8 | c.b; }\n"
+"uint mx(uint a, uint b, uint k) { uint3 c = (ch(a) * (256 - k) + ch(b) * k) >> 8; return c.r << 16 | c.g << 8 | c.b; }\n"   // bc_mix
 "uint4 shade4(uint4 p) { return uint4(shade(p.x), shade(p.y), shade(p.z), shade(p.w)); }\n"
 "uint4 hd(float4 pos : SV_Position) : SV_Target {\n"
 "  int x = int(pos.x), y = int(pos.y), wx = x + O.x, wy = y + 48 + O.y;\n"
 "  if (wx < 0 || wy < 0 || wx >= 2560 || wy >= 2560) return uint4(0, 0, 0, 0);\n"
 "  uint2 s = C.Load(int3(wx >> 5, wy >> 5, 0)); uint fv = F.Load(int3(x, y, 0));\n"
-"  uint4 p = uint4(0, 0, 0, 0); uint gd = 0; bool val = false;\n"   // the layer's pixel, g_btGnd, g_btValid
+"  uint4 p = uint4(0, 0, 0, 0); uint gd = 0; bool val = false, st = false;\n"   // the layer's pixel, g_btGnd, g_btValid
 "  if (s.x) {\n"
 "    int2 o = int2((s.x - 1) & 63, (s.x - 1) >> 6), t = int2(wx & 31, wy & 31);\n"
 "    uint i = I.Load(int3(o * 32 + t, 0));\n"
@@ -10036,11 +10049,18 @@ static const char kSc2Shader[] =
 "    int j = int(E[first + k]) * 2; int4 a = J[j]; int c = wx - a.x, r = wy - a.y;\n"
 "    if (c < 0 || r < 0 || c >= a.z || r >= a.w) continue;\n"
 "    int4 q = J[j + 1];\n"
+"    if (q.y & 24) {\n"
+"      uint o = O2[q.x + r * a.z + c]; if (!o) continue;\n"
+"      if (q.y & 8) { if (!st) { st = true; val = val && (o & 255) == fv; } continue; }\n"   // (the first letter over a pixel knows what the stamps left there)
+"      uint4 u = p; if (!val) u = Q[fv >> 2][fv & 3].xxxx;\n"
+"      uint i = uint(q.z); p = uint4(mx(u.x, i, o & 255), mx(u.y, i, (o >> 8) & 255), mx(u.z, i, (o >> 16) & 255), mx(u.w, i, o >> 24)); val = true; continue;\n"
+"    }\n"
 "    if (q.y & 4) { val = false; gd = 0; }\n"
 "    int e = (q.x + r * a.z + c) * 4; uint t = B[e], v = t >> 24, kind = uint(q.y) & 3;\n"
 "    if (!v) continue;\n"
 "    bool m = v == fv;\n"
 "    if (!m && (kind != 1 || val)) continue;\n"
+"    if (m) st = false;\n"
 "    uint t1 = B[e + 1], sh = t1 >> 24; uint4 h = uint4(t, t1, B[e + 2], B[e + 3]);\n"
 "    if (!m) { p = h; gd = 1; continue; }\n"
 "    if (kind == 2 && sh >= 32 && (gd == 1 || gd == 2)) { if (sh == 33 && gd == 1) { p = shade4(p); gd = 2; } val = true; continue; }\n"
@@ -10074,7 +10094,7 @@ static void sc2_release(void)
 {
 	REL(g_sc2.pV); REL(g_sc2.pT); REL(g_sc2.outR); REL(g_sc2.outV); REL(g_sc2.out); REL(g_sc2.st); REL(g_sc2.ps); REL(g_sc2.ps1); REL(g_sc2.psH); REL(g_sc2.cb);
 	g_sc2.texW = g_sc2.texH = g_sc2.sw2 = g_sc2.sh2 = 0;
-	REL(g_sg.spV); REL(g_sg.spB); REL(g_sg.jbV); REL(g_sg.jbB); REL(g_sg.enV); REL(g_sg.enB); REL(g_sg.hdR); REL(g_sg.hdV); REL(g_sg.hdT);
+	REL(g_sg.spV); REL(g_sg.spB); REL(g_sg.jbV); REL(g_sg.jbB); REL(g_sg.enV); REL(g_sg.enB); REL(g_sg.ovV); REL(g_sg.ovB); REL(g_sg.hdR); REL(g_sg.hdV); REL(g_sg.hdT);
 	REL(g_sg.atV); REL(g_sg.atT); REL(g_sg.ixV); REL(g_sg.ixT); REL(g_sg.ceV); REL(g_sg.ceT); REL(g_sg.frV); REL(g_sg.frT);
 	g_sg.frW = g_sg.frH = 0;
 }
@@ -10124,7 +10144,7 @@ static int sc2_stamps(void)
 	if (!g_sg.spB) {
 		sg_reset(&g_sg.stab); g_sg.sUsed = 0;
 		if (!sc2_buf(&g_sg.spB, &g_sg.spV, SG_PX * 4, 4, DXGI_FORMAT_R32_UINT, FALSE) || !sc2_buf(&g_sg.jbB, &g_sg.jbV, SG_JOBS * 2, 16, DXGI_FORMAT_R32G32B32A32_SINT, TRUE) ||
-			!sc2_buf(&g_sg.enB, &g_sg.enV, SG_ENT, 4, DXGI_FORMAT_R32_UINT, TRUE)) return -1;
+			!sc2_buf(&g_sg.enB, &g_sg.enV, SG_ENT, 4, DXGI_FORMAT_R32_UINT, TRUE) || !sc2_buf(&g_sg.ovB, &g_sg.ovV, 2 * SC_OVPX, 4, DXGI_FORMAT_R32_UINT, TRUE)) return -1;
 	}
 	if (g_sg.halo != g_shHalo) return SGW_GEN;   // (troop_shade reads the season's now)
 	if (g_sg.sHalo != g_sg.halo) { sg_reset(&g_sg.stab); g_sg.sUsed = 0; g_sg.sHalo = g_sg.halo; g_sg.spResets++; }   // (the halo is in the packed shadows)
@@ -10132,6 +10152,7 @@ static int sc2_stamps(void)
 		why = SGW_BUILT;
 		for (int k = 0; k < b->nJob; k++) {
 			const sg_job *j = &b->job[k];
+			if (j->mark) { at[k] = j->at; continue; }
 			int slot, pos, n = j->w * j->h;
 			DWORD ver = (DWORD)(UINT_PTR)j->map;   // (with its shadow, or plain: SoftShadows can change)
 			if ((slot = sg_find(&g_sg.stab, j->hd, ver, &pos)) < 0) {
@@ -10158,12 +10179,17 @@ static int sc2_stamps(void)
 	int *o = m.pData;
 	for (int k = 0; k < b->nJob; k++, o += 8) {
 		const sg_job *j = &b->job[k];
-		o[0] = j->x; o[1] = j->y; o[2] = j->w; o[3] = j->h; o[4] = at[k]; o[5] = (j->kind == BT_GROUND ? 1 : j->kind == BT_TROOP ? 2 : 0) | (j->clear ? 4 : 0); o[6] = o[7] = 0;
+		o[0] = j->x; o[1] = j->y; o[2] = j->w; o[3] = j->h; o[4] = at[k]; o[5] = (j->kind == BT_GROUND ? 1 : j->kind == BT_TROOP ? 2 : 0) | (j->clear ? 4 : 0) | j->mark; o[6] = (int)j->ink; o[7] = 0;
 	}
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sg.jbB, 0);
 	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sg.enB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return -1;
 	memcpy(m.pData, b->ent, (size_t)b->nEnt * 4);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sg.enB, 0);
+	if (g_sg.ovN[0] || g_sg.ovN[1]) {
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sg.ovB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return -1;
+		for (int k = 0; k < 2; k++) memcpy((DWORD *)m.pData + k * SC_OVPX, g_sg.ov + k * SC_OVPX, (size_t)g_sg.ovN[k] * 4);
+		ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sg.ovB, 0);
+	}
 	return SGW_BUILT;
 }
 // The ground's textures for this picture: the new tiles copied into the atlas, the visible cells' slots and the frame's
@@ -10295,17 +10321,17 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 	c[8] = g_sg.mul[2]; c[9] = g_sg.mul[1]; c[10] = g_sg.mul[0]; c[11] = 0;
 	memcpy(c + 12, g_lut, 1024);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.cb, 0);
-	ID3D11ShaderResourceView *none[9] = { NULL }, *srv[9] = { g_sc2.pV, g_sg.frV, g_sg.ceV, g_sg.ixV, g_sg.atV, NULL, g_sg.spV, g_sg.jbV, g_sg.enV };
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 9, none);
+	ID3D11ShaderResourceView *none[10] = { NULL }, *srv[10] = { g_sc2.pV, g_sg.frV, g_sg.ceV, g_sg.ixV, g_sg.atV, NULL, g_sg.spV, g_sg.jbV, g_sg.enV, g_sg.ovV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 10, none);
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_sc2.cb);
 	if (ground) {   // the field at the game's size
 		ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_sg.hdR, NULL);
 		D3D11_VIEWPORT vh = { 0, 0, (float)g_sg.mapW, (float)g_sg.rows, 0, 1 };
 		ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vh);
 		ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_sc2.psH, NULL, 0);
-		ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 9, srv);
+		ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 10, srv);
 		ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
-		ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 9, none);
+		ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 10, none);
 	}
 	ID3D11ShaderResourceView *src2[6] = { g_sc2.pV, g_sg.frV, NULL, NULL, NULL, g_sg.hdV };
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_sc2.outR, NULL);
@@ -10314,8 +10340,21 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_sc2.s == 2 ? g_sc2.ps : g_sc2.ps1, NULL, 0);
 	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 6, src2);
 	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 9, none);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 10, none);
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
+	if (g_sc2.check) {   // (the check's picture was kept before ab_draw: every row it drew in, so a part it drew outside its rectangles is seen)
+		int y0, rows; const DWORD *was;
+		for (int i = 0; ab_undo_band(i, &y0, &rows, &was); i++) for (size_t q = 0, n = (size_t)rows * sw, at = (size_t)y0 * sw; q < n; q++) if (src[at + q] != was[q]) g_sc2.ref[at + q] = src[at + q];
+	}
+	for (int k = 0; k < g_abFlatN; k++) {   // the army bar, the gauge and the battle report (ab_draw): as the processor drew them, from the picture just uploaded
+		RECT r = { max(0, g_abFlat[k].left), max(0, g_abFlat[k].top), min(sw, g_abFlat[k].right), min(sh, g_abFlat[k].bottom) };
+		if (r.right <= r.left || r.bottom <= r.top) continue;
+		D3D11_BOX bx = { (UINT)r.left, (UINT)r.top, 0, (UINT)r.right, (UINT)r.bottom, 1 };
+		ID3D11DeviceContext_CopySubresourceRegion(g_gpu.ctx, (ID3D11Resource *)g_sc2.out, 0, r.left, r.top, 0, (ID3D11Resource *)g_gpu.src, 0, &bx);
+		if (g_sc2.check) for (int y = r.top; y < r.bottom; y++) {
+			for (int x = r.left; x < r.right; x++) { size_t q = (size_t)(y / g_sc2.s) * lw + x / g_sc2.s; g_sc2.mask[q] = 1; g_sc2.cov[q] |= SGC_PANEL; }
+		}
+	}
 	if (g_timing) {
 		double t2 = perf_now();
 		g_sc2.tUp += tg - t0; g_sc2.tDraw += t2 - t1; g_sc2.nPic++;
@@ -10332,6 +10371,7 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 				g_sg.n[0] ? (double)g_sg.jobs / g_sg.n[0] : 0, g_sg.jobsMax, g_sg.n[0] ? (double)g_sg.ents / g_sg.n[0] : 0, g_sg.deepMax, g_sg.tBin / g_sc2.nPic, g_sg.n[0] ? g_sg.tSp / g_sg.n[0] : 0, g_sg.tSpMax,
 				g_sg.spNew, g_sg.spNewMax, g_sg.spUsedMax / 65536.0, SG_PX / 65536, g_sg.spResets);
 			g_sg.spNew = g_sg.spNewMax = g_sg.spResets = g_sg.spUsedMax = g_sg.jobsMax = g_sg.deepMax = 0; g_sg.jobs = g_sg.ents = 0; g_sg.tBin = g_sg.tSp = g_sg.tSpMax = 0;
+			logf_("timing: scene marks: %ld letters and box lines, %ld rings in the pictures", g_sg.marks, g_sg.rings); g_sg.marks = g_sg.rings = 0;
 			memset(g_sg.n, 0, sizeof g_sg.n); g_sg.tiles = g_sg.newMax = g_sg.usedMax = g_sg.resets = g_sg.noRec = g_sg.noHd = 0; g_sg.t = g_sg.tMax = g_sg.tFr = 0;
 			g_sc2.tUp = g_sc2.tDraw = 0; g_sc2.nPic = 0; tl = t2;
 		}
@@ -10343,24 +10383,25 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, 0, D3D11_MAP_READ, 0, &m))) { sc2_fail("no read-back"); return; }
 	for (int y = 0; y < sh; y++) memcpy(g_sc2.tmp + (size_t)y * sw, (const BYTE *)m.pData + (size_t)y * m.RowPitch, (size_t)sw * 4);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, 0);
-	static const char *const kOver[6] = { "nothing over it", "a stamp of the list", "a stamp outside the draw calls", "a stamp of the list before", "a Modern ring", "drawn over since, no record" };
+	static const char *const kOver[8] = { "nothing over it", "a stamp of the list", "a stamp outside the draw calls", "a stamp of the list before", "a Modern ring", "drawn over since, no record", "a letter or the box", "the bar, gauge or report" };
 	// bar (the first 48 1x rows), side panel (right of the field), field; the field pixels under HD art left out
-	long long n[3] = { 0, 0, 0 }, eq[3] = { 0, 0, 0 }, hd = 0, gq[6][4][2] = { 0 }; int ns = 0, ngs = 0, worst = 0, mapW = g_bt.mapW;
+	long long n[3] = { 0, 0, 0 }, eq[3] = { 0, 0, 0 }, hd = 0, gq[8][4][2] = { 0 }; int ns = 0, ngs = 0, worst = 0, mapW = g_bt.mapW;
 	for (int Y = 0; Y < sh; Y++) for (int X = 0; X < sw; X++) {
 		int x = X / g_sc2.s, y = Y / g_sc2.s;
 		int k = y < 48 ? 0 : x >= mapW ? 1 : 2;
 		DWORD a = g_sc2.tmp[(size_t)Y * sw + X], b = g_sc2.ref[(size_t)Y * sw + X];
 		if (ground && k == 2) {   // what the card took it from against what today shows there, and what the lists have over the ground
 			int today = !g_sc2.mask[y * lw + x], card = (a >> 24) != 255, cv = g_sc2.cov[y * lw + x], same = ((a ^ b) & 0xffffff) == 0;
-			int over = cv & SGC_RING ? 4 : cv & SGC_SINCE ? 5 : cv & SGC_LIST ? 1 : cv & SGC_OUT ? 2 : cv & SGC_BEFORE ? 3 : 0;
+			int over = cv & SGC_PANEL ? 7 : cv & SGC_RING ? 4 : cv & SGC_MARK ? 6 : cv & SGC_SINCE ? 5 : cv & SGC_LIST ? 1 : cv & SGC_OUT ? 2 : cv & SGC_BEFORE ? 3 : 0;
+			if (over == 7) today = card = 0;   // (a copy of today's: counted as 1x)
 			gq[over][today * 2 + card][same]++;
-			if (over != 4 && (today != card || !same) && ngs < 12) {
+			if ((today != card || !same) && ngs < 12) {
 				int wx = x + g_sg.ox, wy = y + g_sg.oy, ck = wx >= 0 && wy >= 0 && wx < 2560 && wy < 2560 ? (wy >> 5) * 80 + (wx >> 5) : -1;
 				ngs++;
 				fprintf(g_scCk, "      scene sample: picture %d,%d cell %d,%d (%s): today %s, card %s (ground mark %d), card %06lx today %06lx; frame %d, tile %d, mixed %lu\n", X, Y, wx >> 5, wy >> 5, kOver[over], today ? "HD" : "1x", card ? "HD" : "1x", card ? (int)(a >> 24) - 200 : -1,
 					a & 0xffffff, b & 0xffffff, g_sg.frame[(24 + y - 48) * g_sg.pitch + PANEL_X - mapW + x], ck >= 0 && g_sg.ci[ck] && g_sg.gen == g_bindGen ? g_sg.ci[ck][(wy & 31) * 32 + (wx & 31)] : -1, ck >= 0 ? g_sg.cv[ck] : 0);
 			}
-			if (card) continue;
+			if (card || over == 7) continue;
 		}
 		if (!g_sc2.mask[y * lw + x]) { hd++; continue; }
 		n[k]++;
@@ -10373,7 +10414,7 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 		GetTickCount(), sw, sh, n[0], eq[0], n[1], eq[1], n[2], eq[2], hd, worst);
 	if (!ground) { fprintf(g_scCk, "    scene ground: not built: %s\n", kSgWhy[why]); fflush(g_scCk); return; }
 	fprintf(g_scCk, "    scene ground: built, %d of %d slots\n", g_sg.tab.used, g_sg.tab.cap);
-	for (int o = 0; o < 6; o++) {
+	for (int o = 0; o < 8; o++) {
 		long long t = 0;
 		for (int q = 0; q < 4; q++) t += gq[o][q][0] + gq[o][q][1];
 		if (t) fprintf(g_scCk, "      %-30s card HD: today HD equal %lld, unequal %lld, today 1x equal %lld, unequal %lld; card 1x: today HD %lld, today 1x equal %lld, unequal %lld\n",
@@ -10433,6 +10474,80 @@ static void sc_mk_rec(int fx, int fy, DWORD ink, const int cov[4], BOOL hd)
 	*m = (sc_mk){ (short)fx, (short)fy, ink, { (BYTE)cov[0], (BYTE)cov[1], (BYTE)cov[2], (BYTE)cov[3] }, (BYTE)hd };
 }
 static DWORD bc_mix(DWORD a, DWORD b, int k);
+static DWORD g_scCallNo;
+// Step 5's record of them (sc_ovs). A place for w x h pixels of list k, all 0 (nothing there); NULL: no room.
+static DWORD *sc_ov_new(int k, int x, int y, int w, int h, DWORD ink, LONG out)
+{
+	sc_ovs *l = &g_scOv[k];
+	if (w <= 0 || h <= 0) return NULL;
+	if (l->n >= SC_OVN || w > SC_OVPX / h || l->used + w * h > SC_OVPX) { l->over = TRUE; return NULL; }
+	l->o[l->n++] = (sc_ov){ (short)x, (short)y, (short)w, (short)h, ink, l->used, out, g_scCallNo };
+	DWORD *p = l->px + l->used;
+	memset(p, 0, (size_t)w * h * 4);
+	l->used += w * h;
+	return p;
+}
+static void sc_ov_none(int k) { g_scOv[k].n = g_scOv[k].used = 0; g_scOv[k].over = FALSE; }
+// The letters and lines still in the frame after a draw call: those with a cell not drawn since. dx, dy: from the frame's to
+// the world's game pixels.
+static BOOL sc_ov_at(const DWORD *cellN, const sc_ov *o, int c, int r) { return c >= 0 && r >= 0 && c < 80 && r < 80 && cellN[r * 80 + c] <= o->call; }
+static void sc_ov_prune(sc_ovs *l, const DWORD *cellN, int dx, int dy)
+{
+	int n = 0, used = 0;
+	for (int k = 0; k < l->n; k++) {
+		sc_ov o = l->o[k];
+		BOOL live = FALSE;
+		for (int r = (o.y + dy) >> 5; r <= (o.y + dy + o.h - 1) >> 5 && !live; r++) for (int c = (o.x + dx) >> 5; c <= (o.x + dx + o.w - 1) >> 5 && !live; c++) live = sc_ov_at(cellN, &o, c, r);
+		if (!live) continue;
+		memmove(l->px + used, l->px + o.at, (size_t)o.w * o.h * 4);
+		o.at = used; used += o.w * o.h; l->o[n++] = o;
+	}
+	l->n = n; l->used = used;
+	if (!n) l->over = FALSE;   // (a pixel left out has no record of what was under it: only a new start is sure)
+}
+static void sc_ov_copy(sc_ovs *to, const sc_ovs *l)
+{
+	memcpy(to->o, l->o, l->n * sizeof *l->o); memcpy(to->px, l->px, (size_t)l->used * 4);
+	to->n = l->n; to->used = l->used; to->over = l->over;
+}
+// Something drawn into the frame over the field, outside a draw call (inside one the frame's index already has it when the
+// stamps are put): the pixels it changed. now, was: the w x h pixels at game x, y after and before.
+static void sc_ov_diff1(int x, int y, int w, int h, const BYTE *now, int pitch, const BYTE *was, int wasPitch, LONG out)
+{
+	sc_ovs *l = &g_scOv[0];
+	static short near_[SC_OVN];
+	int any = 0, n = 0;
+	for (int r = 0; r < h && !any; r++) any = memcmp(now + (size_t)r * pitch, was + (size_t)r * wasPitch, w) != 0;
+	if (!any) return;
+	for (int k = l->n - 1; k >= 0; k--) { const sc_ov *o = &l->o[k]; if (o->x < x + w && o->x + o->w > x && o->y < y + h && o->y + o->h > y) near_[n++] = (short)k; }
+	DWORD *p = NULL;
+	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) {
+		BYTE b = was[r * wasPitch + c], v = now[r * pitch + c];
+		if (v == b) continue;
+		DWORD *q = NULL;   // the last record of this pixel; what it left there still there: the same record goes on (the game draws its help line, shadow and letters, over itself each frame)
+		for (int k = 0; k < n && !q; k++) {
+			const sc_ov *o = &l->o[near_[k]];
+			int oc = x + c - o->x, or_ = y + r - o->y;
+			if (oc >= 0 && or_ >= 0 && oc < o->w && or_ < o->h && l->px[o->at + or_ * o->w + oc]) q = &l->px[o->at + or_ * o->w + oc];
+		}
+		if (q && (*q >> 16 & 255) == b) { *q = (*q & 0xffff) | (DWORD)v << 16; continue; }
+		if (!p && !(p = sc_ov_new(0, x, y, w, h, 0, out))) return;
+		p[r * w + c] = 256 | b | (DWORD)v << 16;
+	}
+}
+// A record a world cell (ox, oy: where cells start in the frame): each is let go when its own cell is drawn again.
+static void sc_ov_diff(int x, int y, int w, int h, const BYTE *now, int pitch, const BYTE *was, int wasPitch, LONG out, int ox, int oy)
+{
+	for (int r = 0, rn; r < h; r += rn) {
+		rn = min(h - r, 32 - ((y + r - oy) & 31));
+		for (int c = 0, cn; c < w; c += cn) {
+			cn = min(w - c, 32 - ((x + c - ox) & 31));
+			sc_ov_diff1(x + c, y + r, cn, rn, now + (size_t)r * pitch + c, pitch, was + (size_t)r * wasPitch + c, wasPitch, out);
+		}
+	}
+}
+static BOOL g_scRecIn;
+static BOOL sc_ov_on(void) { return SC_REC_ON && !g_scRecIn && g_back && battle_zoom_on() && !g_ownScroll; }
 // Timing=1: what recording costs and how big the lists get (logged with the publish every 5 s)
 static double g_scRecT, g_scEndT, g_scPubT;   // ms recording stamps (sc_rec, sc_rec1x), ending draw calls, publishing, since the last log
 static LONG g_scRecStamps, g_scRecCalls, g_scRecOverN, g_scPubMax, g_scPubLists, g_scPubSum, g_scStrayMax, g_scStrayBad;
@@ -10517,7 +10632,7 @@ static void sc_rec(const BYTE *buf, const BYTE *idx, const DWORD *hd, const BYTE
 		if (wx < 0 || wy < 0 || wx >= 80 * 32 || wy >= 80 * 32 || wx % 32 || wy % 32) g_scCellOdd++;
 		else {
 			int k = (wy / 32) * 80 + wx / 32;
-			g_scCellI[k] = idx; g_scCellH[k] = hd;
+			g_scCellI[k] = idx; g_scCellH[k] = hd; g_scCellN[k] = g_scCallNo;
 			g_scCellV[k] = hd && g_gpCell[wy / 32][wx / 32].mix == hd ? g_gpCell[wy / 32][wx / 32].ver : 0;
 		}
 	}
@@ -10548,7 +10663,7 @@ static void sc_rec(const BYTE *buf, const BYTE *idx, const DWORD *hd, const BYTE
 }
 static void sc_rec_begin(void)
 {
-	if (g_scCellGen != g_bindGen) { memset(g_scCellI, 0, sizeof g_scCellI); memset(g_scCellH, 0, sizeof g_scCellH); g_scCellGen = g_bindGen; }
+	if (g_scCellGen != g_bindGen) { memset(g_scCellI, 0, sizeof g_scCellI); memset(g_scCellH, 0, sizeof g_scCellH); g_scCellGen = g_bindGen; sc_ov_none(0); }
 	g_scRecIn = TRUE; g_scRecN = 0; g_scRecOver = FALSE; g_scRecWant = 0; g_sc1xRec = 0; g_scCallNo++;
 	if (g_timing) g_scRecCalls++;
 }
@@ -10556,6 +10671,10 @@ static void sc_rec_end(void)
 {
 	if (!g_scRecIn) return;
 	g_scRecIn = FALSE;
+	static LONG ovView = -1;
+	LONG vw = *(int *)0x004e657c + *(int *)0x004e6580 * 256;
+	if (vw != ovView) { sc_ov_none(0); ovView = vw; }   // (the view moved: all drawn again)
+	else sc_ov_prune(&g_scOv[0], g_scCellN, *(int *)0x004e657c * 32 - *(int *)0x004e6558, *(int *)0x004e6580 * 32 - *(int *)0x004e6554);
 	double t0 = g_timing ? perf_now() : 0;
 	LONG view = *(int *)0x004e657c + *(int *)0x004e6580 * 256;
 	if (g_scFinNew && g_scFinView == view && g_scFinGen == g_bindGen) {   // another call before the picture went out: added after
@@ -10580,6 +10699,7 @@ static void sc_rec_publish(void)
 	g_scPubSeq++;
 	memcpy(g_scBoxP, g_scBox, sizeof g_scBox); g_scBoxNP = g_scBoxN; g_scPubSeqP = g_scPubSeq;
 	g_scMkCur ^= 1; memcpy(g_scMkP[g_scMkCur], g_scMk, g_scMkN * sizeof *g_scMk); g_scMkNP[g_scMkCur] = g_scMkN;
+	sc_ov_copy(&g_scOvP[0], &g_scOv[0]); sc_ov_copy(&g_scOvP[1], &g_scOv[1]);
 	memcpy(g_scOutP, g_scOut, sizeof g_scOut); g_scOutNP = g_scOutN;   // (the pause sign comes after the last draw call, with no new list)
 	if (!g_scFinNew) { ReleaseSRWLockExclusive(&g_scPubLock); if (g_timing) g_scPubT += perf_now() - t0; return; }
 	g_scFinNew = FALSE;
@@ -10598,7 +10718,7 @@ static void sc_rec_publish(void)
 	g_scPubN[nx] = g_scFinN; g_scPubView[nx] = g_scFinView; g_scPubCur = nx; g_scPubCalls = g_scFinCalls;
 	g_scPubOver = over; g_scPubGen = g_scFinGen; g_scPubCallNo = g_scFinCallNo; g_scPubCut = g_scFinWant > SC_JOBS;
 	memcpy(g_scPubMul, g_shMul, sizeof g_shMul); g_scPubHalo = g_shHalo;
-	memcpy(g_scCellIP, g_scCellI, sizeof g_scCellI); memcpy(g_scCellHP, g_scCellH, sizeof g_scCellH); memcpy(g_scCellVP, g_scCellV, sizeof g_scCellV);
+	memcpy(g_scCellIP, g_scCellI, sizeof g_scCellI); memcpy(g_scCellHP, g_scCellH, sizeof g_scCellH); memcpy(g_scCellVP, g_scCellV, sizeof g_scCellV); memcpy(g_scCellNP, g_scCellN, sizeof g_scCellN);
 	g_scPubLeft = *(int *)0x004e6558; g_scPubTop = *(int *)0x004e6554;
 	ReleaseSRWLockExclusive(&g_scPubLock);
 	if (g_timing) {   // the lists' sizes and the recording's cost
@@ -10638,6 +10758,7 @@ static void sg_bin_begin(sg_bins *b, sg_sort *t, int c0, int r0, int c1, int r1)
 	t->c0 = max(0, c0); t->r0 = max(0, r0); t->c1 = min(79, c1); t->r1 = min(79, r1); t->nNode = 0;
 	memset(t->head, 0xff, sizeof t->head); memset(t->shut, 0, sizeof t->shut);
 }
+static BOOL sg_bin_put(sg_bins *b, sg_sort *t, const sg_job *j);
 // One stamp, (wx, wy) its place in the world. FALSE: no room.
 static BOOL sg_bin_add(sg_bins *b, sg_sort *t, const sc_job *j, int wx, int wy)
 {
@@ -10648,19 +10769,29 @@ static BOOL sg_bin_add(sg_bins *b, sg_sort *t, const sc_job *j, int wx, int wy)
 		return TRUE;
 	}
 	if (!j->hd && j->blit != 8) return TRUE;
-	int n = -1;
+	sg_job o = { j->idx, j->hd, j->map, wx, wy, j->w, j->h, (BYTE)j->kind, j->blit == 8 };
+	return sg_bin_put(b, t, &o);
+}
+static BOOL sg_bin_put(sg_bins *b, sg_sort *t, const sg_job *j)
+{
+	int n = -1, wx = j->x, wy = j->y;
 	for (int r = max(t->r0, wy >> 5); r <= min(t->r1, (wy + j->h - 1) >> 5); r++) for (int c = max(t->c0, wx >> 5); c <= min(t->c1, (wx + j->w - 1) >> 5); c++) {
 		int k = r * 80 + c;
-		if (t->shut[k]) continue;
+		if (t->shut[k] || (j->cellN && !sc_ov_at(j->cellN, j->ov, c, r))) continue;
 		if (n < 0) {
-			if (b->nJob >= SG_JOBS || !j->hd) return FALSE;   // (a cell off the grid with no HD art: never seen, not drawn here)
+			if (b->nJob >= SG_JOBS || (!j->hd && !j->mark)) return FALSE;   // (a cell off the grid with no HD art: never seen, not drawn here)
 			n = b->nJob++;
-			b->job[n] = (sg_job){ j->idx, j->hd, j->map, wx, wy, j->w, j->h, (BYTE)j->kind, j->blit == 8 };
+			b->job[n] = *j;
 		}
 		if (t->nNode >= SG_ENT) return FALSE;
 		t->job[t->nNode] = (short)n; t->next[t->nNode] = t->head[k]; t->head[k] = t->nNode++;
 	}
 	return TRUE;
+}
+static BOOL sg_bin_mark(sg_bins *b, sg_sort *t, const sc_ov *o, int mark, int dx, int dy, const DWORD *cellN)   // letters, the box, a ring
+{
+	sg_job j = { NULL, NULL, NULL, o->x + dx, o->y + dy, o->w, o->h, 0, 0, (BYTE)mark, o->at + (mark == SG_RING ? SC_OVPX : 0), o->ink, cellN ? o : NULL, cellN };
+	return sg_bin_put(b, t, &j);
 }
 static BOOL sg_bin_end(sg_bins *b, const sg_sort *t)
 {
@@ -10685,24 +10816,32 @@ static void sc2_ground_snap(int mapW, int lh)
 	AcquireSRWLockShared(&g_scPubLock);
 	LONG pv = g_scPubView[g_scPubCur];
 	if (pv == view) { memcpy(g_sg.ci, g_scCellIP, sizeof g_sg.ci); memcpy(g_sg.ch, g_scCellHP, sizeof g_sg.ch); memcpy(g_sg.cv, g_scCellVP, sizeof g_sg.cv); }
-	BOOL cut = g_scPubCut, fits = TRUE;
+	BOOL cut = g_scPubCut, fits = TRUE, marks = FALSE;
 	g_sg.gen = g_scPubGen; memcpy(g_sg.mul, g_scPubMul, sizeof g_sg.mul); g_sg.halo = g_scPubHalo;
 	g_sg.ox = view % 256 * 32 + PANEL_X - mapW - g_scPubLeft; g_sg.oy = view / 256 * 32 - 24 - g_scPubTop;
 	if (pv == view && !cut) {   // the stamps: those after the last draw call (the pause sign), then the list, newest first
 		const sc_job *list = g_scPub[g_scPubCur];
 		int dx = g_sg.ox - (PANEL_X - mapW), dy = g_sg.oy + 24;   // a stamp's x, y (the frame's) to the world's
 		sg_bin_begin(&g_sg.b, &g_sgSort, g_sg.ox >> 5, (g_sg.oy + 48) >> 5, (g_sg.ox + mapW - 1) >> 5, (g_sg.oy + lh - 1) >> 5);
+		for (int k = 0; k < 2; k++) { g_sg.ovN[k] = g_scOvP[k].used; memcpy(g_sg.ov + k * SC_OVPX, g_scOvP[k].px, (size_t)g_scOvP[k].used * 4); marks |= g_scOvP[k].over; }
+		g_sg.marks += g_scOvP[0].n; g_sg.rings += g_scOvP[1].n;
+		for (int k = g_scOvP[1].n - 1; k >= 0 && fits; k--) fits = sg_bin_mark(&g_sg.b, &g_sgSort, &g_scOvP[1].o[k], SG_RING, dx, dy, NULL);   // (laid over the finished frame)
+		int mk = g_scOvP[0].n - 1;
 		for (LONG q = g_scOutNP - 1; q >= 0 && q >= g_scOutNP - SC_OUT && fits; q--) {
 			const sc_job *j = &g_scOutP[q % SC_OUT];
 			if (j->strayAt != g_scPubCallNo) break;
-			fits = sg_bin_add(&g_sg.b, &g_sgSort, j, j->x + dx, j->y + dy);
+			for (; mk >= 0 && g_scOvP[0].o[mk].out > q && fits; mk--) fits = sg_bin_mark(&g_sg.b, &g_sgSort, &g_scOvP[0].o[mk], SG_MARK, dx, dy, g_scCellNP);
+			if (fits) fits = sg_bin_add(&g_sg.b, &g_sgSort, j, j->x + dx, j->y + dy);
 		}
+		for (; mk >= 0 && g_scOvP[0].o[mk].call == g_scPubCallNo && fits; mk--) fits = sg_bin_mark(&g_sg.b, &g_sgSort, &g_scOvP[0].o[mk], SG_MARK, dx, dy, g_scCellNP);
 		for (int k = g_scPubN[g_scPubCur] - 1; k >= 0 && fits; k--) fits = sg_bin_add(&g_sg.b, &g_sgSort, &list[k], list[k].x + dx, list[k].y + dy);
+		for (; mk >= 0 && fits; mk--) fits = sg_bin_mark(&g_sg.b, &g_sgSort, &g_scOvP[0].o[mk], SG_MARK, dx, dy, g_scCellNP);   // (from before the last draw call, in cells not drawn since)
 		if (fits) fits = sg_bin_end(&g_sg.b, &g_sgSort);
 	}
 	ReleaseSRWLockShared(&g_scPubLock);
 	if (pv != view) { g_sg.why = pv < 0 ? SGW_NOLIST : SGW_VIEW; return; }
 	if (cut || !fits) { g_sg.why = cut ? SGW_OVER : SGW_MANY; return; }
+	if (marks) { g_sg.why = SGW_MARKS; return; }
 	g_sg.frame = g_bt.frame; g_sg.pitch = g_bt.pitch; g_sg.mapW = mapW; g_sg.rows = lh - 48;
 	g_sg.want = TRUE;
 }
@@ -10766,6 +10905,13 @@ static void sc2_cover(int mapW, int lw, int lh)
 	for (int p = 0; p < 2; p++) for (int k = 0; k < g_scMkNP[p]; k++) {
 		int x = g_scMkP[p][k].fx - g_off - (PANEL_X - mapW), y = g_scMkP[p][k].fy + 24;
 		if (x >= 0 && x < mapW && y >= 48 && y < lh) g_sc2.cov[y * lw + x] |= SGC_RING;
+	}
+	for (int k = 0; k < g_scOvP[0].n; k++) {
+		const sc_ov *o = &g_scOvP[0].o[k];
+		for (int r = 0; r < o->h; r++) for (int c = 0; c < o->w; c++) {
+			int x = o->x + c - (PANEL_X - mapW), y = o->y + r + 24;
+			if (g_scOvP[0].px[o->at + r * o->w + c] && x >= 0 && x < mapW && y >= 48 && y < lh && sc_ov_at(g_scCellNP, o, (x + g_sg.ox) >> 5, (y + g_sg.oy) >> 5)) g_sc2.cov[y * lw + x] |= SGC_MARK;
+		}
 	}
 	ReleaseSRWLockShared(&g_scPubLock);
 }
@@ -16132,11 +16278,15 @@ static void menu_block(int skip, int *saved)
 	*saved = BLOCK_X;
 	if (g_off && skip == 0xf0 && BLOCK_X == 0 && BLOCK_Y == 0x18 && county_map_on()) BLOCK_X = -g_extra;
 }
+static BOOL sc_keep(int x, int y, int w, int h);   // [Debug] SceneDraw (the scene's code, below)
+static void sc_kept(void);
 static void __cdecl h_block_to_frame(void *buffer, int skip)
 {
 	int x;
 	menu_block(skip, &x);
+	BOOL keep = sc_keep(BLOCK_X, BLOCK_Y, *(short *)0x005c9258 * 4, *(short *)0x005aeb70);   // [Debug] SceneDraw: the field back under the hover box
 	o_block_to_frame(buffer, skip + g_frameW - GAME_W);
+	if (keep) sc_kept();
 	BLOCK_X = x;
 }
 static void __cdecl h_block_from_frame(void *buffer, int skip)
@@ -18164,6 +18314,49 @@ static void __cdecl h_paused(void)
 // side panel, which nothing cleans. Boxes reaching into the spare columns are drawn here instead.
 typedef void (__cdecl *box_t)(int, int, int, int, int);
 static box_t o_box;
+// [Debug] SceneDraw: the game draws something into the frame over the field, w x h at its x, y: sc_keep before it, sc_kept after.
+static struct { BYTE px[512 * 256]; int x, y, w, h; } g_scKeep;
+static BOOL sc_keep(int x, int y, int w, int h)
+{
+	if (!sc_ov_on()) return FALSE;
+	int x0 = max(x, -g_back->org), x1 = min(x + w, PANEL_X), y0 = max(y, 24), y1 = min(y + h, g_back->h);
+	if (x1 <= x0 || y1 <= y0 || x1 - x0 > 512 || y1 - y0 > 256) return FALSE;
+	g_scKeep.x = x0; g_scKeep.y = y0; g_scKeep.w = x1 - x0; g_scKeep.h = y1 - y0;
+	for (int r = y0; r < y1; r++) memcpy(g_scKeep.px + (r - y0) * (x1 - x0), g_back->bits + r * g_back->pitch + g_back->org + x0, x1 - x0);
+	return TRUE;
+}
+static void sc_kept(void)
+{
+	sc_ov_diff(g_scKeep.x, g_scKeep.y, g_scKeep.w, g_scKeep.h, g_back->bits + g_scKeep.y * g_back->pitch + g_back->org + g_scKeep.x, g_back->pitch, g_scKeep.px, g_scKeep.w,
+		g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554);
+}
+// FUN_004b414a(x, y, colour): a plain rectangle, DAT_005c9258 * 16 x DAT_005aeb70 (the hover box's ground). Hooked only with SceneDraw on.
+typedef void (__cdecl *fill_16_t)(int, int, int);
+static fill_16_t o_fill_16;
+static void __cdecl h_fill_16(int x, int y, int colour)
+{
+	BOOL keep = sc_keep(x, y, *(short *)0x005c9258 * 16, *(short *)0x005aeb70);
+	o_fill_16(x, y, colour);
+	if (keep) sc_kept();
+}
+// [Debug] SceneDraw: the frame under the selection box's four lines, kept before it is drawn, and what it changed after.
+static BYTE *sc_box_keep(int l, int t, int r, int b)
+{
+	static BYTE was[2 * MAX_W + 2 * 4096];
+	int w = r - l + 1, h = b - t + 1, pitch = g_back->pitch;
+	if (w > MAX_W || h > 4096) return NULL;
+	const BYTE *f = g_back->bits + g_back->org;
+	memcpy(was, f + t * pitch + l, w); memcpy(was + w, f + b * pitch + l, w);
+	for (int y = 0; y < h; y++) { was[2 * w + y] = f[(t + y) * pitch + l]; was[2 * w + h + y] = f[(t + y) * pitch + r]; }
+	return was;
+}
+static void sc_box_done(const BYTE *was, int l, int t, int r, int b)
+{
+	int w = r - l + 1, h = b - t + 1, pitch = g_back->pitch;
+	const BYTE *f = g_back->bits + g_back->org;
+	sc_ov_diff(l, t, w, 1, f + t * pitch + l, pitch, was, w, g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554); sc_ov_diff(l, b, w, 1, f + b * pitch + l, pitch, was + w, w, g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554);
+	sc_ov_diff(l, t, 1, h, f + t * pitch + l, pitch, was + 2 * w, 1, g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554); sc_ov_diff(r, t, 1, h, f + t * pitch + r, pitch, was + 2 * w + h, 1, g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554);
+}
 static void __cdecl h_box(int x, int y, int w, int h, int colour)
 {
 	BOOL inZoom = g_battleZoom && g_off && IN_BATTLE && GAME_MODE == 3; // see h_paused
@@ -18194,7 +18387,9 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 		}
 	}
 	if (!g_off || !g_back || (!county_map_on() && !zoomed) || (x >= 0 && !zoomed)) {
+		BOOL keep = sc_keep(x, y, w, h);   // [Debug] SceneDraw: the hover box's outline
 		o_box(x, y, w, h, colour);
+		if (keep) sc_kept();
 		return;
 	}
 	int left = max(x, -g_extra), right = x + w - 1, top = max(y, 0), bottom = min(y + h - 1, GAME_H - 1);
@@ -18209,12 +18404,14 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 	if (SC_REC_ON) sc_box_rec(left, right, top, bottom, colour, x == left);   // [Debug] SceneCheck=3 or SceneDraw
 	BYTE *frame = g_back->bits + g_back->org;
 	int pitch = g_back->pitch;
+	BYTE *was = zoomed && sc_ov_on() ? sc_box_keep(left, top, right, bottom) : NULL;
 	memset(frame + top * pitch + left, colour, right - left + 1);
 	memset(frame + bottom * pitch + left, colour, right - left + 1);
 	for (int r = top; r <= bottom; r++) {
 		if (x == left) frame[r * pitch + left] = (BYTE)colour;
 		frame[r * pitch + right] = (BYTE)colour;
 	}
+	if (was) sc_box_done(was, left, top, right, bottom);
 	// The box is erased by redrawing the cells under it next frame: FUN_0041298a marks them
 	// (FUN_0046c4a3) for its height cut at row 472, so in the taller view the box's lower part stayed
 	// on the field. The cells under the whole box are marked here too.
@@ -18278,7 +18475,8 @@ static int glyph_common(int i, const BYTE *buf)
 	const short *rec = (const short *)(buf + 8 + index * 16);
 	int w = rec[0], h = rec[1];
 	enum { MAXG = 128 };
-	if (!g_hdText || !g_back || g_czPass || w <= 0 || h <= 0 || w > MAXG || h > MAXG) return o_glyph[i](buf);
+	BOOL ov = sc_ov_on();   // [Debug] SceneDraw: letters over the battlefield
+	if ((!g_hdText && !ov) || !g_back || g_czPass || w <= 0 || h <= 0 || w > MAXG || h > MAXG) return o_glyph[i](buf);
 	int x = BLOCK_X - *(int *)0x0058fd50, y = BLOCK_Y - *(int *)0x0058feac;
 	int colour = *(int *)0x005cd40c == 1 ? -1 : (BYTE)*(int *)0x0057d3bc;
 	static BYTE before[MAXG * MAXG];
@@ -18287,7 +18485,11 @@ static int glyph_common(int i, const BYTE *buf)
 		before[r * w + c] = fx >= 0 && fx < g_back->w && fy >= 0 && fy < g_back->h ? g_back->bits[fy * g_back->pitch + fx] : 0;
 	}
 	int ret = o_glyph[i](buf);
-	text_stamp(buf + *(const int *)(rec + 2), w, h, x, y, colour, before);
+	if (ov && x < PANEL_X && y + h > 24) {
+		int c0 = max(0, -(x + g_back->org)), c1 = min(w, g_back->w - (x + g_back->org)), r0 = max(0, -y), r1 = min(h, g_back->h - y);
+		if (c1 > c0 && r1 > r0) sc_ov_diff(x + c0, y + r0, c1 - c0, r1 - r0, g_back->bits + (y + r0) * g_back->pitch + x + g_back->org + c0, g_back->pitch, before + r0 * w + c0, w, g_scOutN, *(int *)0x004e6558, *(int *)0x004e6554);
+	}
+	if (g_hdText) text_stamp(buf + *(const int *)(rec + 2), w, h, x, y, colour, before);
 	return ret;
 }
 static int __cdecl h_glyph0(const BYTE *b) { if (g_scLog) sc_note(9 + 0, b, TILE_FRAME, BLOCK_X, BLOCK_Y, __builtin_return_address(0)); return glyph_common(0, b); }
@@ -22912,7 +23114,7 @@ static void bc_mk_dirty(BOOL bt, int fy) { if (bt) rows_dirty(g_btDirty, fy, fy 
 // the marks' pixels back as they were, where they still hold the marks
 static void bc_marks_clear(void)
 {
-	for (int i = 0; i < g_bcMkN; i++) {
+	for (int i = g_bcMkN - 1; i >= 0; i--) {   // (the last drawn first: where two rings cross, the pixel under both comes back)
 		DWORD *q[4]; BYTE *sh, *va;
 		if (!bc_mk_at(g_bcMkBt, g_bcMkFx[i], g_bcMkFy[i], q, &sh, &va)) continue;
 		if (*q[0] != g_bcMkNew[i][0] || *q[1] != g_bcMkNew[i][1] || *q[2] != g_bcMkNew[i][2] || *q[3] != g_bcMkNew[i][3]) continue;
@@ -22936,6 +23138,7 @@ static void bc_ring(BOOL bt, const BYTE *fb, int pitch, int bx, int by, double c
 {
 	int px0 = (int)floor(cx - rx / 2 - 1), px1 = (int)ceil(cx + rx / 2 + 1), py0 = (int)floor(cy - ry / 2 - 1), py1 = (int)ceil(cy + ry / 2 + 1);
 	if (front) py0 = (int)floor(cy - ry * 0.2);
+	DWORD *rec = SC_REC_ON && bt ? sc_ov_new(1, bx + px0 - g_back->org, by + py0, px1 - px0 + 1, py1 - py0 + 1, ink, 0) : NULL;   // [Debug] SceneDraw
 	for (int y = py0; y <= py1; y++) for (int x = px0; x <= px1; x++) {
 		if (x < x0 || x >= x1 || y < y0 || y >= y1 || g_bcMkN >= BC_MK_MAX) continue;
 		int cov[4], any = 0;
@@ -22969,13 +23172,14 @@ static void bc_ring(BOOL bt, const BYTE *fb, int pitch, int bx, int by, double c
 		}
 		*sh = v; *va = 1;
 		if (SC_REC_ON && bt) sc_mk_rec(fx, fy, ink, cov, hd);   // [Debug] SceneCheck=3 or SceneDraw
+		if (rec) rec[(y - py0) * (px1 - px0 + 1) + x - px0] = (DWORD)cov[0] | (DWORD)cov[1] << 8 | (DWORD)cov[2] << 16 | (DWORD)cov[3] << 24;
 		bc_mk_dirty(bt, fy);
 	}
 }
 static void bc_marks_paint(void)
 {
 	bc_marks_clear();
-	if (SC_REC_ON) g_scMkN = 0;   // [Debug] SceneCheck=3 or SceneDraw
+	if (SC_REC_ON) { g_scMkN = 0; sc_ov_none(1); }   // [Debug] SceneCheck=3 or SceneDraw
 	g_bcMkBt = battle_zoom_on() && g_btLayer;
 	if (!g_bcMarksOk || !bc_modern() || !g_back || !g_primary || !g_primary->pal) return;
 	if (g_clickLog) {   // ([Debug] ClickLog: what the marks had, once a second)
@@ -29384,6 +29588,7 @@ static void install(void)
 	hook_code((BYTE *)0x004b4cb8, kBlitPrologue, 6, h_blit7, &o_blit[7]);
 	hook_code((BYTE *)0x0040a567, kBlitPrologue, 6, h_place_sprite, &o_place_sprite);
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
+	if (SC_REC_ON) hook_code((BYTE *)0x004b414a, kBlitPrologue, 6, h_fill_16, &o_fill_16);   // [Debug] SceneDraw
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);
 	hook_code((BYTE *)0x004b5333, kBlitPrologue, 6, h_cell_32, &o_cell_32);
 	hook_code((BYTE *)0x00412421, kBlitPrologue, 6, h_tc_tick, &o_tc_tick); // the Town Center's animations: its peasants in front (TownPeasantsOnTop)

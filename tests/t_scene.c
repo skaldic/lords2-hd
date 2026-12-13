@@ -219,13 +219,41 @@ TEST(scene_sprite_frame_packed_for_the_card)
 	g_shHalo = halo;
 }
 
+static DWORD t_ink(DWORD u, DWORD ink, int k) { return bc_mix(u & 0xffffff, ink, k); }
+/* One pixel as the card's shader (hd) goes through it, with today's bt_put on the layer in use: whether HD art shows. */
+static BOOL t_sg_pixel(const BYTE *frame, int S, int x, int y, const sc_job *g)
+{
+	int f = y * S + x, k = y / 32 * 80 + x / 32;
+	BYTE v = g->idx[(y & 31) * 32 + (x & 31)]; BOOL st = FALSE;
+	const DWORD *h = g->hd + (y & 31) * 128 + (x & 31) * 2;
+	if (v) bt_put(f, v, h, h + 64, frame[f] == v, BT_GROUND, 0);
+	for (DWORD e = t_sgB.bin[k] >> 12, m = t_sgB.bin[k] & 4095; m; e++, m--) {
+		const sg_job *j = &t_sgB.job[t_sgB.ent[e]];
+		int c = x - j->x, r = y - j->y;
+		if (c < 0 || r < 0 || c >= j->w || r >= j->h) continue;
+		if (j->mark) {
+			DWORD o = g_scOv[j->mark == SG_RING].px[j->at - (j->mark == SG_RING ? SC_OVPX : 0) + r * j->w + c], *p = g_btLayer + (size_t)f * 4;
+			if (!o) continue;
+			if (j->mark == SG_MARK) { if (!st) { st = TRUE; g_btValid[f] = g_btValid[f] && (o & 255) == frame[f]; } continue; }
+			for (int b = 0; b < 4; b++) p[b] = t_ink(g_btValid[f] ? p[b] : frame[f] * 0x010203u, j->ink, o >> (8 * b) & 255);
+			g_btValid[f] = 1; continue;
+		}
+		if (!(v = j->idx[r * j->w + c])) continue;
+		if (j->kind == BT_OTHER && frame[f] != v) continue;
+		if (frame[f] == v) st = FALSE;
+		const DWORD *q = j->hd + r * 4 * j->w + 2 * c;
+		bt_put(f, v, q, q + 2 * j->w, frame[f] == v, j->kind, j->kind == BT_TROOP && frame[f] == v ? troop_shade(j->idx, j->hd, j->map, j->w, j->h, r, c) : 0);
+	}
+	return g_btValid[f];
+}
+
 /* The sorted lists, gone through a pixel at a time with bt_put's rules, leave the battle layer bt_apply leaves going
  * through the whole list: random tiles, stamps and cells drawn again, over a frame that mostly shows the last one drawn. */
 TEST(scene_stamps_sorted_give_the_layer_todays_queue_gives)
 {
 	enum { N = 5, S = N * 32, SPR = 12, JOBS = 260 };
-	static BYTE frame[S * S], tile[4][1024], spr[SPR][48 * 48], map[SPR][48 * 48], sha[2][S * S], val[2][S * S], gnd[2][S * S];
-	static DWORD thd[4][4096], shd[SPR][4 * 48 * 48], lay[2][4 * S * S];
+	static BYTE frame[S * S], tile[4][1024], spr[SPR][48 * 48], map[SPR][48 * 48], sha[3][S * S], val[3][S * S], gnd[3][S * S];
+	static DWORD thd[4][4096], shd[SPR][4 * 48 * 48], lay[3][4 * S * S], want[4 * S * S];
 	static sc_job list[N * N + JOBS];
 	Surface *back = g_back; static Surface sf;
 	int fw = g_frameW, fh = g_frameH; DWORD *kl = g_btLayer; BYTE *ks = g_btShadow, *kv = g_btValid, *kg = g_btGnd; BOOL halo = g_shHalo;
@@ -234,7 +262,7 @@ TEST(scene_stamps_sorted_give_the_layer_todays_queue_gives)
 	g_back = &sf; g_frameW = g_frameH = S; g_shMul[0] = 116; g_shMul[1] = 120; g_shMul[2] = 124;
 	static const BYTE val6[6] = { 0, 1, 2, 59, 105, 231 };   // (59: shadow; 105 and 231: winter's halo)
 	srand(4);
-	long long bad = 0, hd = 0, shaded = 0;
+	long long bad = 0, hd = 0, shaded = 0, badOv = 0, hidden = 0;
 	for (int round = 0; round < 12; round++) {
 		g_shHalo = round & 1;
 		for (int i = 0; i < 4; i++) for (int k = 0; k < 4096; k++) { thd[i][k] = rand() * 977u & 0xffffff; if (k < 1024) tile[i][k] = val6[rand() % 6]; }
@@ -270,27 +298,141 @@ TEST(scene_stamps_sorted_give_the_layer_todays_queue_gives)
 			for (int i = n - 1; i >= 0; i--) REQUIRE(sg_bin_add(&t_sgB, &t_sgS, &list[i], list[i].x, list[i].y));
 			REQUIRE(sg_bin_end(&t_sgB, &t_sgS));
 			for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
-				int f = y * S + x, k = y / 32 * 80 + x / 32;
-				const sc_job *g = &list[last[y / 32 * N + x / 32]];
-				BYTE v = g->idx[(y & 31) * 32 + (x & 31)];
-				const DWORD *h = g->hd + (y & 31) * 128 + (x & 31) * 2;
-				if (v) bt_put(f, v, h, h + 64, frame[f] == v, BT_GROUND, 0);
-				for (DWORD e = t_sgB.bin[k] >> 12, m = t_sgB.bin[k] & 4095; m; e++, m--) {
-					const sg_job *j = &t_sgB.job[t_sgB.ent[e]];
-					int c = x - j->x, r = y - j->y;
-					if (c < 0 || r < 0 || c >= j->w || r >= j->h || !(v = j->idx[r * j->w + c])) continue;
-					if (j->kind == BT_OTHER && frame[f] != v) continue;
-					const DWORD *q = j->hd + r * 4 * j->w + 2 * c;
-					bt_put(f, v, q, q + 2 * j->w, frame[f] == v, j->kind, j->kind == BT_TROOP && frame[f] == v ? troop_shade(j->idx, j->hd, j->map, j->w, j->h, r, c) : 0);
+				t_sg_pixel(frame, S, x, y, &list[last[y / 32 * N + x / 32]]);
+			}
+		}
+		{   // letters drawn over the finished field, some over others, then rings: what today shows of the layer, and the card's
+			static BYTE f1[S * S], was[32 * 32];
+			memcpy(f1, frame, sizeof f1);
+			sc_ov_none(0); sc_ov_none(1);
+			for (int q = 0; q < 60; q++) {
+				int w = 4 + rand() % 28, h = 4 + rand() % 28, x = rand() % (S - w), y = rand() % (S - h);
+				for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) { was[r * w + c] = f1[(y + r) * S + x + c]; if (rand() % 3) f1[(y + r) * S + x + c] = val6[rand() % 6]; }
+				sc_ov_diff(x, y, w, h, f1 + y * S + x, S, was, w, 0, 0, 0);
+			}
+			memset(sha[2], 0, sizeof sha[2]); memset(val[2], 0, sizeof val[2]); memset(gnd[2], 0, sizeof gnd[2]); memset(lay[2], 0, sizeof lay[2]);
+			for (int f = 0; f < S * S; f++) {   // today: the layer as it is, where its index is still the frame's
+				BOOL on = val[0][f] && sha[0][f] == f1[f];
+				if (!on && val[0][f]) hidden++;
+				want[f * 4] = 0xffffffff;
+				if (on) memcpy(want + f * 4, lay[0] + f * 4, 16);
+			}
+			for (int q = 0; q < 12; q++) {
+				int w = 20, h = 10, x = rand() % (S - w), y = rand() % (S - h); DWORD ink = rand() * 977u & 0xffffff;
+				DWORD *o = sc_ov_new(1, x, y, w, h, ink, 0); REQUIRE(o);
+				for (int i = 0; i < w * h; i++) if (rand() % 2) {
+					int f = (y + i / w) * S + x + i % w; BOOL on = want[f * 4] != 0xffffffff;
+					for (int b = 0; b < 4; b++) { int cov = rand() % 231; o[i] |= (DWORD)cov << (8 * b); want[f * 4 + b] = t_ink(on ? want[f * 4 + b] : f1[f] * 0x010203u, ink, cov); }
+					if (!o[i]) o[i] = 0, want[f * 4] = want[f * 4];   // (no share at all: not recorded, bc_ring leaves it out)
 				}
 			}
+			g_btLayer = lay[2]; g_btShadow = sha[2]; g_btValid = val[2]; g_btGnd = gnd[2];
+			int last[N * N];
+			for (int i = 0; i < n; i++) if (list[i].blit == 8) last[list[i].y / 32 * N + list[i].x / 32] = i;
+			sg_bin_begin(&t_sgB, &t_sgS, 0, 0, N - 1, N - 1);
+			for (int i = g_scOv[1].n - 1; i >= 0; i--) REQUIRE(sg_bin_mark(&t_sgB, &t_sgS, &g_scOv[1].o[i], SG_RING, 0, 0, NULL));
+			for (int i = g_scOv[0].n - 1; i >= 0; i--) REQUIRE(sg_bin_mark(&t_sgB, &t_sgS, &g_scOv[0].o[i], SG_MARK, 0, 0, NULL));
+			for (int i = n - 1; i >= 0; i--) REQUIRE(sg_bin_add(&t_sgB, &t_sgS, &list[i], list[i].x, list[i].y));
+			REQUIRE(sg_bin_end(&t_sgB, &t_sgS));
+			for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+				int f = y * S + x; BOOL on = t_sg_pixel(f1, S, x, y, &list[last[y / 32 * N + x / 32]]);
+				if (on != (want[f * 4] != 0xffffffff)) badOv++;
+				else if (on) for (int b = 0; b < 4; b++) if ((lay[2][f * 4 + b] ^ want[f * 4 + b]) & 0xffffff) { badOv++; break; }
+			}
+			sc_ov_none(0); sc_ov_none(1);
 		}
 		for (int f = 0; f < S * S; f++) {
 			if (val[0][f] != val[1][f] || (val[0][f] && (memcmp(lay[0] + 4 * f, lay[1] + 4 * f, 16) || sha[0][f] != sha[1][f] || gnd[0][f] != gnd[1][f]))) bad++;
 			hd += val[0][f]; shaded += val[0][f] && gnd[0][f] >= 2;
 		}
 	}
-	CHECK_EQ(bad, 0);
+	CHECK_EQ(bad, 0); CHECK_EQ(badOv, 0);
+	CHECK(hidden > 10000);                              // (letters did hide HD art)
 	CHECK(hd > 100000); CHECK(shaded > 5000);          // (the frames do show the stamps and their shadows)
 	g_back = back; g_frameW = fw; g_frameH = fh; g_btLayer = kl; g_btShadow = ks; g_btValid = kv; g_btGnd = kg; g_shHalo = halo; memcpy(g_shMul, mul, sizeof mul);
+}
+
+/* ================================ the letters, the box and the rings over the field (sc_ov_*) */
+
+TEST(scene_marks_keep_only_the_pixels_that_changed)
+{
+	static const BYTE was[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, now[8] = { 1, 9, 3, 4, 5, 6, 7, 0 };
+	sc_ov_none(0);
+	sc_ov_diff(10, 20, 4, 2, was, 4, was, 4, 0, 0, 0);
+	CHECK_EQ(g_scOv[0].n, 0);                    // the same letter again: nothing
+	sc_ov_diff(10, 20, 4, 2, now, 4, was, 4, 3, 0, 0);
+	CHECK_EQ(g_scOv[0].n, 1); CHECK_EQ(g_scOv[0].used, 8); CHECK_EQ(g_scOv[0].o[0].out, 3);
+	for (int i = 0; i < 8; i++) CHECK_EQ(g_scOv[0].px[i], (DWORD)(i == 1 ? 256 | 2 | 9 << 16 : i == 7 ? 256 | 8 : 0));
+	sc_ov_none(0);
+}
+
+TEST(scene_marks_too_many_say_so)
+{
+	sc_ov_none(1);
+	CHECK(sc_ov_new(1, 0, 0, 256, 255, 0, 0) != NULL);
+	CHECK(sc_ov_new(1, 0, 0, 256, 2, 0, 0) == NULL);
+	CHECK(g_scOv[1].over); CHECK_EQ(g_scOv[1].n, 1);
+	sc_ov_none(1);
+	CHECK(!g_scOv[1].over);
+	for (int i = 0; i < SC_OVN; i++) sc_ov_new(1, 0, 0, 1, 1, 0, 0);
+	CHECK(!g_scOv[1].over);
+	CHECK(sc_ov_new(1, 0, 0, 1, 1, 0, 0) == NULL); CHECK(g_scOv[1].over);
+	sc_ov_none(1);
+}
+
+TEST(scene_marks_go_over_the_stamps_they_were_drawn_after)
+{
+	static const BYTE px[64] = { 1 }; static const DWORD hd[256] = { 0 };
+	sc_job a = t_sg_job(px, hd, 8, 8, BT_TROOP, 0);
+	sc_ov letter = { 2, 2, 4, 4, 0, 7, 0 }, ring = { 0, 0, 40, 6, 0xf0d050, 9, 0 };
+	sg_bin_begin(&t_sgB, &t_sgS, 0, 0, 3, 3);
+	CHECK(sg_bin_mark(&t_sgB, &t_sgS, &ring, SG_RING, 0, 0, NULL));     // the newest first
+	CHECK(sg_bin_mark(&t_sgB, &t_sgS, &letter, SG_MARK, 0, 0, NULL));
+	CHECK(sg_bin_add(&t_sgB, &t_sgS, &a, 0, 0));
+	CHECK(sg_bin_end(&t_sgB, &t_sgS));
+	DWORD b = t_sgB.bin[0]; const DWORD *e = t_sgB.ent + (b >> 12);
+	CHECK_EQ(b & 4095, 3);
+	CHECK_EQ(t_sgB.job[e[0]].mark, 0); CHECK_EQ(t_sgB.job[e[1]].mark, SG_MARK); CHECK_EQ(t_sgB.job[e[2]].mark, SG_RING);
+	CHECK_EQ(t_sgB.job[e[1]].at, 7); CHECK_EQ(t_sgB.job[e[2]].at, 9 + SC_OVPX); CHECK_EQ(t_sgB.job[e[2]].ink, 0xf0d050);
+	CHECK_EQ(t_sgB.bin[1] & 4095, 1);                              // the ring reaches into the next cell
+}
+
+/* A letter the game doesn't draw again stays in the frame over the next draw calls, until the cell under it is drawn. */
+TEST(scene_marks_stay_until_their_cell_is_drawn_again)
+{
+	static DWORD cellN[80 * 80]; DWORD call = g_scCallNo;
+	memset(cellN, 0, sizeof cellN);
+	static const BYTE was[40] = { 0 }; BYTE now[40]; memset(now, 5, sizeof now);
+	sc_ov_none(0);
+	g_scCallNo = 7;
+	sc_ov_diff(28, 2, 8, 1, now, 8, was, 8, 0, 0, 0);      // over cells 0 and 1
+	sc_ov_diff(70, 2, 4, 1, now, 4, was, 4, 0, 0, 0);      // cell 2
+	cellN[0] = 8; cellN[2] = 8;                      // the next call draws cells 0 and 2 again
+	CHECK_EQ(g_scOv[0].n, 3);                        // (one a cell)
+	sc_ov_prune(&g_scOv[0], cellN, 0, 0);
+	CHECK_EQ(g_scOv[0].n, 1); CHECK_EQ(g_scOv[0].used, 4); CHECK_EQ(g_scOv[0].o[0].x, 32);
+	sg_bin_begin(&t_sgB, &t_sgS, 0, 0, 3, 3);
+	CHECK(sg_bin_mark(&t_sgB, &t_sgS, &g_scOv[0].o[0], SG_MARK, 0, 0, cellN));
+	CHECK(sg_bin_end(&t_sgB, &t_sgS));
+	CHECK_EQ(t_sgB.bin[0] & 4095, 0); CHECK_EQ(t_sgB.bin[1] & 4095, 1);   // gone in cell 0, still in cell 1
+	cellN[1] = 9;
+	sc_ov_prune(&g_scOv[0], cellN, 0, 0);
+	CHECK_EQ(g_scOv[0].n, 0);
+	g_scCallNo = call;
+}
+
+/* The help line is drawn over itself each frame, its shadow first: one record a pixel, with what was there before the first. */
+TEST(scene_marks_drawn_over_themselves_stay_one)
+{
+	BYTE ground[8], shadow[8], ink[8], troop[8];
+	memset(ground, 70, 8); memset(shadow, 59, 8); memset(ink, 12, 8); memset(troop, 33, 8);
+	sc_ov_none(0);
+	sc_ov_diff(0, 0, 8, 1, shadow, 8, ground, 8, 0, 0, 0);
+	for (int i = 0; i < 5000; i++) { sc_ov_diff(0, 0, 8, 1, ink, 8, shadow, 8, 0, 0, 0); sc_ov_diff(0, 0, 8, 1, shadow, 8, ink, 8, 0, 0, 0); }
+	CHECK_EQ(g_scOv[0].n, 1); CHECK(!g_scOv[0].over);
+	CHECK_EQ(g_scOv[0].px[3], 256 | 70 | 59 << 16);
+	sc_ov_diff(0, 0, 8, 1, ink, 8, troop, 8, 0, 0, 0);   // something else was drawn over it since: a record of its own
+	CHECK_EQ(g_scOv[0].n, 2);
+	CHECK_EQ(g_scOv[0].px[g_scOv[0].o[1].at], 256 | 33 | 12 << 16);
+	sc_ov_none(0);
 }
