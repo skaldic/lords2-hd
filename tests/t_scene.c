@@ -84,3 +84,62 @@ TEST(scene_strays_data_that_is_not_the_blitters_says_so)
 	static const BYTE fine[] = { 1, 9, 1, 9 };   // (runs of 1: 2 bytes a pixel, still inside the bound)
 	CHECK_EQ(sc_strays_of(fine, 2, 1, 0, 1, out, 4), 0);
 }
+
+/* ================================ the ground's tiles on the card (sg_tab) */
+
+TEST(scene_tiles_one_slot_each)
+{
+	static sg_tab t;
+	static const DWORD px[3000];
+	int at;
+	t.cap = 0; sg_reset(&t);
+	CHECK_EQ(t.cap, SG_SLOTS);
+	for (int i = 0; i < 3000; i++) { CHECK_EQ(sg_find(&t, px + i, 0, &at), -1); CHECK_EQ(sg_add(&t, at, px + i, 0), i); }
+	for (int i = 0; i < 3000; i++) CHECK_EQ(sg_find(&t, px + i, 0, &at), i);   // (every one found again, neighbours in the table or not)
+	CHECK_EQ(t.used, 3000);
+	sg_reset(&t);
+	CHECK_EQ(sg_find(&t, px + 7, 0, &at), -1);
+	CHECK_EQ(t.used, 0);
+}
+
+TEST(scene_tiles_a_cell_mixed_again_is_another_tile)
+{
+	// a season cell is written again in the same memory: the same address with a new number is not the old tile
+	static sg_tab t;
+	static const DWORD px[1];
+	int at;
+	t.cap = 0; sg_reset(&t);
+	CHECK_EQ(sg_find(&t, px, 5, &at), -1); CHECK_EQ(sg_add(&t, at, px, 5), 0);
+	CHECK_EQ(sg_find(&t, px, 6, &at), -1); CHECK_EQ(sg_add(&t, at, px, 6), 1);
+	CHECK_EQ(sg_find(&t, px, 5, &at), 0);
+	CHECK_EQ(sg_find(&t, px, 6, &at), 1);
+}
+
+TEST(scene_tiles_a_full_atlas_says_so)
+{
+	static sg_tab t;
+	static const DWORD px[8];
+	int at;
+	t.cap = 4; sg_reset(&t);
+	for (int i = 0; i < 4; i++) { sg_find(&t, px + i, 0, &at); CHECK_EQ(sg_add(&t, at, px + i, 0), i); }
+	CHECK_EQ(sg_find(&t, px + 4, 0, &at), -1);
+	CHECK_EQ(sg_add(&t, at, px + 4, 0), -1);
+	CHECK_EQ(sg_find(&t, px + 4, 0, &at), -1);   // (and nothing was put in)
+	CHECK_EQ(sg_find(&t, px + 3, 0, &at), 3);
+}
+
+TEST(scene_tiles_a_season_cell_is_numbered_each_time_it_is_mixed)
+{
+	BYTE *d = t_gp_sheet(4, 350, TRUE);
+	int c, r;
+	REQUIRE(t_gp_mixed(d, &c, &r));
+	const DWORD *m = t_gp_cell(d, 0, c, r);
+	DWORD v = g_gpCell[r][c].ver;
+	CHECK(m == g_gpCell[r][c].mix);
+	CHECK(v != 0);
+	t_gp_cell(d, 0, c, r);
+	CHECK_EQ(g_gpCell[r][c].ver, v);              // drawn again: the same pixels, the same number
+	CHECK(t_gp_cell(d, 2, c, r) == m);            // another tile in that cell: the same memory
+	CHECK(g_gpCell[r][c].ver != v);
+	t_gp_free(d);
+}

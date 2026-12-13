@@ -145,6 +145,13 @@ static void draw_timed(int which, LARGE_INTEGER t0)
 // 1 move, 2/3 left down/up, 5/6 right down/up (lParam = game x, y), 4 key (wParam = virtual key),
 // 28 a typed character, 29 Shift/Ctrl held, 0x10 screenshot (the 2x picture as lords2hd-shot.bmp next to the game).
 static BOOL g_remote;
+// [Debug] RemoteSize=5120x2880, with Remote=1 only: the hidden test window and wide mode take this for the monitor's
+// size, so a test does not depend on the tester's screen (the 2x battle picture needs a view of 1920 rows or more).
+static int g_remoteW, g_remoteH;
+static void remote_size(RECT *mon)
+{
+	if (g_remote && g_remoteW > 0 && g_remoteH > 0) SetRect(mon, mon->left, mon->top, mon->left + g_remoteW, mon->top + g_remoteH);
+}
 static BOOL g_lbDown; // the left button, as the driver last sent it (left_button_down)
 // An open drop-down menu in the zoomed-out battle (screen 50): the game draws it at battlefield
 // scale at g_menuX, g_menuY (h_menu_open); it is shown doubled from that corner, like the top bar
@@ -367,7 +374,12 @@ static void read_settings(void)
 	g_dumpPalettes = GetPrivateProfileIntA("Debug", "DumpPalettes", 0, g_iniPath) != 0;
 	g_timing = GetPrivateProfileIntA("Debug", "Timing", 0, g_iniPath) != 0;
 	g_remote = GetPrivateProfileIntA("Debug", "Remote", 0, g_iniPath) != 0;
-	if (g_remote) logf_("remote testing mode: hidden, muted, input from hd\\bgdrive.ps1");
+	if (g_remote) {
+		char size[32];
+		GetPrivateProfileStringA("Debug", "RemoteSize", "", size, sizeof size, g_iniPath);
+		if (sscanf(size, "%dx%d", &g_remoteW, &g_remoteH) != 2 || g_remoteW < 640 || g_remoteH < 480 || g_remoteW > 16384 || g_remoteH > 16384) g_remoteW = g_remoteH = 0;
+		logf_("remote testing mode: hidden, muted, input from hd\\bgdrive.ps1%s%s", g_remoteW ? "; as on a monitor of " : "", g_remoteW ? size : "");
+	}
 	g_clickLog = GetPrivateProfileIntA("Debug", "ClickLog", CLICKLOG_DEFAULT, g_iniPath) != 0;
 	if (g_clickLog) logf_("click log on: battle clicks, keys, focus and the pause are logged");
 	logf_("settings: Enabled=%d Scale=%s Fullscreen=%d WindowScale=%d IntegerScale=%d Wide=%d CursorScale=%d LogLoads=%d DumpPalettes=%d Timing=%d",
@@ -2990,8 +3002,15 @@ static void read_palette(const char *path, BYTE *pal)
 }
 
 static void gp_forget(const BYTE *data);
+// [Debug] SceneDraw: the presenter copies HD art (the scene's new tiles) for the card under this, shared, after checking
+// that the art is still what the published list meant (g_bindGen, a season cell's ver); the game's thread frees a set or
+// writes a season cell again with it held exclusively. Not taken with the key off.
+static SRWLOCK g_artLock = SRWLOCK_INIT;
+static int g_scDraw;
 static void sprite_set_free(int i)
 {
+	BOOL locked = g_scDraw != 0;
+	if (locked) AcquireSRWLockExclusive(&g_artLock);
 	gp_forget(g_spriteSets[i].data);
 	if (g_spriteSets[i].shadow) for (int k = 0; k < *(const int *)g_spriteSets[i].data; k++) free(g_spriteSets[i].shadow[k]);
 	free(g_spriteSets[i].shadow);
@@ -3001,6 +3020,7 @@ static void sprite_set_free(int i)
 	g_spriteSets[i].buf = NULL;
 	g_spriteSets[i].bytes = 0;
 	g_spriteSets[i].name[0] = 0;
+	if (locked) ReleaseSRWLockExclusive(&g_artLock);
 }
 
 // Reads the whole set (frame < 0), or that one frame alone as a set of one.
@@ -3446,7 +3466,8 @@ static BOOL gnd_alloc(void)
 #define GP_BITE_MAX 0.15f              // (the brightness difference, of 1, that counts at most)
 #define GP_SOFT 0.10f                  // half the width of the blend
 enum { GP_NEW, GP_PLAIN, GP_BARE, GP_MIXED };
-static struct { const BYTE *data; DWORD *mix; short frame; BYTE state; } g_gpCell[GP_CELLS][GP_CELLS];
+static struct { const BYTE *data; DWORD *mix; DWORD ver; short frame; BYTE state; } g_gpCell[GP_CELLS][GP_CELLS];   // (ver: a number of its own for each time mix is written)
+static DWORD g_gpVer;
 static int g_gpCol = -1, g_gpRow;      // the battlefield cell whose ground is being stamped (h_cell_32), or -1
 
 // The header of a sheet with two looks, or NULL. (Only where the first frame's offset leaves room for it:
@@ -3518,6 +3539,9 @@ static const DWORD *gp_ground(const BYTE *data, int index, int w, int h, const D
 			DWORD *m = g_gpCell[r][c].mix;
 			if (!m) m = g_gpCell[r][c].mix = malloc(64 * 64 * 4);
 			if (!m) return plain;
+			BOOL locked = g_scDraw != 0;
+			if (locked) AcquireSRWLockExclusive(&g_artLock);   // (the scene may be copying what it held before)
+			g_gpCell[r][c].ver = ++g_gpVer;
 			DWORD least = 256, most = 0;
 			for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
 				const float *u = &grid[y >> 2][x >> 2], *v = &grid[(y >> 2) + 1][x >> 2];
@@ -3536,6 +3560,7 @@ static const DWORD *gp_ground(const BYTE *data, int index, int w, int h, const D
 				g_gpCell[r][c].mix = NULL;
 				state = most ? GP_BARE : GP_PLAIN;
 			}
+			if (locked) ReleaseSRWLockExclusive(&g_artLock);
 		}
 		g_gpCell[r][c].data = data;
 		g_gpCell[r][c].frame = (short)index;
@@ -9886,8 +9911,48 @@ static struct {
 	int texW, texH, sw2, sh2;
 	ID3D11Texture2D *pT, *out, *st; ID3D11ShaderResourceView *pV, *outV; ID3D11RenderTargetView *outR;
 	ID3D11PixelShader *ps; ID3D11Buffer *cb;
+	BYTE *cov;                     // the check, step 3: what else the lists have at each 1x pixel (SGC_*)
 	double tUp, tDraw; int nPic;   // Timing=1
 } g_sc2;
+// Step 3: the ground. Each field pixel whose cell was last drawn with a tile that has HD art (the published cell record:
+// h_cell_32's stamps, so a cell the game has changed but not redrawn keeps its old tile, as the frame does), and where
+// the frame still shows that tile's index, gets the tile's HD pixel; the rest stays the doubled 1x picture. As bt_apply
+// does, index 0 counts as nothing drawn. The tiles live in an atlas on the card, one slot for each tile (a season cell
+// mixed for its place has its own), and only new ones are copied up.
+#define SG_SX 64                 // slots a row and rows: 4096 x 4096 HD pixels
+#define SG_SLOTS (SG_SX * SG_SX)
+#define SG_HASH (2 * SG_SLOTS)
+typedef struct { const DWORD *hd; DWORD ver; int slot; } sg_key;
+typedef struct { sg_key key[SG_HASH]; int used, cap; } sg_tab;
+static void sg_reset(sg_tab *t) { memset(t->key, 0, sizeof t->key); t->used = 0; if (!t->cap) t->cap = SG_SLOTS; }
+// The slot of tile (hd, ver), or -1; *at: where sg_add puts it.
+static int sg_find(const sg_tab *t, const DWORD *hd, DWORD ver, int *at)
+{
+	unsigned k = (((unsigned)(UINT_PTR)hd >> 4) * 2654435761u >> 8 ^ ver * 40503u) % SG_HASH;
+	while (t->key[k].hd && (t->key[k].hd != hd || t->key[k].ver != ver)) k = (k + 1) % SG_HASH;   // (never full: half its size at most)
+	*at = (int)k;
+	return t->key[k].hd ? t->key[k].slot : -1;
+}
+static int sg_add(sg_tab *t, int at, const DWORD *hd, DWORD ver)
+{
+	if (t->used >= t->cap) return -1;
+	t->key[at] = (sg_key){ hd, ver, t->used };
+	return t->used++;
+}
+enum { SGW_BUILT, SGW_SCREEN, SGW_MENU, SGW_NOHD, SGW_NOLIST, SGW_VIEW, SGW_GEN, SGW_TILE, SGW_FULL, SGW_N };   // why a picture has no ground from the scene
+static const char *const kSgWhy[SGW_N] = { "built", "another screen or a scroll over the battlefield", "a drop-down is open", "no HD layer", "no list yet", "the list is of another view", "art loaded since the list", "a tile mixed again since the list", "the atlas is full" };
+enum { SGC_LIST = 1, SGC_BEFORE = 2, SGC_OUT = 4, SGC_RING = 8 };
+static struct {
+	BOOL want; int why;
+	const BYTE *ci[80 * 80]; const DWORD *ch[80 * 80]; DWORD cv[80 * 80];   // the published cell record
+	int ox, oy; DWORD gen, tabGen;   // world game x, y of picture pixel 0, 0
+	const BYTE *frame; int pitch, mapW, rows;
+	sg_tab tab;
+	ID3D11Texture2D *atT, *ixT, *ceT, *frT; ID3D11ShaderResourceView *atV, *ixV, *ceV, *frV; int frW, frH;
+	LONG n[SGW_N], tiles, resets, usedMax, newMax, noRec, noHd; double t, tMax, tFr;   // Timing=1, since the last log
+} g_sg;
+static void sc2_ground_snap(int mapW, int lh);
+static void sc2_cover(int mapW, int lw, int lh);
 static void sc2_snap(const DWORD *src, int sw, int sh, BOOL big, int mapW)
 {
 	g_sc2.pending = FALSE;
@@ -9895,14 +9960,15 @@ static void sc2_snap(const DWORD *src, int sw, int sh, BOOL big, int mapW)
 	g_sc2.src = src; g_sc2.pic = g_bt.pic; g_sc2.sw = sw; g_sc2.sh = sh; g_sc2.lw = g_bt.lw; g_sc2.lh = g_bt.lh;
 	g_sc2.pending = TRUE;
 	g_sc2.check = FALSE;
+	sc2_ground_snap(mapW, g_bt.lh);
 	static DWORD last;
 	DWORD now = GetTickCount();
 	if (g_scCheck < 3 || now - last < 1000) return;
 	last = now;
 	if ((long long)sw * sh > g_sc2.cap) {
-		free(g_sc2.ref); free(g_sc2.tmp); free(g_sc2.mask);
-		g_sc2.ref = malloc((size_t)sw * sh * 4); g_sc2.tmp = malloc((size_t)sw * sh * 4); g_sc2.mask = malloc((size_t)sw * sh / 4);
-		g_sc2.cap = g_sc2.ref && g_sc2.tmp && g_sc2.mask ? (long long)sw * sh : 0;
+		free(g_sc2.ref); free(g_sc2.tmp); free(g_sc2.mask); free(g_sc2.cov);
+		g_sc2.ref = malloc((size_t)sw * sh * 4); g_sc2.tmp = malloc((size_t)sw * sh * 4); g_sc2.mask = malloc((size_t)sw * sh / 4); g_sc2.cov = malloc((size_t)sw * sh / 4);
+		g_sc2.cap = g_sc2.ref && g_sc2.tmp && g_sc2.mask && g_sc2.cov ? (long long)sw * sh : 0;
 		if (!g_sc2.cap) return;
 	}
 	memcpy(g_sc2.ref, src, (size_t)sw * sh * 4);
@@ -9914,14 +9980,28 @@ static void sc2_snap(const DWORD *src, int sw, int sh, BOOL big, int mapW)
 			const BYTE *row = g_bt.copy + fy * g_bt.pitch + g_off + PANEL_X - mapW;
 			for (int x = 0; x < mapW; x++) if (BT_STAMPED(f0 + x, row[x], x, y)) g_sc2.mask[y * lw + x] = 0;
 		}
+	if (g_sg.want) sc2_cover(mapW, lw, lh);
 	g_sc2.check = TRUE;
 }
 static const char kSc2Shader[] =
 "Texture2D<uint> P : register(t0);\n"   // the 1x picture, 0x00RRGGBB
-"cbuffer S : register(b1) { int4 D; };\n" // D: the 1x picture's width and height
+"Texture2D<uint> F : register(t1);\n"   // the frame's indices, the field only (its first row is picture row 48)
+"Texture2D<uint> C : register(t2);\n"   // 80 x 80: each cell's slot + 1 (0: none)
+"Texture2D<uint> I : register(t3);\n"   // the tiles' indices, 64 slots a row of 32 x 32
+"Texture2D<uint> A : register(t4);\n"   // the tiles' HD pixels, 64 slots a row of 64 x 64
+"cbuffer S : register(b1) { int4 D; int4 O; };\n" // D: the 1x picture's width and height, the field's width, the ground on; O: world game x, y of picture pixel 0, 0
 "uint3 ch(uint v) { return uint3((v >> 16) & 255, (v >> 8) & 255, v & 255); }\n"
 "float4 dbl(float4 pos : SV_Position) : SV_Target {\n"
 "  int X = int(pos.x), Y = int(pos.y), x = X >> 1, y = Y >> 1;\n"
+"  if (D.w && y >= 48 && x < D.z) {\n"
+"    int wx = x + O.x, wy = y + O.y;\n"
+"    uint sl = wx >= 0 && wy >= 0 && wx < 2560 && wy < 2560 ? C.Load(int3(wx >> 5, wy >> 5, 0)) : 0;\n"
+"    if (sl) {\n"
+"      int2 o = int2((sl - 1) & 63, (sl - 1) >> 6), t = int2(wx & 31, wy & 31);\n"
+"      uint i = I.Load(int3(o * 32 + t, 0));\n"
+"      if (i && i == F.Load(int3(x, y - 48, 0))) return float4(ch(A.Load(int3(o * 64 + t * 2 + int2(X & 1, Y & 1), 0))) / 255.0, 254 / 255.0);\n"   // (alpha: which source, for the check)
+"    }\n"
+"  }\n"
 "  int nx = (X & 1) ? min(x + 1, D.x - 1) : max(x - 1, 0), ny = (Y & 1) ? min(y + 1, D.y - 1) : max(y - 1, 0);\n"
 "  uint3 a = ch(P.Load(int3(x, y, 0))), b = ch(P.Load(int3(nx, y, 0))), c = ch(P.Load(int3(x, ny, 0))), d = ch(P.Load(int3(nx, ny, 0)));\n"
 "  return float4(float3((a * 9 + (b + c) * 3 + d) >> 4) / 255.0, 1); }\n";
@@ -9929,6 +10009,8 @@ static void sc2_release(void)
 {
 	REL(g_sc2.pV); REL(g_sc2.pT); REL(g_sc2.outR); REL(g_sc2.outV); REL(g_sc2.out); REL(g_sc2.st); REL(g_sc2.ps); REL(g_sc2.cb);
 	g_sc2.texW = g_sc2.texH = g_sc2.sw2 = g_sc2.sh2 = 0;
+	REL(g_sg.atV); REL(g_sg.atT); REL(g_sg.ixV); REL(g_sg.ixT); REL(g_sg.ceV); REL(g_sg.ceT); REL(g_sg.frV); REL(g_sg.frT);
+	g_sg.frW = g_sg.frH = 0;
 }
 static void sc2_fail(const char *why)
 {
@@ -9936,6 +10018,73 @@ static void sc2_fail(const char *why)
 	if (g_scCk) fprintf(g_scCk, "    scene 2x: %s; the scene is off\n", why);
 	g_sc2.failed = TRUE;
 	sc2_release();
+}
+static BOOL sc2_tex(ID3D11Texture2D **t, ID3D11ShaderResourceView **v, int w, int h, DXGI_FORMAT f, BOOL dynamic)
+{
+	D3D11_TEXTURE2D_DESC td;
+	memset(&td, 0, sizeof td);
+	td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = f; td.SampleDesc.Count = 1;
+	td.Usage = dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE; td.CPUAccessFlags = dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
+	return SUCCEEDED(ID3D11Device_CreateTexture2D(g_gpu.dev, &td, NULL, t)) && SUCCEEDED(ID3D11Device_CreateShaderResourceView(g_gpu.dev, (ID3D11Resource *)*t, NULL, v));
+}
+// The ground's textures for this picture: the new tiles copied into the atlas, the visible cells' slots and the frame's
+// indices. Returns SGW_BUILT, why there is no ground, or -1 when the card fails.
+static int sc2_ground(void)
+{
+	if (!g_sg.want) return g_sg.why;
+	if (!g_sg.atT) {
+		sg_reset(&g_sg.tab);
+		if (!sc2_tex(&g_sg.atT, &g_sg.atV, SG_SX * 64, SG_SX * 64, DXGI_FORMAT_R32_UINT, FALSE) || !sc2_tex(&g_sg.ixT, &g_sg.ixV, SG_SX * 32, SG_SX * 32, DXGI_FORMAT_R8_UINT, FALSE) ||
+			!sc2_tex(&g_sg.ceT, &g_sg.ceV, 80, 80, DXGI_FORMAT_R32_UINT, TRUE)) return -1;
+	}
+	if (g_sg.frW != g_sg.mapW || g_sg.frH != g_sg.rows) {
+		REL(g_sg.frV); REL(g_sg.frT); g_sg.frW = g_sg.frH = 0;
+		if (!sc2_tex(&g_sg.frT, &g_sg.frV, g_sg.mapW, g_sg.rows, DXGI_FORMAT_R8_UINT, TRUE)) return -1;
+		g_sg.frW = g_sg.mapW; g_sg.frH = g_sg.rows;
+	}
+	static UINT cells[80 * 80];
+	int c0 = max(0, g_sg.ox) / 32, r0 = max(0, g_sg.oy + 48) / 32, c1 = min(80 * 32 - 1, g_sg.ox + g_sg.mapW - 1), r1 = min(80 * 32 - 1, g_sg.oy + 48 + g_sg.rows - 1);
+	c1 = c1 < 0 ? -1 : c1 / 32; r1 = r1 < 0 ? -1 : r1 / 32;
+	int why = SGW_BUILT, fresh = 0, noRec = 0, noHd = 0;
+	AcquireSRWLockShared(&g_artLock);
+	if (g_sg.gen != g_bindGen) { ReleaseSRWLockShared(&g_artLock); return SGW_GEN; }   // (a load may have freed what the record points at)
+	if (g_sg.tabGen != g_sg.gen) { sg_reset(&g_sg.tab); g_sg.tabGen = g_sg.gen; g_sg.resets++; }
+	for (int pass = 0; pass < 2; pass++) {
+		why = SGW_BUILT; noRec = noHd = 0;
+		memset(cells, 0, sizeof cells);
+		for (int r = r0; r <= r1 && why == SGW_BUILT; r++) for (int c = c0; c <= c1; c++) {
+			int k = r * 80 + c, at;
+			const DWORD *hd = g_sg.ch[k];
+			if (!hd) { if (g_sg.ci[k]) noHd++; else noRec++; continue; }
+			int sl = sg_find(&g_sg.tab, hd, g_sg.cv[k], &at);
+			if (sl < 0) {
+				if (g_sg.cv[k] && (g_gpCell[r][c].mix != hd || g_gpCell[r][c].ver != g_sg.cv[k])) { why = SGW_TILE; break; }
+				if ((sl = sg_add(&g_sg.tab, at, hd, g_sg.cv[k])) < 0) { why = SGW_FULL; break; }
+				D3D11_BOX b = { (UINT)(sl % SG_SX) * 64, (UINT)(sl / SG_SX) * 64, 0, (UINT)(sl % SG_SX) * 64 + 64, (UINT)(sl / SG_SX) * 64 + 64, 1 };
+				ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_sg.atT, 0, &b, hd, 64 * 4, 0);
+				b.left /= 2; b.right /= 2; b.top /= 2; b.bottom /= 2;
+				ID3D11DeviceContext_UpdateSubresource(g_gpu.ctx, (ID3D11Resource *)g_sg.ixT, 0, &b, g_sg.ci[k], 32, 0);
+				fresh++;
+			}
+			cells[k] = (UINT)sl + 1;
+		}
+		if (why != SGW_FULL || pass) break;
+		sg_reset(&g_sg.tab); g_sg.resets++;   // full of tiles from elsewhere on the map: begun again with what is in view
+	}
+	ReleaseSRWLockShared(&g_artLock);
+	g_sg.tiles += fresh; if (fresh > g_sg.newMax) g_sg.newMax = fresh;
+	if (g_sg.tab.used > g_sg.usedMax) g_sg.usedMax = g_sg.tab.used;
+	if (noRec) g_sg.noRec++;
+	if (noHd) g_sg.noHd++;
+	if (why != SGW_BUILT) return why;
+	if (!gpu_upload(g_sg.ceT, (const DWORD *)cells, 80, 80, 80)) return -1;
+	double t0 = g_timing ? perf_now() : 0;
+	D3D11_MAPPED_SUBRESOURCE m;
+	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sg.frT, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return -1;
+	for (int y = 0; y < g_sg.rows; y++) memcpy((BYTE *)m.pData + (size_t)y * m.RowPitch, g_sg.frame + (size_t)(24 + y) * g_sg.pitch + PANEL_X - g_sg.mapW, g_sg.mapW);
+	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sg.frT, 0);
+	if (g_timing) g_sg.tFr += perf_now() - t0;
+	return SGW_BUILT;
 }
 static void sc2_gpu(const DWORD *src, int sw, int sh)
 {
@@ -9953,7 +10102,7 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 		hr = ID3D11Device_CreatePixelShader(g_gpu.dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &g_sc2.ps);
 		REL(code);
 		if (FAILED(hr)) { sc2_fail("no shader"); return; }
-		D3D11_BUFFER_DESC bd = { 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+		D3D11_BUFFER_DESC bd = { 32, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 		if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_sc2.cb))) { sc2_fail("no constants"); return; }
 	}
 	int lw = g_sc2.lw, lh = g_sc2.lh;
@@ -9976,30 +10125,43 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 		g_sc2.sw2 = sw; g_sc2.sh2 = sh;
 	}
 	if (!gpu_upload(g_sc2.pT, g_sc2.pic, lw, lh, lw)) { sc2_fail("no upload"); return; }
+	double tg = g_timing ? perf_now() : 0;
+	int why = sc2_ground();
+	if (why < 0) { sc2_fail("no ground textures"); return; }
+	BOOL ground = why == SGW_BUILT;
+	g_sg.n[why]++;
 	double t1 = g_timing ? perf_now() : 0;
+	if (g_timing) { g_sg.t += t1 - tg; if (t1 - tg > g_sg.tMax) g_sg.tMax = t1 - tg; }
 	D3D11_MAPPED_SUBRESOURCE m;
 	if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_sc2.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { sc2_fail("no constants"); return; }
 	int *c = m.pData;
-	c[0] = lw; c[1] = lh; c[2] = c[3] = 0;
+	c[0] = lw; c[1] = lh; c[2] = g_sg.mapW; c[3] = ground;
+	c[4] = g_sg.ox; c[5] = g_sg.oy; c[6] = c[7] = 0;
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.cb, 0);
-	ID3D11ShaderResourceView *none = NULL;
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
+	ID3D11ShaderResourceView *none[5] = { NULL, NULL, NULL, NULL, NULL }, *srv[5] = { g_sc2.pV, g_sg.frV, g_sg.ceV, g_sg.ixV, g_sg.atV };
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 5, none);
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 1, &g_sc2.outR, NULL);
 	D3D11_VIEWPORT vp = { 0, 0, (float)sw, (float)sh, 0, 1 };
 	ID3D11DeviceContext_RSSetViewports(g_gpu.ctx, 1, &vp);
 	ID3D11DeviceContext_PSSetShader(g_gpu.ctx, g_sc2.ps, NULL, 0);
 	ID3D11DeviceContext_PSSetConstantBuffers(g_gpu.ctx, 1, 1, &g_sc2.cb);
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &g_sc2.pV);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 5, srv);
 	ID3D11DeviceContext_Draw(g_gpu.ctx, 3, 0);
-	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 1, &none);
+	ID3D11DeviceContext_PSSetShaderResources(g_gpu.ctx, 0, 5, none);
 	ID3D11DeviceContext_OMSetRenderTargets(g_gpu.ctx, 0, NULL, NULL);
 	if (g_timing) {
 		double t2 = perf_now();
-		g_sc2.tUp += t1 - t0; g_sc2.tDraw += t2 - t1; g_sc2.nPic++;
+		g_sc2.tUp += tg - t0; g_sc2.tDraw += t2 - t1; g_sc2.nPic++;
 		static double tl;
 		if (!tl) tl = t2;
 		if (t2 - tl >= 5000) {
 			logf_("timing: scene 2x on the card: upload of the 1x picture %.3f ms, the doubling's set-up %.3f ms a picture (%d pictures, %dx%d)", g_sc2.tUp / g_sc2.nPic, g_sc2.tDraw / g_sc2.nPic, g_sc2.nPic, lw, lh);
+			char no[256]; int l = 0;
+			no[0] = 0;
+			for (int k = 1; k < SGW_N; k++) if (g_sg.n[k]) l += snprintf(no + l, sizeof no - l, "%s%s %ld", l ? ", " : "", kSgWhy[k], g_sg.n[k]);
+			logf_("timing: scene ground: %ld pictures built, not built: %s; %.3f ms a picture (worst %.2f; the frame's indices %.3f), %ld new tiles (most in a picture %ld), atlas %ld of %d slots, begun again %ld; pictures with a cell not drawn yet %ld, with one that has no HD tile %ld",
+				g_sg.n[0], l ? no : "none", g_sg.t / g_sc2.nPic, g_sg.tMax, g_sg.n[0] ? g_sg.tFr / g_sg.n[0] : 0, g_sg.tiles, g_sg.newMax, g_sg.usedMax, g_sg.tab.cap, g_sg.resets, g_sg.noRec, g_sg.noHd);
+			memset(g_sg.n, 0, sizeof g_sg.n); g_sg.tiles = g_sg.newMax = g_sg.usedMax = g_sg.resets = g_sg.noRec = g_sg.noHd = 0; g_sg.t = g_sg.tMax = g_sg.tFr = 0;
 			g_sc2.tUp = g_sc2.tDraw = 0; g_sc2.nPic = 0; tl = t2;
 		}
 	}
@@ -10011,12 +10173,24 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 	for (int y = 0; y < sh; y++) memcpy(g_sc2.tmp + (size_t)y * sw, (const BYTE *)m.pData + (size_t)y * m.RowPitch, (size_t)sw * 4);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_sc2.st, 0);
 	// bar (the first 48 1x rows), side panel (right of the field), field; the field pixels under HD art left out
-	long long n[3] = { 0, 0, 0 }, eq[3] = { 0, 0, 0 }, hd = 0; int ns = 0, worst = 0, mapW = g_bt.mapW;
+	long long n[3] = { 0, 0, 0 }, eq[3] = { 0, 0, 0 }, hd = 0, gq[5][4][2] = { 0 }; int ns = 0, ngs = 0, worst = 0, mapW = g_bt.mapW;
 	for (int Y = 0; Y < sh; Y++) for (int X = 0; X < sw; X++) {
 		int x = X >> 1, y = Y >> 1;
-		if (!g_sc2.mask[y * lw + x]) { hd++; continue; }
 		int k = y < 48 ? 0 : x >= mapW ? 1 : 2;
 		DWORD a = g_sc2.tmp[(size_t)Y * sw + X], b = g_sc2.ref[(size_t)Y * sw + X];
+		if (ground && k == 2) {   // what the card took it from against what today shows there, and what the lists have over the ground
+			int today = !g_sc2.mask[y * lw + x], card = (a >> 24) == 254, cv = g_sc2.cov[y * lw + x], same = ((a ^ b) & 0xffffff) == 0;
+			int over = cv & SGC_LIST ? 1 : cv & SGC_OUT ? 2 : cv & SGC_BEFORE ? 3 : cv & SGC_RING ? 4 : 0;
+			gq[over][today * 2 + card][same]++;
+			if (!over && (today != card || !same) && ngs < 8) {
+				int wx = x + g_sg.ox, wy = y + g_sg.oy, ck = wx >= 0 && wy >= 0 && wx < 2560 && wy < 2560 ? (wy >> 5) * 80 + (wx >> 5) : -1;
+				ngs++;
+				fprintf(g_scCk, "      scene ground sample: picture %d,%d cell %d,%d: today %s, card %s, card %06lx today %06lx; frame %d, tile %d, mixed %lu\n", X, Y, wx >> 5, wy >> 5, today ? "HD" : "1x", card ? "ground" : "1x",
+					a & 0xffffff, b & 0xffffff, g_sg.frame[(24 + y - 48) * g_sg.pitch + PANEL_X - mapW + x], ck >= 0 && g_sg.ci[ck] && g_sg.gen == g_bindGen ? g_sg.ci[ck][(wy & 31) * 32 + (wx & 31)] : -1, ck >= 0 ? g_sg.cv[ck] : 0);
+			}
+			if (card) continue;
+		}
+		if (!g_sc2.mask[y * lw + x]) { hd++; continue; }
 		n[k]++;
 		if (((a ^ b) & 0xffffff) == 0) { eq[k]++; continue; }
 		int d = max(max(abs((int)(a & 255) - (int)(b & 255)), abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255))), abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)));
@@ -10025,6 +10199,15 @@ static void sc2_gpu(const DWORD *src, int sw, int sh)
 	}
 	fprintf(g_scCk, "%8lu scene 2x (the 1x picture doubled on the card, %dx%d): bar %lld pixels, %lld equal; panel %lld, %lld equal; field %lld, %lld equal (%lld under HD art, not compared); largest difference %d\n",
 		GetTickCount(), sw, sh, n[0], eq[0], n[1], eq[1], n[2], eq[2], hd, worst);
+	if (!ground) { fprintf(g_scCk, "    scene ground: not built: %s\n", kSgWhy[why]); return; }
+	static const char *const kOver[5] = { "nothing over it", "a stamp of the list", "a stamp outside the draw calls", "a stamp of the list before", "a Modern ring" };
+	fprintf(g_scCk, "    scene ground: built, %d of %d slots\n", g_sg.tab.used, g_sg.tab.cap);
+	for (int o = 0; o < 5; o++) {
+		long long t = 0;
+		for (int q = 0; q < 4; q++) t += gq[o][q][0] + gq[o][q][1];
+		if (t) fprintf(g_scCk, "      %-30s card ground: today HD equal %lld, unequal %lld, today 1x equal %lld, unequal %lld; card 1x: today HD %lld, today 1x equal %lld, unequal %lld\n",
+			kOver[o], gq[o][3][1], gq[o][3][0], gq[o][1][1], gq[o][1][0], gq[o][2][0] + gq[o][2][1], gq[o][0][1], gq[o][0][0]);
+	}
 }
 // ---- [Debug] SceneCheck=3: step 2, the troops (a test build only; 4: the same with a deliberate fault) ----
 // Each battle draw call's stamps are recorded in order, with the kind stamp_sprite gave them (sc_rec); the list of the
@@ -10047,6 +10230,8 @@ static SRWLOCK g_scPubLock = SRWLOCK_INIT;
 // stamps drawn outside a draw call (the "Battle Paused" sign and the rest), published with the list.
 static const BYTE *g_scCellI[80 * 80], *g_scCellIP[80 * 80], *g_scCellIM[80 * 80];
 static const DWORD *g_scCellH[80 * 80], *g_scCellHP[80 * 80], *g_scCellHM[80 * 80];
+static DWORD g_scCellV[80 * 80], g_scCellVP[80 * 80];   // a season cell mixed for this place: its ver (g_gpCell), or 0
+static int g_scPubLeft, g_scPubTop;
 static BOOL g_scCellBlit;   // set around h_cell_32's stamp
 static DWORD g_scCellGen;
 static volatile LONG g_scCellOdd;   // cell blits off the cell grid
@@ -10156,7 +10341,11 @@ static void sc_rec(const BYTE *buf, const BYTE *idx, const DWORD *hd, const BYTE
 	if (g_scCellBlit) {
 		int wx = *(int *)0x004e657c * 32 + x - *(int *)0x004e6558, wy = *(int *)0x004e6580 * 32 + y - *(int *)0x004e6554;
 		if (wx < 0 || wy < 0 || wx >= 80 * 32 || wy >= 80 * 32 || wx % 32 || wy % 32) g_scCellOdd++;
-		else { g_scCellI[(wy / 32) * 80 + wx / 32] = idx; g_scCellH[(wy / 32) * 80 + wx / 32] = hd; }
+		else {
+			int k = (wy / 32) * 80 + wx / 32;
+			g_scCellI[k] = idx; g_scCellH[k] = hd;
+			g_scCellV[k] = hd && g_gpCell[wy / 32][wx / 32].mix == hd ? g_gpCell[wy / 32][wx / 32].ver : 0;
+		}
 	}
 	if (!g_scRecIn) {
 		if (kind == BT_TROOP) g_scRecOut++;
@@ -10233,7 +10422,8 @@ static void sc_rec_publish(void)
 	g_scStrayPubN[nx] = ps;
 	g_scPubN[nx] = g_scFinN; g_scPubView[nx] = g_scFinView; g_scPubCur = nx; g_scPubCalls = g_scFinCalls;
 	g_scPubOver = over; g_scPubGen = g_scFinGen;
-	memcpy(g_scCellIP, g_scCellI, sizeof g_scCellI); memcpy(g_scCellHP, g_scCellH, sizeof g_scCellH);
+	memcpy(g_scCellIP, g_scCellI, sizeof g_scCellI); memcpy(g_scCellHP, g_scCellH, sizeof g_scCellH); memcpy(g_scCellVP, g_scCellV, sizeof g_scCellV);
+	g_scPubLeft = *(int *)0x004e6558; g_scPubTop = *(int *)0x004e6554;
 	memcpy(g_scOutP, g_scOut, sizeof g_scOut); g_scOutNP = g_scOutN;
 	ReleaseSRWLockExclusive(&g_scPubLock);
 	if (g_timing) {   // the lists' sizes and the recording's cost
@@ -10260,6 +10450,69 @@ static int sc_strays(const sc_job *j, const sc_stray *base, int nBase, sc_stray 
 	int n = min((int)j->strayN, cap);
 	memcpy(out, base + j->strayAt, n * sizeof *out);
 	return n;
+}
+// Step 3 of Stage 2 (sc2_snap, the presenter's thread, no copy from the game can come in between): the published cell
+// record for the picture being built, or why there is none.
+static void sc2_ground_snap(int mapW, int lh)
+{
+	LONG view = g_snapView >= 0 ? g_snapView : g_primaryView;
+	g_sg.want = FALSE;
+	if (!tl_screen() || g_ownScroll) { g_sg.why = SGW_SCREEN; return; }   // (the battle result's scroll, the settings: not in the list)
+	if (g_bt.menu) { g_sg.why = SGW_MENU; return; }
+	if (!g_bt.btOn) { g_sg.why = SGW_NOHD; return; }
+	AcquireSRWLockShared(&g_scPubLock);
+	LONG pv = g_scPubView[g_scPubCur];
+	if (pv == view) { memcpy(g_sg.ci, g_scCellIP, sizeof g_sg.ci); memcpy(g_sg.ch, g_scCellHP, sizeof g_sg.ch); memcpy(g_sg.cv, g_scCellVP, sizeof g_sg.cv); }
+	g_sg.gen = g_scPubGen;
+	g_sg.ox = view % 256 * 32 + PANEL_X - mapW - g_scPubLeft; g_sg.oy = view / 256 * 32 - 24 - g_scPubTop;
+	ReleaseSRWLockShared(&g_scPubLock);
+	if (pv != view) { g_sg.why = pv < 0 ? SGW_NOLIST : SGW_VIEW; return; }
+	g_sg.frame = g_bt.frame; g_sg.pitch = g_bt.pitch; g_sg.mapW = mapW; g_sg.rows = lh - 48;
+	g_sg.want = TRUE;
+}
+// The check: which field pixels something in the published lists covers (SGC_*), so what is left is the ground alone.
+static void sc2_cover_job(const sc_job *j, int bit, int mapW, int lw, int lh)
+{
+	for (int r = 0; r < j->h; r++) {
+		int y = j->y + r + 24;   // (the frame's row 24 is the picture's row 48)
+		if (y < 48 || y >= lh) continue;
+		for (int c = 0; c < j->w; c++) {
+			int x = j->x + c - (PANEL_X - mapW);
+			if (x < 0 || x >= mapW) continue;
+			if (j->blit == 8) { if (bit == SGC_LIST) g_sc2.cov[y * lw + x] &= (BYTE)~bit; }   // (a cell drawn again: the ground is on top)
+			else if (j->idx[r * j->w + c]) g_sc2.cov[y * lw + x] |= (BYTE)bit;
+		}
+	}
+}
+static void sc2_cover(int mapW, int lw, int lh)
+{
+	static sc_stray st[SC_STRAY_ONE];
+	memset(g_sc2.cov, 0, (size_t)lw * lh);
+	AcquireSRWLockShared(&g_scPubLock);
+	AcquireSRWLockShared(&g_artLock);
+	if (g_scPubGen == g_bindGen) {
+		for (int p = 1; p >= 0; p--) {
+			int sl = g_scPubCur ^ p, bit = p ? SGC_BEFORE : SGC_LIST, k = 0;
+			if (g_scPubView[sl] != g_scPubView[g_scPubCur]) continue;
+			while (k < g_scPubN[sl] && g_scPub[sl][k].kind == BT_GROUND) k++;
+			for (; k < g_scPubN[sl]; k++) {
+				const sc_job *j = &g_scPub[sl][k];
+				sc2_cover_job(j, bit, mapW, lw, lh);
+				int n = sc_strays(j, g_scStrayPub[sl], g_scStrayPubN[sl], st, SC_STRAY_ONE);
+				for (int q = 0; q < n; q++) {
+					int x = j->x + st[q].c - (PANEL_X - mapW), y = j->y + st[q].r + 24;
+					if (x >= 0 && x < mapW && y >= 48 && y < lh) g_sc2.cov[y * lw + x] |= (BYTE)bit;
+				}
+			}
+		}
+		for (LONG q = max(0, g_scOutNP - SC_OUT); q < g_scOutNP; q++) if (g_scOutP[q % SC_OUT].kind != BT_GROUND) sc2_cover_job(&g_scOutP[q % SC_OUT], SGC_OUT, mapW, lw, lh);
+	}
+	ReleaseSRWLockShared(&g_artLock);
+	for (int p = 0; p < 2; p++) for (int k = 0; k < g_scMkNP[p]; k++) {
+		int x = g_scMkP[p][k].fx - g_off - (PANEL_X - mapW), y = g_scMkP[p][k].fy + 24;
+		if (x >= 0 && x < mapW && y >= 48 && y < lh) g_sc2.cov[y * lw + x] |= SGC_RING;
+	}
+	ReleaseSRWLockShared(&g_scPubLock);
 }
 enum { STC_GROUND, STC_FIGURE, STC_FULL, STC_KEPT, STC_PART, STC_HALO, STC_OTHER, STC_1X, STC_N };
 static const char *const kStcName[STC_N] = { "ground", "troop figure", "shadow, darkened", "shadow, darkened before", "partly shadow", "winter halo", "other stamp", "stamp with no HD art" };
@@ -12969,6 +13222,7 @@ static void place_window(void)
 	if (!g_hwnd) return;
 	MONITORINFO mi = { sizeof mi };
 	GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+	remote_size(&mi.rcMonitor);
 	if (g_fullscreen) {
 		SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE | WS_SYSMENU);
 		SetWindowPos(g_hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
@@ -18137,6 +18391,7 @@ static void install_wide(void)
 	HMONITOR mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
 	MONITORINFO mi = { sizeof mi };
 	if (!GetMonitorInfoA(mon, &mi)) return;
+	remote_size(&mi.rcMonitor);
 	int mw = mi.rcMonitor.right - mi.rcMonitor.left, mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
 	int w = (GAME_H * mw / max(1, mh)) & ~15; // whole 16-pixel blocks: one start-up effect copies 16x16 tiles
 	w = max(GAME_W, min(MAX_W - GUARD, w));
