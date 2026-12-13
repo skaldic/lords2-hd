@@ -117,6 +117,9 @@ static void t_reset(void)
 #include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_mods.c"           /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_smallfixes.c"
+#include "t_record.c"         /* (after t_hooks.c and t_settings.c: their helpers; last: its install tests
+                               *  fragment the 32-bit test process further, and the mods tests need big blocks) */
+#include "t_captains.c"       /* (after t_record.c: its made-up armies) */
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {

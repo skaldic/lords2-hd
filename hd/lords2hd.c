@@ -223,6 +223,13 @@ static BOOL cycle_key(int dir);
 static int army_cell(int id);
 static int cycle_button_at(int x, int y);
 static BOOL army_panel_at(int x, int y);
+// army captains ([Game] Captains; captains.h the rules, captain_panel.h the screen)
+static volatile int g_capUi;            // the army whose captain's panel is up, or 0: the game waits, its input is the panel's
+static BOOL cap_gate(void);             // captains are on, in a single player campaign
+static BOOL cap_ui_click(int x, int y); // a left click on the captain's name on the army scroll or the army's window
+static void cap_window_draw(void);      // his portrait and name in the army's own window
+static BOOL cap_ui_key(UINT msg, WPARAM wp);
+static void cap_ui_close(void);
 static BOOL army_click_off_field(int x, int y);
 static int g_apStyle, g_apSig;
 static void cycle_buttons_draw(int sx, int sw);
@@ -5620,7 +5627,7 @@ static void text_stamp(const BYTE *src, int w, int h, int x, int y, int colour, 
 // shown. So once a frame shows one intact, its finished HD pixels are kept and laid over every frame
 // after, above everything: on = up, gen = what it shows (a new gen is caught again).
 typedef struct { volatile LONG on, gen, mapPal; int x, y, w, h; const BYTE *snap, *under; DWORD *cache; int cacheW, cacheH; LONG cached; } SCROLL_OVL;
-static SCROLL_OVL g_ovl[2]; // 0 the army scroll, 1 the settings scroll
+static SCROLL_OVL g_ovl[3]; // 0 the army scroll, 1 the settings scroll, 2 the captain's panel
 // The settings scroll on a screen with its own palette (the main menu): its art and lettering are the
 // county map's, so its pixels are made here in the map's colours (Base01.256): the HD sprite pixels
 // (made in those colours already), the sharp letters' layer, and else the game's pixel doubled.
@@ -5675,15 +5682,15 @@ static BOOL ovl_build_mappal(SCROLL_OVL *s, int sx, int sw, int c0)
 }
 // In two steps: caught (scroll_overlays_catch) before the zoomed-out county map takes the map's field
 // (cz_field), which would hide the army scroll there, and laid on (scroll_overlays_lay) over it.
-static BOOL g_ovlShow[2];
-static int g_ovlCol[2];
+static BOOL g_ovlShow[3];
+static int g_ovlCol[3];
 static void scroll_overlays_catch(int sx, int sw)
 {
 	BOOL *show = g_ovlShow;
 	int *col = g_ovlCol;
-	show[0] = show[1] = FALSE;
-	col[0] = col[1] = 0;
-	for (int i = 0; i < 2; i++) { // first catch each from the frame as the game made it...
+	show[0] = show[1] = show[2] = FALSE;
+	col[0] = col[1] = col[2] = 0;
+	for (int i = 0; i < 3; i++) { // first catch each from the frame as the game made it...
 		SCROLL_OVL *s = &g_ovl[i];
 		if (!s->on || !s->snap) continue;
 		int c0 = s->x + g_off - sx;
@@ -5713,7 +5720,7 @@ static void scroll_overlays_lay(int sw)
 {
 	const BOOL *show = g_ovlShow;
 	const int *col = g_ovlCol;
-	for (int i = 0; i < 2; i++) { // ... then lay them on, the settings scroll last: only the scroll's own
+	for (int i = 0; i < 3; i++) { // ... then lay them on, the settings scroll last: only the scroll's own
 		SCROLL_OVL *s = &g_ovl[i];   // pixels (where it differs from what it covers), so the live map
 		if (!show[i]) continue;      // shows through its ragged edges instead of a frozen strip of it
 		for (int r = 0; r < s->h; r++) {
@@ -11003,6 +11010,7 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1);
 static void window_shift(int screen, int sx, int sw, const cz_buf *cz)
 {
 	InterlockedExchange(&g_winShift, 0);
+	if (g_capUi) return;   // the captain's panel is drawn over the whole window, in its own place
 	BOOL linger = screen == 0 && g_winLeftT && GetTickCount() - g_winLeftT < 500;
 	if (screen == 0 && g_winLeftT && !linger) { g_winLeftT = 0; g_snapW = 0; g_winLockS = 0; }
 	if (!g_snapW || g_snapW != sw || (!window_screen(screen) && !linger)) return;
@@ -12457,6 +12465,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 	}
 	if (n == 4) {
+		if (cap_ui_key(WM_KEYDOWN, wp)) return 0;   // (as window_proc)
 		if (esc_before_menu(hwnd, WM_KEYDOWN, wp, 0)) return 0;   // (as window_proc)
 		if (menu_key((int)wp)) return 0;
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
@@ -12471,6 +12480,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return CallWindowProcA(g_gameProc, hwnd, WM_KEYUP, wp, 0xC0000001);
 	}
 	if (n == 28) {   // a typed character (the game reads H and V so)
+		if (g_capUi) return 0;
 		if (bc_char(wp)) return 0;
 		return CallWindowProcA(g_gameProc, hwnd, WM_CHAR, wp, 1);
 	}
@@ -12501,6 +12511,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n == 2) g_lbDown = TRUE; else if (n == 3) { g_lbDown = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // (a tilted field's box ends)
 	if (n == 6 && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; }
 	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(-1, -1, fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
+	if (g_capUi) { if (n == 5) { cap_ui_close(); g_menuEatRUp = TRUE; } return 0; }   // the captain's panel
 	if (n == 2 || n == 3) {   // the army bar's cards (the driver aims at the picture as a player does)
 		int px, py, pw;
 		if (!ab_game_p(fx, fy, &px, &py, &pw)) px = py = -1, pw = 0;
@@ -12514,6 +12525,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (n == 2 && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (n == 3 && btnDown) { btnDown = FALSE; return 0; }
 		if (alerts_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
+		if (n == 2 && cap_ui_click(fx, fy)) return 0;
 		if (army_panel_at(fx, fy)) return 0; // nor its moves: the map would point the army there
 		if (n == 2) army_click_off_field(fx, fy);   // (as window_proc)
 		if (qty_mouse(mouse[n], fx, fy)) return 0;   // (as window_proc)
@@ -13288,6 +13300,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) return 0; // only the driver's mouse
 	}
 	if (esc_before_menu(hwnd, msg, wp, lp)) return 0;   // Escape during the intro: skips it, not quitting the game
+	// The captain's panel: while up, keys are its own (Escape and F10 close it)
+	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_CHAR || msg == WM_KEYUP) && cap_ui_key(msg, wp)) return 0;
 	// The settings panel: F10 opens it; while open, keys and the mouse are its own.
 	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && menu_key((int)wp)) return 0;
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
@@ -13316,6 +13330,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && alerts_key(msg, wp)) return 0;   // campaign alerts: G, H, Esc over the history
 	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && co_key(msg, wp)) return 0;   // the county views' O, L and Esc
 	if (msg == WM_RBUTTONUP && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; } // the release of the right-click that closed it
+	if (g_capUi && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {   // the captain's panel: a right-click closes it
+		if (msg == WM_RBUTTONDOWN) { cap_ui_close(); g_menuEatRUp = TRUE; }
+		return 0;
+	}
 	if (g_menuOpen) {
 		if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR) return 0;
 		if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {
@@ -13354,6 +13372,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (msg == WM_LBUTTONDOWN && btn) { cycle_key(btn); btnDown = TRUE; InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return 0; }
 		if (msg == WM_LBUTTONUP && btnDown) { btnDown = FALSE; return 0; }
 		if (alerts_mouse(msg, x, y)) return 0;   // campaign alerts: a letter's "go there", the banner, the history
+		if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && cap_ui_click(x, y)) return 0;
 		if (army_panel_at(x, y)) return 0; // nor its moves: the map would point the army there
 		if (msg == WM_LBUTTONDOWN) army_click_off_field(x, y);   // the menu bar or side panel: the army is let go first
 		if (qty_mouse(msg, x, y)) return 0;   // a click on a quantity field selects it (one elsewhere drops it)
@@ -13406,7 +13425,7 @@ static BOOL g_wasdOn = TRUE;
 // In a Modern battle ([Game] BattleControls=Modern) the letters don't scroll (they are kept for orders) and the
 // arrow keys always do.
 static BOOL bc_modern(void);
-static BOOL wasd_screen(void) { BYTE s = *(BYTE *)0x004eac50; return (g_wasdOn || g_arrowsOn || bc_modern()) && !g_menuOpen && *(int *)0x0052af94 == 3 && (s == 0 || s == 41); }
+static BOOL wasd_screen(void) { BYTE s = *(BYTE *)0x004eac50; return (g_wasdOn || g_arrowsOn || bc_modern()) && !g_menuOpen && !g_capUi && *(int *)0x0052af94 == 3 && (s == 0 || s == 41); }
 // The letters ([Display] WASD) and the arrow keys ([Display] ArrowKeys; the game itself uses left and
 // right only to move the cursor in a text field, up and down not at all, and neither screen here has one).
 static int wasd_letter(WPARAM vk) { return !g_wasdOn || bc_modern() ? 0 : vk == 'A' ? 1 : vk == 'D' ? 2 : vk == 'W' ? 4 : vk == 'S' ? 8 : 0; }
@@ -13961,6 +13980,7 @@ static void rep_draw(int army, int stage)
 static void __cdecl h_army_info(void)
 {
 	o_army_info();
+	cap_window_draw();   // ([Game] Captains: yours only; the reports below are about the others')
 	int army = *(int *)0x0052afbc, stage;
 	rep_scan();   // (one that came in since the last look)
 	if ((stage = rep_stage(army)) < 0) return;
@@ -14225,7 +14245,8 @@ static LRESULT alerts_remote(WPARAM wp, LPARAM lp)
 // foot of the army panel (army_panel_keep) when one of the player's armies is selected: clicking
 // them does what , and . do. Drawn into the 2x picture; their clicks never reach the game.
 #define AP_W (8 * 16)
-#define AP_H (16 * 16)
+#define AP_H (cap_gate() ? 17 * 16 : 16 * 16) // (more for the captain's name, captains on)
+#define AP_H_MAX (17 * 16)
 #define AP_X (0x1dc - AP_W)
 #define AP_Y (GAME_H - 8 - AP_H) // on the map's bottom edge: the rows under it are not the map's
 static int panel_army(void);
@@ -14235,7 +14256,7 @@ static int player_armies(void);
 static const RECT kCycleBtn[2] = { { 483, 164, 495, 179 }, { 623, 164, 635, 179 } };
 static BOOL cycle_btn_rect(int b, RECT *r)
 {
-	if (!g_cycleOn || g_menuOpen || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(int *)0x0057cb18 == 2) return FALSE;
+	if (!g_cycleOn || g_menuOpen || g_capUi || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(int *)0x0057cb18 == 2) return FALSE;
 	BYTE s = *(BYTE *)0x004eac50;
 	if (s == 16) {
 		if (!panel_army() || player_armies() < 2) return FALSE; // one army: nothing to go to
@@ -14354,7 +14375,7 @@ static BOOL WINAPI h_GetCursorPos(POINT *p)
 		return TRUE;
 	}
 	if (!o_GetCursorPos(p)) return FALSE;
-	if (g_menuOpen) { p->x = GAME_W / 3; p->y = GAME_H / 2; return TRUE; } // the map must not scroll under the panel
+	if (g_menuOpen || g_capUi) { p->x = GAME_W / 3; p->y = GAME_H / 2; return TRUE; } // the map must not scroll under the panel
 	if (g_hwnd) {
 		ScreenToClient(g_hwnd, p);
 		RECT v;
@@ -14530,7 +14551,7 @@ done:
 static HCURSOR WINAPI h_SetCursor(HCURSOR cur)
 {
 	if (!cur) return o_SetCursor(cur);
-	if (g_apOver && *(HCURSOR *)0x004ea834) cur = *(HCURSOR *)0x004ea834; // the plain arrow over the army scroll
+	if ((g_apOver || g_capUi) && *(HCURSOR *)0x004ea834) cur = *(HCURSOR *)0x004ea834; // the plain arrow over the army scroll
 	RECT v;
 	view_rect(&v);
 	int viewH = v.bottom - v.top;
@@ -14892,6 +14913,12 @@ static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, voi
 	*(void **)orig = t;
 	return TRUE;
 }
+
+static void (__cdecl *o_sf_battle_end)(int);   // (the screen fixes' and the load fix's hooks, below: the army events
+typedef int (__cdecl *save_read_t)(const char *);   // go through them)
+static save_read_t o_save_read;
+#include "captains.h"        // [Game] Captains: army captains
+#include "battle_record.h"   // the army events' hooks (rec_install); [Debug] BattleRecord
 
 // ---------------------------------------------------------------------------------------------
 // The wider county map. FUN_004050c0 redraws the whole map (terrain FUN_0040526e, then the layers
@@ -15338,6 +15365,7 @@ static void __cdecl h_yesno_open(int text, int x, int y, int answer)
 		}
 		return;
 	}
+	if (g_evOn && (text == 9 || text == 11 || text == 12)) g_recQuestion = g_capQuestion = text;   // (auto-calc, surrender, retreat)
 	g_yesnoWide = FALSE;
 	if (g_off && x == 160 && county_map_on() && (battle_zoom_on() || *(int *)0x0057c8fc != 2)) {
 		int centre = battle_zoom_on() ? PANEL_X - battle_map_w() / 2 : (PANEL_X - g_extra) / 2;
@@ -15676,7 +15704,7 @@ static const char *game_str(int table, int idx)
 	while (*p && *p < 0x20) p++;
 	return (const char *)p;
 }
-static BYTE g_apSnap[AP_W * AP_H], g_apUnder[AP_W * AP_H];
+static BYTE g_apSnap[AP_W * AP_H_MAX], g_apUnder[AP_W * AP_H_MAX];
 static int g_apSig; // what is drawn (2 = draw again)
 static BOOL g_apDrawn;
 static BOOL ap_region(int save) // 0 compare, 1 save, 2 keep what is under, 3 put it back
@@ -15723,8 +15751,19 @@ static void army_panel_draw(int id)
 		if (width(name, big) > AP_W - 12) nf = small;
 	}
 	ctext(name, AP_X + 2, AP_Y + 18, AP_W - 4, nf, 0x3f);
+	int row = 0;
+	if (cap_gate()) {   // the captain's name, in red on two lines (most are too wide for one): a click opens the panel
+		captain_t c;
+		char who[40], *of;
+		row = 20;
+		if (cap_read(id, &c)) {
+			cap_name(c.name, who, sizeof who);
+			if ((of = strstr(who, " of ")) != NULL) { *of = 0; ctext(of + 1, AP_X + 2, AP_Y + 46, AP_W - 4, small, 0xf9); }
+			ctext(who, AP_X + 2, AP_Y + 34, AP_W - 4, small, 0xf9);
+		}
+	}
 	for (int t = 0; t < 7; t++) { // a row a kind, mercenaries with their kind
-		int n = *(const short *)(o + 0x16c + t * 2) + (o[0x195] == t ? o[0x196] : 0), y = AP_Y + 40 + t * 24;
+		int n = *(const short *)(o + 0x16c + t * 2) + (o[0x195] == t ? o[0x196] : 0), y = AP_Y + 40 + row + t * (row ? 23 : 24);
 		icon(sheet, 0x2f + t, AP_X + AP_W / 2 - 30, y);
 		num(n, ' ', "", AP_X + AP_W / 2 + 2, y + 4, small, 0x3f);
 	}
@@ -15741,7 +15780,7 @@ static void __cdecl h_redraw_map(void);
 // every frame, so the panel is drawn again whenever its pixels are not what it left there.
 static void army_panel_keep(void)
 {
-	if (g_menuOpen) return; // the settings scroll is over everything (menu_scroll_keep)
+	if (g_menuOpen || g_capUi) return; // the settings scroll or the captain's panel is over everything
 	int id = g_back ? panel_army() : 0;
 	if (!id) {
 		if (g_apDrawn) { // gone: what it covered back (the game draws the map on over it)
@@ -15756,6 +15795,8 @@ static void army_panel_keep(void)
 	const BYTE *o = (const BYTE *)0x0052f0b0 + id * 0x1a4;
 	int sig = id * 131 + *(const int *)(o + 0x168) * 7 + o[0x196] * 3 + o[0x195];
 	for (int t = 0; t < 7; t++) sig = sig * 31 + *(const short *)(o + 0x16c + t * 2);
+	captain_t cap;
+	if (cap_gate() && cap_read(id, &cap)) sig = sig * 31 + cap.name + 1;
 	sig |= 1;
 	BOOL same = g_apDrawn && ap_region(0);
 	if (sig == g_apSig && same) return;
@@ -16036,6 +16077,8 @@ static void menu_scroll_keep(void)
 	InterlockedExchange(&g_ovl[1].on, 1);
 	dirty(g_msX, g_msY, g_msX + MS_W - 1, g_msY + MS_H - 1);
 }
+
+#include "captain_panel.h"
 
 // The county map's zoom (DAT_0057cb18): 0 and 1 scroll. The kingdom overview (2) is one fixed
 // picture of the kingdom - the game places it at column 14 and turns scrolling off - widened with
@@ -17541,7 +17584,7 @@ static void ms_stamp(const BYTE *fb, int pitch, int ox, int oy, int bx, int by, 
 			int fu = f;   // the frame this pixel shows
 			if (use && v != g_msIdx[s][f][dy * 2 + dx] && fo >= 0 && v == g_msIdx[s][fo][dy * 2 + dx]) { fu = fo; stale = TRUE; }
 			BOOL hidden = FALSE; // under the patch's scrolls (settings, army): those stay as drawn
-			for (int o = 0; o < 2 && !hidden; o++) {
+			for (int o = 0; o < 3 && !hidden; o++) {
 				const SCROLL_OVL *sc = &g_ovl[o];
 				hidden = sc->on && ox + x >= sc->x && ox + x < sc->x + sc->w && oy + y >= sc->y && oy + y < sc->y + sc->h;
 			}
@@ -17669,7 +17712,7 @@ static void minimap_dots_paint(void)
 		{ int c = x / 2, r = y / 2; BYTE u = c < cw && r < ch ? cells[(r * cw + c) * stride + 5] : 0; if (u >= 1 && u <= 0x50) dot = TRUE; }
 		if (dot) continue;
 		BOOL hidden = FALSE; // under the patch's scrolls (settings, army): those must stay as drawn
-		for (int k = 0; k < 2 && !hidden; k++) {
+		for (int k = 0; k < 3 && !hidden; k++) {
 			const SCROLL_OVL *s = &g_ovl[k];
 			hidden = s->on && ox + x >= s->x && ox + x < s->x + s->w && oy + y >= s->y && oy + y < s->y + s->h;
 		}
@@ -17715,6 +17758,7 @@ static void __cdecl h_show_frame(int force)
 {
 	if (!*(void **)0x004eabd0) return;
 	stream_hold_tick();
+	captain_panel_keep();   // (first: closing, it puts back what the army scroll then draws on)
 	army_panel_keep();
 	menu_pending_tick();
 	menu_scroll_keep();
@@ -18133,7 +18177,8 @@ static int __cdecl h_logic_steps(void)
 	// pause table 0x4e31b0 is 0): the armies fight on behind the question. No steps while it is up.
 	// Not in a multiplayer game (DAT_00553030): there a player who stops stepping stalls everyone.
 	if (*(BYTE *)0x004eac50 == 0x1e && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) return bspeed_steps(0);
-	if (alerts_hold_steps()) return bspeed_steps(0);   // [Game] AlertPause: an important alert waits to be read (single player)
+	if (alerts_hold_steps() || g_capUi) return bspeed_steps(0);   // (and while a captain's panel is up)
+	// [Game] AlertPause: an important alert waits to be read (single player)
 	mp_order_frame();   // Modern's multiplayer orders: at most one a frame
 	int n = bspeed_steps(o_logic_steps());   // the battle speed keys: half, 2 or 3 times the game's steps
 	if (g_battleSpeed > 1 && n > 0 && *(int *)0x0057c8fc == 2 && !*(int *)0x00553030) n *= g_battleSpeed;   // [Debug] BattleSpeed (tests)
@@ -21641,7 +21686,7 @@ static void bc_ring(BOOL bt, const BYTE *fb, int pitch, int bx, int by, double c
 		}
 		if (!any) continue;
 		BOOL hidden = FALSE;   // under the patch's scrolls (settings, army): those stay as drawn
-		for (int k = 0; k < 2 && !hidden; k++) {
+		for (int k = 0; k < 3 && !hidden; k++) {
 			const SCROLL_OVL *s = &g_ovl[k];
 			hidden = s->on && x >= s->x && x < s->x + s->w && y >= s->y && y < s->y + s->h;
 		}
@@ -25853,17 +25898,17 @@ static int __cdecl h_wheat_scale(int county, int grain)
 // last game's map. Built again after every load that worked. Multiplayer games load too (the host's network save,
 // FUN_00443143; the turn rollbacks of FUN_0049b973), so there the host decides (RU_LOADMAP).
 static BOOL g_fixLoadMap = TRUE;   // [Game] LoadFix
-typedef int (__cdecl *save_read_t)(const char *);
-static save_read_t o_save_read;
 static void (*g_buildCostMap)(void) = (void (*)(void))0x0046ff43;   // (a test's own in the tests)
 static int g_loadMapBuilt;   // loads after which the map was built (the log's)
 static int __cdecl h_save_read(const char *name)
 {
+	ev_load_in();
 	int r = o_save_read(name);
 	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
 		g_buildCostMap();
 		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
 	}
+	ev_load_out(r);
 	return r;
 }
 
@@ -27725,7 +27770,6 @@ static void (__cdecl *g_sfPlay)(const char *, int, int) = (void (__cdecl *)(cons
 static void (__cdecl *g_sfMsgClose)(void) = (void (__cdecl *)(void))0x00476768;
 static int (__cdecl *g_sfPercent)(int, int) = (int (__cdecl *)(int, int))0x00404dc1;
 static void (__cdecl *g_sfMusic)(void) = (void (__cdecl *)(void))0x00499aca;
-static void (__cdecl *o_sf_battle_end)(int);
 static void (__cdecl *o_sf_edit_put)(BYTE);
 static void (__cdecl *o_sf_garrison_box)(void);
 static void (__cdecl *o_sf_castle_block)(int, int, int, int);
@@ -27741,7 +27785,9 @@ static void __cdecl h_sf_battle_end(int resumed)
 			g_sfPlay("Ff_win.wav", 0, 0);
 		}
 	}
+	ev_result_in((unsigned long)(DWORD_PTR)__builtin_return_address(0), resumed);
 	o_sf_battle_end(resumed);
+	ev_result_out();
 }
 
 // B79: the field as FUN_00402009 began it
@@ -28339,6 +28385,7 @@ static void install(void)
 	g_clNoWide = !o_redraw_map;   // county looks reset and pick per map redraw, in h_redraw_map
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
+	rec_install(); // [Game] Captains or [Debug] BattleRecord only (battle_record.h)
 	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
 	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
 	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
