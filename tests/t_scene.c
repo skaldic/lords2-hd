@@ -380,6 +380,98 @@ TEST(scene_marks_too_many_say_so)
 	sc_ov_none(1);
 }
 
+/* A letter with no room holds the scene off until the game draws its own cell again, whatever letters stay elsewhere. */
+TEST(scene_a_letter_with_no_room_is_forgiven_when_its_cell_is_drawn_again)
+{
+	static DWORD cellN[80 * 80];
+	DWORD call = g_scCallNo;
+	memset(cellN, 0, sizeof cellN);
+	g_scCallNo = 7;
+	sc_ov_none(0);
+	CHECK(sc_ov_new(0, 100, 100, 20, 10, 0, 0) != NULL);                       // a help line that stays (world cells 3,3)
+	CHECK(sc_ov_new(0, 200, 100, 300, 300, 0, 0) == NULL);
+	g_scOv[0].nLost = 0;
+	for (int i = 0; i < SC_LOST + 3; i++) CHECK(sc_ov_new(0, 320, 40, 32, SC_OVPX, 0, 0) == NULL);   // (more than are kept apart)
+	CHECK_EQ(g_scOv[0].nLost, SC_LOST); CHECK(g_scOv[0].over);
+	for (int i = 0; i < SC_LOST; i++) g_scOv[0].lost[i].h = 20;               // cell 10,1
+	cellN[3 * 80 + 4] = 8;
+	sc_ov_prune(&g_scOv[0], cellN, 0, 0);
+	CHECK(g_scOv[0].over); CHECK_EQ(g_scOv[0].n, 1);                           // another cell drawn: still lost
+	cellN[1 * 80 + 10] = 8;
+	sc_ov_prune(&g_scOv[0], cellN, 0, 0);
+	CHECK(!g_scOv[0].over); CHECK_EQ(g_scOv[0].nLost, 0); CHECK_EQ(g_scOv[0].n, 1);   // its own: known again, the help line kept
+	sc_ov_none(0); g_scCallNo = call;
+}
+
+/* Two draw calls in one list: dropping what the second hides gives the card the very same lists for each cell. */
+TEST(scene_joined_draw_calls_lose_only_what_is_hidden)
+{
+	enum { N = 6, A = 900, B = 500 };
+	static sc_job a[A + B], full[A + B];
+	static BYTE px[64 * 64]; static DWORD hd[4 * 64 * 64];
+	static sg_job wantJ[SG_ENT]; static DWORD wantB[80 * 80];
+	srand(11);
+	int dropped = 0;
+	for (int round = 0; round < 40; round++) {
+		int dx = (rand() % 5) * 32 + 7, dy = (rand() % 5) * 32 + 3;
+		for (int i = 0; i < A + B; i++) {
+			BOOL cell = rand() % 3 == 0;
+			full[i] = t_sg_job(px, hd, cell ? 32 : 1 + rand() % 64, cell ? 32 : 1 + rand() % 64, cell ? BT_GROUND : rand() % 3, cell ? 8 : 0);
+			full[i].x = (cell ? rand() % N * 32 : rand() % (N * 32 + 60) - 60) - dx; full[i].y = (cell ? rand() % N * 32 : rand() % (N * 32 + 60) - 60) - dy;
+			full[i].strayAt = i;   // (to tell them apart)
+		}
+		memcpy(a, full, sizeof a);
+		int n = sc_fin_drop(a, A, full + A, B, dx, dy);
+		dropped += A - n;
+		memcpy(a + n, full + A, B * sizeof *a);
+		for (int t = 0; t < 2; t++) {
+			const sc_job *l = t ? a : full; int m = t ? n + B : A + B;
+			sg_bin_begin(&t_sgB, &t_sgS, 0, 0, N - 1, N - 1);
+			for (int i = m - 1; i >= 0; i--) REQUIRE(sg_bin_add(&t_sgB, &t_sgS, &l[i], l[i].x + dx, l[i].y + dy));
+			REQUIRE(sg_bin_end(&t_sgB, &t_sgS));
+			if (!t) { memcpy(wantB, t_sgB.bin, sizeof wantB); for (int e = 0; e < t_sgB.nEnt; e++) wantJ[e] = t_sgB.job[t_sgB.ent[e]]; continue; }
+			CHECK(memcmp(wantB, t_sgB.bin, sizeof wantB) == 0);
+			int bad = 0;
+			for (int e = 0; e < t_sgB.nEnt; e++) { const sg_job *p = &wantJ[e], *q = &t_sgB.job[t_sgB.ent[e]]; bad += p->x != q->x || p->y != q->y || p->w != q->w || p->h != q->h || p->kind != q->kind || p->clear != q->clear; }
+			CHECK_EQ(bad, 0);
+		}
+	}
+	CHECK(dropped > 40 * A / 2);
+}
+
+/* The rows under the army bar when the card zooms: the same as the whole picture lit and zoomed by the processor. */
+TEST(zoomed_rows_under_the_bar_match_the_whole_picture_zoomed)
+{
+	enum { W = 160, H = 130, TOP = 24, FW = 120, FH = H - TOP };
+	static DWORD src[W * H], lit[W * H], want[W * H], got[W * H], map[BL_N * BL_N];
+	static int xi[FW], yi[FH]; static BYTE xw[FW], yw[FH];
+	srand(6);
+	for (int i = 0; i < W * H; i++) src[i] = rand() * 977u & 0xffffff;
+	for (int i = 0; i < BL_N * BL_N; i++) map[i] = rand() * 1301u & 0xffffff;
+	for (int x = 0; x < FW; x++) { float f = 13.3f + (x + 0.5f) / 1.5f - 0.5f; xi[x] = (int)f; xw[x] = (BYTE)((f - xi[x]) * 256); }
+	for (int y = 0; y < FH; y++) { float f = 30.1f + (y + 0.5f) / 1.4f - 0.5f; yi[y] = min(FH - 1, (int)f); yw[y] = (BYTE)((f - (int)f) * 256); }
+	const DWORD *keepMap = g_blg.map; BOOL lean = g_scLean;
+	g_scLean = FALSE;
+	SetRectEmpty(&g_blMenu);
+	for (int light = 0; light < 2; light++) {
+		memcpy(lit, src, sizeof lit); memset(want, 0, sizeof want); memset(got, 0, sizeof got);
+		g_bla.map = map; g_bla.px = lit; g_bla.w = W; g_bla.s = 2; g_bla.top = TOP; g_bla.rows = H; g_bla.cols = FW;
+		g_bla.tdx = g_bla.tdy = BL_R / 64.0f; g_bla.tx0 = 40.3f; g_bla.ty0 = 55.7f;
+		if (light) for (int b = 0; b * BT_BAND < H - TOP; b++) bl_rows_job(b, 0);
+		g_wz = (wz_job){ lit, want, W, H, TOP, FW, FH, xi, yi, xw, yw };
+		memcpy(want, src, (size_t)W * TOP * 4);
+		for (int b = 0; b * BT_BAND < H; b++) wz_rows_job(b, 0);
+		g_wz.src = src; g_wz.out = got; g_wzCard = TRUE; g_blg.map = light ? map : NULL;
+		wz_need_rows(got, 10, 60); wz_need_rows(got, 97, H + 20);
+		int bad = 0, over = 0;
+		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { BOOL in = (y >= 10 && y < 60) || y >= 97; if (in) bad += got[y * W + x] != want[y * W + x]; else over += got[y * W + x] != 0; }
+		CHECK_EQ(bad, 0); CHECK_EQ(over, 0);
+		g_wzCard = FALSE;
+		memset(got, 0, sizeof got); wz_need_rows(got, 0, H); CHECK_EQ(got[H / 2 * W], 0);   // (not the card's zoom: nothing made)
+	}
+	g_blg.map = keepMap; g_scLean = lean;
+}
+
 TEST(scene_marks_go_over_the_stamps_they_were_drawn_after)
 {
 	static const BYTE px[64] = { 1 }; static const DWORD hd[256] = { 0 };
