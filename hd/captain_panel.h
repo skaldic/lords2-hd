@@ -377,7 +377,7 @@ static BOOL cap_row_at(int x, int y)
 #define CW_ART 18
 #define CW_W 56
 #define CW_H 72
-#define CW_X (8 + 0x1c * 16 - CW_W - 16)
+#define CW_X (8 + 0x1c * 16 - CW_W - 28)
 #define CW_Y (*(int *)0x00553d2c * 16 + 0x30)
 
 static int cap_window_captain(void)   // the army the window is about, if it is yours and has a captain (0: not)
@@ -395,14 +395,14 @@ static int cap_window_army(void)   // the same while the window is on screen
 }
 static BOOL cap_window_at(int x, int y)   // the portrait and the name under it
 {
-	return cap_window_army() && x >= CW_X - 4 && x < CW_X + CW_W + 4 && y >= CW_Y - 4 && y < CW_Y + CW_H + 28;
+	return cap_window_army() && x >= CW_X - 14 && x < CW_X + CW_W + 14 && y >= CW_Y - 4 && y < CW_Y + CW_H + 32;
 }
 static void cap_window_draw(void)   // (h_army_info, after the game's own window)
 {
 	typedef void (__cdecl *text_t)(const char *, int, int, void *, int);
 	text_t text = (text_t)0x00402637;
 	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
-	void *small = (void *)0x005c9a90;
+	void *body = (void *)0x005af8f0, *small = (void *)0x005c9a90;
 	captain_t c;
 	int id = cap_window_captain();
 	if (!id || !g_back || !cap_read(id, &c)) return;
@@ -417,8 +417,11 @@ static void cap_window_draw(void)   // (h_army_info, after the game's own window
 	if ((of = strstr(who, " of ")) != NULL) { *of = 0; line[1] = of + 1; }
 	for (int i = 0; i < 2; i++) {   // centred under the portrait, kept inside the window's edge
 		if (!*line[i]) continue;
-		int w = width(line[i], small), x = CW_X + CW_W / 2 - w / 2;
-		text(line[i], min(x, 8 + 0x1c * 16 - 10 - w), CW_Y + CW_H + 4 + i * 12, small, 0xf9);
+		int w = width(line[i], small), x = min(CW_X + CW_W / 2 - w / 2, 8 + 0x1c * 16 - 10 - w);
+		// With Army Foraging the window has a third line from x 104 on the second name line's height: a long one (a
+		// diseased army's) would run into it, and then only the first name is written.
+		if (i && *(int *)0x0053f260 == 1 && x < 104 + width(game_str(0x1f, 0x1b + cap_army(id)[0x155]), body) + 6) continue;
+		text(line[i], x, CW_Y + CW_H + 5 + i * 13, small, 0xf9);
 	}
 }
 
