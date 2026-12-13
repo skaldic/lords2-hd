@@ -17,9 +17,12 @@
  * Wire, compatible both ways with a dplayx that has none of this (no PROTO change):
  *   T_INFO   host -> joiner at the join: 92 bytes as before, then "L2RU" + u32 RU_VER (8 bytes). An older joiner reads
  *            only the 92; a joiner that sees the marker knows the host listens for T_CAPS.
- *   T_CAPS   joiner -> host, right after that INFO (before its CREATEPL): id[RU_ID], u32 can. Only to a host that sent
- *            the marker, and only when ddraw said who it is.
- *   T_RULES  host -> each joiner that sent T_CAPS: u32 rules, u32 locked. Sent whenever the rules change before the
+ *   T_CAPS   joiner -> host, right after that INFO (before its CREATEPL): id[RU_ID], u32 can, lobby.c's part ("L2LV",
+ *            version[16], features: RU_CAPS_LV bytes), u32 mods. Only to a host that sent the marker, and only when
+ *            ddraw said who it is. mods: the hash of the files its mods\ folder serves (LF_NetModsSet; 0 when the
+ *            frame has no "L2LV" part or stops before it: an older dplayx).
+ *   T_RULES  host -> each joiner that sent T_CAPS: u32 rules, u32 locked, u32 why (RU_WHY_*: why the rules are 0; an
+ *            older joiner reads the first 8). Sent whenever the rules change before the
  *            game starts (a player made, a player gone, the host's settings) - each one before any game message that
  *            follows it on that conn, so a joiner always has the rules the host has when the game's start message
  *            comes. An older dplayx ignores the frame type.
@@ -27,14 +30,22 @@
  * FUN_004b7514 -> SetSessionDesc). The host freezes the rules as that message goes out and sends them once more with
  * locked = 1 ahead of it; a joiner keeps them from then on. After that they never change (a player leaving, a host
  * hand-over, a resync rollback): every PC keeps what it had. The lock freezes them too, should the start message not
- * have been seen. A new session (Open, Close) starts over with no rules. */
+ * have been seen. A new session (Open, Close) starts over with no rules.
+ *
+ * Mods (2026-12-05): a player whose mods' hash differs from the host's counts as another patch: the original rules for
+ * everyone, and ddraw loads no mod files in that game (its RU_MODS bit is then 0). The host logs which conn, and why
+ * (RU_WHY_MODS) goes to every joiner with the rules, so each PC can say why (LF_NetRulesWhy). */
 #define RU_VER 1
 #define RU_INFO 100   /* T_INFO bytes with the marker */
+#define RU_WHY_OTHER 1   /* a player with another id, or none (another patch, an older dplayx, Windows DirectPlay) */
+#define RU_WHY_MODS 2    /* a player with other mods */
+#define RU_CAPS_LV 24    /* lobby.c's part of T_CAPS after id and can: "L2LV", version[16], features (lv_caps_tail) */
+#define RU_CAPS_MODS (RU_ID + 4 + RU_CAPS_LV)   /* where T_CAPS has our mods' hash */
 
 static char ru_id[RU_ID];       /* ours, from ddraw (zero-padded) */
-static DWORD ru_can, ru_want;
+static DWORD ru_can, ru_want, ru_mods;   /* ru_mods: our mods' hash (LF_NetModsSet), 0 none */
 static int ru_set;              /* ddraw said who it is */
-static volatile LONG ru_rules, ru_have;   /* this session's rules; 1 once they are known (host: open; joiner: a T_RULES) */
+static volatile LONG ru_rules, ru_have, ru_why;   /* this session's rules; 1 once they are known (host: open; joiner: a T_RULES) */
 static int ru_host_aware;       /* joiner: the host sent the marker */
 static int ru_frozen;           /* the session locked: the rules stay as they are */
 
@@ -42,6 +53,7 @@ static void ru_reset(void)   /* cs held: a new session */
 {
     InterlockedExchange(&ru_rules, 0);
     InterlockedExchange(&ru_have, 0);
+    InterlockedExchange(&ru_why, 0);
     ru_host_aware = 0;
     ru_frozen = 0;
 }
@@ -49,22 +61,27 @@ static void ru_reset(void)   /* cs held: a new session */
 /* host, cs held: the rules from everyone in the session now, sent to every joiner that said who it is */
 static void ru_recompute(const char *why)
 {
-    DWORD v, frame[2];
-    int i, who = 0, other = 0;
+    DWORD v, w = 0, frame[3];
+    int i, who = 0, other = 0, mods = 0;
     if (!G.open || !G.host || G.ghost || ru_frozen || G.locked) return;
     v = ru_set ? ru_want & ru_can : 0;
     for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].haveplayer) {
         who++;
         if (!G.conns[i].ru_has || memcmp(G.conns[i].ru_id, ru_id, RU_ID)) other++;
+        else if (G.conns[i].ru_mods != ru_mods) mods++;   /* the same patch, other mods: the same fallback */
         else v &= G.conns[i].ru_can;
     }
-    if (other) v = 0;
-    if ((DWORD)ru_rules != v || !ru_have)
-        SLOG("rules: %08lx (%s; %d joiner%s, %d without this patch)", (unsigned long)v, why, who, who == 1 ? "" : "s", other);
+    if (other) w |= RU_WHY_OTHER;
+    if (mods) w |= RU_WHY_MODS;
+    if (w) v = 0;
+    if ((DWORD)ru_rules != v || !ru_have || (DWORD)ru_why != w)
+        SLOG("rules: %08lx (%s; %d joiner%s, %d without this patch, %d with other mods)", (unsigned long)v, why, who, who == 1 ? "" : "s", other, mods);
     InterlockedExchange(&ru_rules, (LONG)v);
+    InterlockedExchange(&ru_why, (LONG)w);
     InterlockedExchange(&ru_have, 1);
-    frame[0] = v; frame[1] = 0;
-    for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 8);
+    frame[0] = v; frame[1] = 0; frame[2] = w;
+    for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 12);
+    lv_roster_send();   /* lobby.c: who is in, with what, to the joiners that show it */
 }
 
 /* host, cs held: the joiner's T_CAPS */
@@ -74,10 +91,13 @@ static void ru_on_caps(int ci, const BYTE *f, DWORD n)
     if (n < RU_ID + 4 || G.conns[ci].haveplayer || G.locked || ru_frozen) return;   /* only before its player: the rules are settled by the start */
     memcpy(G.conns[ci].ru_id, f, RU_ID);
     G.conns[ci].ru_can = *(const DWORD *)(f + RU_ID);
+    G.conns[ci].ru_mods = n >= RU_CAPS_MODS + 4 && !memcmp(f + RU_ID + 4, "L2LV", 4) ? *(const DWORD *)(f + RU_CAPS_MODS) : 0;
     G.conns[ci].ru_has = 1;
     memcpy(id, f, RU_ID); id[RU_ID] = 0;
-    SLOG("rules: conn %d is '%s', can %08lx%s", ci, id, (unsigned long)G.conns[ci].ru_can,
-         memcmp(f, ru_id, RU_ID) ? " - not this patch: the original rules" : "");
+    SLOG("rules: conn %d is '%s', can %08lx, mods %08lx%s", ci, id, (unsigned long)G.conns[ci].ru_can, (unsigned long)G.conns[ci].ru_mods,
+         memcmp(f, ru_id, RU_ID) ? " - not this patch: the original rules" :
+         G.conns[ci].ru_mods != ru_mods ? " - other mods than the host's: the original rules, no mods" : "");
+    lv_on_caps(ci, f, n);   /* lobby.c: its version, after id and can */
 }
 
 /* host, cs held: the game starts (its start message, or the lock if that never came): the rules stay as they are, and
@@ -85,13 +105,14 @@ static void ru_on_caps(int ci, const BYTE *f, DWORD n)
  * keeps them too (a host hand-over or a late frame can't change them afterwards). */
 static void ru_lock(const char *why)
 {
-    DWORD frame[2];
+    DWORD frame[3];
     int i;
     if (!G.open || !G.host || G.ghost || ru_frozen) return;
     ru_frozen = 1;
-    SLOG("rules: %08lx for this game (%s)", (unsigned long)ru_rules, why);
-    frame[0] = (DWORD)ru_rules; frame[1] = 1;
-    for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 8);
+    SLOG("rules: %08lx for this game (%s)%s", (unsigned long)ru_rules, why, ru_why & RU_WHY_MODS ? " - a player has other mods" : "");
+    frame[0] = (DWORD)ru_rules; frame[1] = 1; frame[2] = (DWORD)ru_why;
+    for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].ru_has) osend(G.conns[i].o, T_RULES, frame, 12);
+    lv_roster_send();   /* lobby.c: frozen */
 }
 
 /* host, cs held, before the game's message is queued: the game's start message freezes the rules. It is message type
@@ -113,7 +134,8 @@ static void ru_info(BYTE *info)
 /* joiner, cs held, the host's INFO in hand and G.jout set: tell a host that listens who we are */
 static void ru_join(const BYTE *info, DWORD n)
 {
-    BYTE b[RU_ID + 4];
+    BYTE b[RU_ID + 4 + 32 + 4];   /* + lobby.c's version part, then our mods (an older host reads id and can) */
+    int k;
     ru_host_aware = n >= RU_INFO && !memcmp(info + 92, "L2RU", 4) && *(const DWORD *)(info + 96) == RU_VER;
     if (!ru_host_aware || !ru_set) {
         SLOG("rules: %s - the original rules", !ru_host_aware ? "the host does not decide them (an older dplayx)" : "no HD ddraw here");
@@ -121,17 +143,22 @@ static void ru_join(const BYTE *info, DWORD n)
     }
     memcpy(b, ru_id, RU_ID);
     *(DWORD *)(b + RU_ID) = ru_can;
-    jsend(T_CAPS, b, sizeof b);
+    k = lv_caps_tail(b + RU_ID + 4);   /* RU_CAPS_LV bytes */
+    *(DWORD *)(b + RU_ID + 4 + k) = ru_mods;
+    jsend(T_CAPS, b, RU_ID + 4 + k + 4);
 }
 
 /* joiner, cs held: the host's T_RULES */
 static void ru_on_rules(const BYTE *f, DWORD n)
 {
-    DWORD v, locked;
+    DWORD v, locked, w;
     if (n < 8 || !ru_host_aware || ru_frozen) return;
     v = *(const DWORD *)f; locked = *(const DWORD *)(f + 4);
-    if ((DWORD)ru_rules != v || !ru_have || locked)
-        SLOG("rules: %08lx from the host%s", (unsigned long)v, locked ? " for this game" : "");
+    w = n >= 12 ? *(const DWORD *)(f + 8) : 0;   /* (an older host sends no why) */
+    if ((DWORD)ru_rules != v || !ru_have || locked || (DWORD)ru_why != w)
+        SLOG("rules: %08lx from the host%s%s", (unsigned long)v, locked ? " for this game" : "",
+             w & RU_WHY_MODS ? " - a player has other mods" : w & RU_WHY_OTHER ? " - a player without this same patch" : "");
+    InterlockedExchange(&ru_why, (LONG)w);
     InterlockedExchange(&ru_rules, (LONG)v);
     InterlockedExchange(&ru_have, 1);
     if (locked) ru_frozen = 1;
@@ -156,4 +183,21 @@ __declspec(dllexport) int WINAPI LF_NetRulesGet(DWORD *rules)
     if (!ru_have || !G.open) { if (rules) *rules = 0; return 0; }
     if (rules) *rules = (DWORD)ru_rules;
     return 1;
+}
+
+/* ddraw: the hash of the files its mods\ folder serves (0 = none). Sent with T_CAPS when joining; the host compares it
+ * with its own. Before LF_NetRulesSet, once; the host works the rules out again if it changes. */
+__declspec(dllexport) void WINAPI LF_NetModsSet(DWORD hash)
+{
+    EnterCriticalSection(&cs);
+    ru_mods = hash;
+    SLOG("rules: our mods' hash %08lx", (unsigned long)hash);
+    if (G.open && G.host) ru_recompute("the host's mods");
+    LeaveCriticalSection(&cs);
+}
+
+/* ddraw: why this session's rules are the original game's (RU_WHY_*; 0 = not known, or they aren't). */
+__declspec(dllexport) DWORD WINAPI LF_NetRulesWhy(void)
+{
+    return ru_have && G.open ? (DWORD)ru_why : 0;
 }

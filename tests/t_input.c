@@ -454,10 +454,11 @@ static void t_county_map(void)
 	*(int *)0x0057cb18 = 0;          // the map at its normal scale
 	*(int *)0x0053e910 = 0;          // no message from the game's queue over it
 	InterlockedExchange(&g_czOut, 0);
+	g_czMiddle = FALSE;              // (a notch goes straight out; the middle level: county_zoom_wheel_stops_half_way)
 }
 static void t_county_map_end(void)
 {
-	InterlockedExchange(&g_czOut, 0); g_czShowing = 0;
+	InterlockedExchange(&g_czOut, 0); g_czShowing = 0; g_czMiddle = TRUE;
 	g_off = 0; g_extra = 0; g_battleZoom = FALSE; g_countyZoom = TRUE; g_mapSticky = FALSE; g_wideScreen = 0;
 	*(int *)0x0052af94 = 0;
 }
@@ -485,6 +486,25 @@ TEST(county_zoom_wheel_out_and_back)
 
 /* Only on the bare county map at its normal scale, with BattleZoom (the frame as wide as the doubled field) and the
  * switch on; the F10 switch turned off shows the normal view at once. */
+/* CountyZoomMiddle (as shipped): a notch out stops half way, the next goes out; back the same way. The middle level
+ * shows the same zoomed-out picture: no new one. */
+TEST(county_zoom_wheel_stops_half_way)
+{
+	t_county_map();
+	g_czMiddle = TRUE;
+	LONG gen = g_czGen;
+	CHECK(cz_wheel(MAKEWPARAM(0, -WHEEL_DELTA), 0));
+	CHECK_EQ(g_czOut, CZ_MIDDLE); CHECK_EQ(g_czGen, gen + 1);
+	CHECK(cz_wheel(MAKEWPARAM(0, -WHEEL_DELTA), 0));
+	CHECK_EQ(g_czOut, 1); CHECK_EQ(g_czGen, gen + 1);
+	cz_wheel(MAKEWPARAM(0, -WHEEL_DELTA), 0);
+	CHECK_EQ(g_czOut, 1);
+	CHECK(cz_wheel(MAKEWPARAM(0, WHEEL_DELTA), 0));
+	CHECK_EQ(g_czOut, CZ_MIDDLE); CHECK_EQ(g_czGen, gen + 1);
+	CHECK(cz_wheel(MAKEWPARAM(0, WHEEL_DELTA), 0));
+	CHECK_EQ(g_czOut, 0);
+	t_county_map_end();
+}
 TEST(county_zoom_only_on_the_bare_county_map)
 {
 	t_county_map();

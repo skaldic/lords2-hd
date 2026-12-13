@@ -234,7 +234,7 @@ TEST(battle_speed_keys_from_the_test_driver)
 	CHECK_EQ(g_bsLevel, 2);
 	CHECK_EQ(t_recN, 0);                 // the game never saw it
 	CHECK(!g_bsEatChar);                 // (no character follows the driver's key)
-	remote_message(NULL, WM_REMOTE + 4, 'H', 0);
+	remote_message(NULL, WM_REMOTE + 4, 'J', 0);   // (not H: the hold order's)
 	CHECK_EQ(t_recN, 2);                 // other keys: the game's key-down and key-up
 	t_recN = 0;
 	g_bsKeys = FALSE;

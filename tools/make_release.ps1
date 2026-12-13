@@ -25,7 +25,7 @@ $zip = Join-Path $root "dist\Lords2-HD-$Version.zip"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage\lords2hd" | Out-Null
 
-& "$root\hd\build.ps1"
+& "$root\hd\build.ps1" -Version $Version   # (the version the multiplayer lobby shows other players)
 Copy-Item "$root\hd\ddraw.dll" $stage
 # the multiplayer layer (multiplayer\: Wolfe's and Socius's LotR2 Fix dplayx.dll), built fresh
 & "$root\multiplayer\dplayx\build.ps1"

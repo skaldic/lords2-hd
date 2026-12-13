@@ -131,6 +131,7 @@ static void tr_on_host_send(DPID to, const BYTE *d, DWORD n)
         if (p && p->conn >= 0 && l >= 1 && l <= 5 && p->lord != l) {
             SLOG("TRUST bind: player %08lx plays lord %lu (the host's 0x02)%s", (unsigned long)to, l, p->lord ? " - rebound" : "");
             p->lord = l;
+            lv_roster_send();   /* lobby.c: the lobby shows which lord each player has */
         }
         LeaveCriticalSection(&cs);
     }
