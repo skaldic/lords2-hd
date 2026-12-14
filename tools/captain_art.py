@@ -43,6 +43,8 @@ def pack(folder, palette):
     frames = [frame(os.path.join(folder, "p-%s.png" % n), 80, 102, pal) for n in PORTRAITS]
     frames += [frame(os.path.join(folder, "e-%s.png" % n), 32, 32, pal) for n in TRAITS]
     frames += [frame(os.path.join(folder, "p-%s.png" % n), 56, 72, pal) for n in PORTRAITS]       # 18..25: the army's window
+    frames += [frame(os.path.join(folder, "e-%s.png" % n), 64, 64, pal) for n in TRAITS]          # 26..35: the trait box
+    frames += [frame(os.path.join(folder, "p-%s.png" % n), 34, 44, pal) for n in PORTRAITS]       # 36..43: the battle screens
     at = 4 + 4 * len(frames)
     head = [len(frames)]
     for f in frames:

@@ -1,20 +1,16 @@
-/* captain_panel.h - the captain's panel ([Game] Captains): a scroll drawn with the game's own frame, lettering and
- * troop icons, opened from the captain's name on the army scroll, or from his portrait in the army's own window.
- * While it is up the game waits and gets no input; a right-click or Escape closes it. Our own code; included by
- * lords2hd.c after menu_scroll_keep.
+/* captain_panel.h - a captain's profile ([Game] Captains): a scroll drawn with the game's own frame, lettering and
+ * troop icons; and the captain in the army's own window. captain_boxes.h shows the profile and the boxes. Our own
+ * code; included by lords2hd.c after menu_scroll_keep.
  *
  * Portraits and trait pictures: lords2hd\sprites\captains.bin (tools\captain_art.py), in the sprite format of the
  * HD sets: frames 0..7 the backgrounds' portraits (80x102), 8..16 the traits 1..9 (32x32), 17 maimed, 18..25 the
- * portraits again, small (56x72). */
+ * portraits again (56x72), 26..35 the traits and maimed again (64x64), 36..43 the portraits again (34x44). */
 
 #define CP_W (38 * 16)
 #define CP_H (28 * 16)
 #define CP_ART_MAIMED 17
 
-static BYTE g_cpSnap[CP_W * CP_H], g_cpUnder[CP_W * CP_H];
 static int g_cpX, g_cpY;
-static BOOL g_cpDrawn;
-static int g_cpSig;
 static BYTE *g_cpArt;          // captains.bin as read (NULL: none)
 static long g_cpArtBytes;
 static BOOL g_cpArtTried;
@@ -196,20 +192,6 @@ static void cp_ratings(const captain_t *c, int out[3])
 	}
 }
 
-// The army's name as the panel writes it: without the game's quotes and full stop.
-static void cp_army_name(int id, char *out, int size)
-{
-	const BYTE *o = cap_army(id);
-	char raw[64];
-	lstrcpynA(raw, game_str((signed char)o[0] + 0x5d, o[0x14f]), sizeof raw);
-	char *a = raw, *e;
-	while (*a && (strchr("\"'.", *a) || (BYTE)*a >= 0x80)) a++;
-	e = a + lstrlenA(a);
-	while (e > a && (strchr("\"'. ", e[-1]) || (BYTE)e[-1] >= 0x80)) e--;
-	*e = 0;
-	lstrcpynA(out, a, size);
-}
-
 /* ---- the panel ---- */
 
 // s in the small lettering, broken in two at a space where it is wider than maxw. Adds to out[] from n; the new n.
@@ -234,7 +216,10 @@ static int cp_wrap(const char *s, int maxw, const char **out, char buf[][64], in
 	return n + 1;
 }
 
-static void cp_draw(int id)
+// What the profile shows: a captain and the army he is with (from a battle screen, as it was: the army may be gone).
+typedef struct { captain_t c; char army[48]; int htype; } cp_show_t;
+
+static void cp_draw(const cp_show_t *show_)
 {
 	typedef void (__cdecl *text_t)(const char *, int, int, void *, int);
 	typedef void (__cdecl *ctext_t)(const char *, int, int, int, void *, int);
@@ -245,11 +230,9 @@ static void cp_draw(int id)
 	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
 	void *title = (void *)0x005b2fa0, *body = (void *)0x005af8f0, *small = (void *)0x005c9a90;
 	const int ink = 0x3f;
-	const BYTE *o = cap_army(id);
-	captain_t c;
-	if (!cap_read(id, &c)) return;
+	captain_t c = show_->c;
 	int x0 = g_cpX, y0 = g_cpY, level = cap_level(c.xp2), rank = cap_rank(level), r = 1 + 2 * rank;
-	char s[96], name[40], army[48], a[16], b[16];
+	char s[96], name[40], a[16], b[16];
 	cap_name(c.name, name, sizeof name);
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, CP_W / 16, CP_H / 16);
 	ctext(name, x0, y0 + 22, CP_W, title, ink);
@@ -265,8 +248,7 @@ static void cp_draw(int id)
 	} else snprintf(s, sizeof s, "The highest level");
 	if (fill > 0) cp_fill(x0 + 104, y0 + 50, fill > 100 ? 100 : fill, 6, 0xf9);
 	text(s, x0 + 214, y0 + 49, small, ink);
-	cp_army_name(id, army, sizeof army);
-	snprintf(s, sizeof s, "Captain of %s", army);
+	snprintf(s, sizeof s, "Captain of %s", show_->army);
 	text(s, x0 + 578 - width(s, body), y0 + 46, body, ink);
 	// who he was
 	cp_box(x0 + 24, y0 + 68, 560, 122);
@@ -324,7 +306,7 @@ static void cp_draw(int id)
 	cp_lines_t own, other, all;
 	cp_effects(&c, &own, &other, &all);
 	int sheet = *(int *)0x005530c8;
-	int ownKind = (c.bg & 7) < 7 ? c.bg & 7 : o[0x195] < 7 ? o[0x195] : 0;
+	int ownKind = (c.bg & 7) < 7 ? c.bg & 7 : show_->htype < 7 ? show_->htype : 0;
 	int otherKind = ownKind == 3 ? 4 : 3, armyKind = ownKind == 2 ? 6 : 2;
 	const struct { int kind; const char *head; const cp_lines_t *l; } group[3] = {
 		{ ownKind, kCpTroops[c.bg & 7], &own },
@@ -349,18 +331,7 @@ static void cp_draw(int id)
 		for (int i = 0; i < count[g]; i++) text(show[g][i], x0 + 348, gy + head + i * step, small, ink);
 		gy += head + count[g] * step + gap;
 	}
-	ctext("Right-click to close", x0, y0 + 419, CP_W, small, ink);
-}
-
-static BOOL cp_region(BYTE *buf, int op)   // 0 compare, 1 save, 2 put back
-{
-	for (int r = 0; r < CP_H; r++) {
-		BYTE *p = g_back->bits + (g_cpY + r) * g_back->pitch + g_back->org + g_cpX;
-		if (op == 1) memcpy(buf + r * CP_W, p, CP_W);
-		else if (op == 2) memcpy(p, buf + r * CP_W, CP_W);
-		else if (memcmp(buf + r * CP_W, p, CP_W)) return FALSE;
-	}
-	return TRUE;
+	ctext("Click the traits for the list. Right-click to close", x0, y0 + 419, CP_W, small, ink);
 }
 
 // The place on the army scroll where the captain's name is.
@@ -372,8 +343,8 @@ static BOOL cap_row_at(int x, int y)
 }
 
 /* The army's own window (a right click on an army: screen 4, FUN_0041b19d, its top in 16 pixel steps at 0x553d2c):
- * your captain's portrait and name in its empty top right corner. A click there opens the panel, drawn over the whole
- * window; closed, the window is there again. */
+ * your captain's portrait and name in its empty top right corner; a click there opens the profile, drawn over the whole
+ * window. Another lord's army: the captain's name and byname only. */
 #define CW_ART 18
 #define CW_W 56
 #define CW_H 72
@@ -388,11 +359,8 @@ static int cap_window_captain(void)   // the army the window is about, if it is 
 	const BYTE *o = cap_army(id);
 	return o[8] == 1 && (signed char)o[0] == *(int *)0x0057c8cc ? id : 0;
 }
-static int cap_window_army(void)   // the same while the window is on screen
-{
-	BOOL up = *(BYTE *)0x004eac50 == 4 && *(int *)0x0052af94 == 3 && *(int *)0x0057c8fc == 0;
-	return up ? cap_window_captain() : 0;
-}
+static BOOL cap_window_up(void) { return *(BYTE *)0x004eac50 == 4 && *(int *)0x0052af94 == 3 && *(int *)0x0057c8fc == 0; }
+static int cap_window_army(void) { return cap_window_up() ? cap_window_captain() : 0; }   // the same while it is on screen
 static BOOL cap_window_at(int x, int y)   // the portrait and the name under it
 {
 	return cap_window_army() && x >= CW_X - 14 && x < CW_X + CW_W + 14 && y >= CW_Y - 4 && y < CW_Y + CW_H + 32;
@@ -404,111 +372,25 @@ static void cap_window_draw(void)   // (h_army_info, after the game's own window
 	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
 	void *body = (void *)0x005af8f0, *small = (void *)0x005c9a90;
 	captain_t c;
-	int id = cap_window_captain();
-	if (!id || !g_back || !cap_read(id, &c)) return;
+	int army = *(int *)0x0052afbc, id = cap_window_captain();
+	if (!g_back || army <= 0 || army > CAP_ARMIES || !cap_gate() || !cap_read(army, &c)) return;
+	char line[2][40];
+	cap_two_lines(&c, line[0], line[1]);
+	if (!id) {   // another lord's: its box is short (from 18 * 16 + 32); the name at its right edge
+		for (int i = 0; i < 2; i++) text(line[i], 8 + 0x1c * 16 - 12 - width(line[i], small),
+			*(int *)0x00553d2c * 16 + 0x30 + i * 13, small, 0xf9);
+		return;
+	}
 	cp_art_load();
 	BOOL own = g_ownScroll;
 	g_ownScroll = TRUE;
 	cp_picture(CW_ART + (c.bg & 7), CW_X, CW_Y, CW_W, CW_H);
 	g_ownScroll = own;
-	char who[40], *of;
-	cap_name(c.name, who, sizeof who);
-	const char *line[2] = { who, "" };
-	if ((of = strstr(who, " of ")) != NULL) { *of = 0; line[1] = of + 1; }
 	for (int i = 0; i < 2; i++) {   // centred under the portrait, kept inside the window's edge
-		if (!*line[i]) continue;
 		int w = width(line[i], small), x = min(CW_X + CW_W / 2 - w / 2, 8 + 0x1c * 16 - 10 - w);
 		// With Army Foraging the window has a third line from x 104 on the second name line's height: a long one (a
 		// diseased army's) would run into it, and then only the first name is written.
 		if (i && *(int *)0x0053f260 == 1 && x < 104 + width(game_str(0x1f, 0x1b + cap_army(id)[0x155]), body) + 6) continue;
 		text(line[i], x, CW_Y + CW_H + 5 + i * 13, small, 0xf9);
 	}
-}
-
-static void cap_ui_cursor(void)   // the cursor is changed at once, not at the next move
-{
-	HCURSOR c = *(HCURSOR *)0x004ea514;   // the game's current one (FUN_004b1cf3)
-	if (c) h_SetCursor(c);
-}
-
-static BOOL cap_ui_click(int x, int y)   // a left click: on the captain's name or portrait, the panel opens
-{
-	captain_t c;
-	int id = g_capUi ? 0 : cap_row_at(x, y) ? panel_army() : cap_window_at(x, y) ? cap_window_army() : 0;
-	if (!id) return FALSE;
-	cp_art_load();
-	g_capUi = id;
-	g_cpSig = 0;
-	InterlockedExchange(&g_ovl[0].on, 0);   // (the army scroll goes under it)
-	cap_read(g_capUi, &c);
-	char name[40];
-	cap_name(c.name, name, sizeof name);
-	logf_("captain panel: %s (army %d)", name, (int)g_capUi);
-	cap_ui_cursor();
-	InterlockedExchange(&g_forcePresent, 1); mark_dirty();
-	return TRUE;
-}
-
-static void cap_ui_close(void)
-{
-	if (!g_capUi) return;
-	g_capUi = 0;
-	cap_ui_cursor();
-	InterlockedExchange(&g_forcePresent, 1); mark_dirty();
-}
-
-// A key while the panel is up: the panel's, never the game's. TRUE: eaten.
-static BOOL cap_ui_key(UINT msg, WPARAM wp)
-{
-	if (!g_capUi) return FALSE;
-	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && (wp == VK_ESCAPE || wp == VK_F9 || wp == VK_F10 || wp == VK_F11)) cap_ui_close();
-	return msg != WM_SYSKEYDOWN || wp == VK_F10;   // (Alt+F4 and the like still work)
-}
-
-// before each flush (h_show_frame)
-static void captain_panel_keep(void)
-{
-	if (!g_back) return;
-	void (__cdecl *dirty)(int, int, int, int) = (void *)0x00452306;
-	if (g_capUi && ((panel_army() != g_capUi && cap_window_army() != g_capUi) || g_menuOpen || !county_map_on()))
-		g_capUi = 0;   // gone, or the screen changed
-	if (!g_capUi) {
-		if (g_cpDrawn) {   // closed: what it covered back
-			g_cpDrawn = 0;
-			InterlockedExchange(&g_ovl[2].on, 0);
-			cp_region(g_cpUnder, 2);
-			// The army's window the game draws once and leaves: the bytes back are not its HD art and words, so it draws
-			// it again (FUN_0041b19d, hooked: the captain with it).
-			if (cap_window_army()) ((void (__cdecl *)(void))0x0041b19d)();
-			dirty(g_cpX, g_cpY, g_cpX + CP_W - 1, g_cpY + CP_H - 1);
-			if (g_cpX + CP_W > PANEL_X) *(int *)0x0057d340 = 2;   // (it covered the side panel: drawn again)
-			g_apSig = 2;   // the army scroll again
-		}
-		return;
-	}
-	captain_t c;
-	if (!cap_read(g_capUi, &c)) { cap_ui_close(); return; }
-	if (!g_cpDrawn) {   // over the map left of the side panel; on a 4:3 picture, centred
-		int map = PANEL_X + g_extra;   // (what shows left of the side panel; g_off has hidden columns too)
-		g_cpX = map >= CP_W ? -g_extra + (map - CP_W) / 2 : (GAME_W - CP_W) / 2;
-		g_cpY = GAME_H - CP_H - 6;
-		if (*(BYTE *)0x004eac50 == 4) g_cpX = max(8 + 0x1c * 16 - CP_W, min(g_cpX, 8));   // over the army's window: all of it
-	}
-	int sig = (int)cap_word(cap_army(g_capUi) + CAP_AT) * 31 + (int)(cap_word(cap_army(g_capUi) + CAP_AT) >> 29) + g_capUi | 1;
-	if (g_cpDrawn && sig == g_cpSig && cp_region(g_cpSnap, 0)) return;
-	if (!g_cpDrawn) cp_region(g_cpUnder, 1);
-	g_cpSig = sig;
-	BOOL own = g_ownScroll;
-	g_ownScroll = TRUE;   // its HD art whatever the screen's palette (stamp_sprite)
-	g_drawingLeft = g_cpX < 0;
-	cp_draw(g_capUi);
-	g_drawingLeft = FALSE;
-	g_ownScroll = own;
-	cp_region(g_cpSnap, 1);
-	g_cpDrawn = 1;
-	g_ovl[2].x = g_cpX; g_ovl[2].y = g_cpY; g_ovl[2].w = CP_W; g_ovl[2].h = CP_H; g_ovl[2].snap = g_cpSnap; g_ovl[2].under = g_cpUnder;
-	g_ovl[2].mapPal = 0;
-	InterlockedExchange(&g_ovl[2].gen, sig);
-	InterlockedExchange(&g_ovl[2].on, 1);
-	dirty(g_cpX, g_cpY, g_cpX + CP_W - 1, g_cpY + CP_H - 1);
 }

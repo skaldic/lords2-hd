@@ -16,8 +16,9 @@ With the patch's captains on ([Game] Captains=1; the rules lines say captains=1)
 the patch keeps its captain in. They are compared with what is worked out here: background, experience, battles won,
 traits and the maimed mark, one captain for every lord's army and none for county defenders, no name twice for a lord,
 and a name that changes only on a join. A difference is a failed check. A captain first seen in a list (an older save,
-a campaign not begun in this record) is taken as the bytes have it. Your own captain takes no trait then, as in the
-patch, which offers none yet.
+a campaign not begun in this record) is taken as the bytes have it. What you pick in a box of the patch's (a
+background, a trait, which captain leads, which half) is a cap.* line, applied to that working; your own captain takes
+a trait only so.
 """
 import copy
 import sys
@@ -227,6 +228,7 @@ class Record:
         self.list = None           # the list being read: (why, {slot: army})
         self.starting = False      # between new.begin and new.end
         self.join = None
+        self.dropped = {}          # slot: (the captain the last join there kept, the other)
         self.topup = None          # the slot of the free archers just raised for a finished castle
         self.capon = None           # the patch's captains are on (None: the rules aren't written yet)
         self.capxp, self.captraits = 0, []
@@ -529,7 +531,7 @@ class Record:
             attacking and b["cowner"] not in (0, w["owner"]),
             cap.won() >= 6)) if yes]
         self.facts.append(("win", cap.side, xp, earned))
-        if level(cap.xp) // 2 - len(cap.traits) > 0 and not (self.capon and cap.side == "you"):
+        if level(cap.xp) // 2 - len(cap.traits) > 0 and not (self.capon and cap.side == "you"):   # (yours: a cap.trait line)
             offer = [t for t in earned if t not in cap.traits
                      and not (t == "Bold" and "Wary" in cap.traits) and not (t == "Wary" and "Bold" in cap.traits)]
             if offer:
@@ -552,6 +554,36 @@ class Record:
         for x in (a, d):
             if x and x["owner"] and x["slot"] in self.armies and key_of(self.armies[x["slot"]].data) == key_of(x):
                 self.armies[x["slot"]].update(x)
+        self.commit()
+
+    # ---- what the player chose ----
+    def choice(self, n, what, slot, value, a, b):
+        x = self.armies.get(slot)
+        other = self.armies.get(value) if what == "swap" else None
+        if not x or not x.captain or (what == "swap" and not (other and other.captain)):
+            self.problems.append("line %d: a choice for an army with no captain here (slot %d)" % (n, slot))
+            return
+        self.settle(x.captain)
+        if what == "background":
+            x.captain.background = BACKGROUNDS[value]
+        elif what == "trait":
+            x.captain.traits.append(TRAITS[value - 1])
+            self.facts.append(("trait", x.captain.side, TRAITS[value - 1]))
+        elif what == "lead":
+            kept, gone = self.dropped.pop(slot, (None, None))
+            if kept is None:
+                self.problems.append("line %d: a captain chosen for a join that wasn't seen" % n)
+                return
+            if x.captain.name != value and gone.name == value:
+                x.captain = gone
+        elif what == "swap":
+            self.settle(other.captain)
+            x.captain, other.captain = other.captain, x.captain
+            x.captain.background = background(a)   # (the new captain, now with the half that stayed)
+            other.update(b)
+        else:
+            raise ValueError("unknown choice " + what)
+        x.update(a)
         self.commit()
 
     # ---- lines ----
@@ -660,6 +692,7 @@ class Record:
                         x.captain, y.captain = y.captain, x.captain
                     if y.captain:
                         self.facts.append(("ended", y.captain, "joined to another army"))
+                        self.dropped[a["slot"]] = (x.captain, y.captain)
                 self.see(army(v["a"]))
                 self.commit()
                 self.check_captains(n)
@@ -681,6 +714,8 @@ class Record:
                     self.see(a, "armies that appeared without a line")
                     self.end_army(a["slot"], caller(v["from"]))
                     self.commit()
+        elif event.startswith("cap."):
+            self.choice(n, event[4:], int(v["slot"]), int(v["v"]), army(v["a"]), army(v.get("b")))
         else:
             raise ValueError("unknown line " + event)
 

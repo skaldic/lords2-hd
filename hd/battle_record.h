@@ -80,6 +80,20 @@ static void rec_army(const char *key, int slot)   // " key=<REC_FIELDS>"
 	rec_add(",%d,%d,%d,%d,%d,", r[0x195], r[0x196], r[0x197], r[0x198], r[0x199]);
 	for (int k = 0; k < 7; k++) rec_add("%02x", r[CAP_AT + k]);
 }
+// What the player chose for a captain (captains.h): the reader applies it to its own working. With the armies it
+// touched, as they are now.
+static void cap_record(const char *what, int slot, int value)
+{
+	if (!rec_gate()) return;
+	char event[24];
+	wsprintfA(event, "cap.%s", what);
+	rec_start_line(event);
+	rec_add(" slot=%d v=%d", slot, value);
+	rec_army("a", slot);
+	if (!strcmp(what, "swap")) rec_army("b", value);
+	rec_end_line();
+	rec_flush();
+}
 
 // Every living army, between "list.begin why=" and "list.end n=".
 static void rec_list(const char *why)
@@ -234,7 +248,7 @@ static int __cdecl h_rec_raise(int lord, int county, int hired, int cost)
 	rec_push("raise");
 	int r = o_rec_raise(lord, county, hired, cost);
 	rec_pop();
-	if (r) cap_on_new_army(rec_new_army(taken));
+	if (r) cap_on_raise(rec_new_army(taken), from);
 	if (r && rec_gate()) {
 		int slot = rec_new_army(taken);
 		rec_start_line("raise");
@@ -262,7 +276,7 @@ static int __cdecl h_rec_split(int lord, int slot, int a3, int a4)
 	rec_push("split");
 	int r = o_rec_split(lord, slot, a3, a4);
 	rec_pop();
-	cap_on_new_army(rec_new_army(taken));   // (the half split off; the captain stays with the first)
+	cap_on_split(slot, rec_new_army(taken), from);   // (the half split off; the captain stays with the first)
 	if (rec_gate()) {
 		int made = rec_new_army(taken);
 		rec_start_line("split.out");
@@ -288,11 +302,12 @@ static int __cdecl h_rec_join(int a, int b)
 		rec_flush();
 	}
 	BYTE both[2][7];
+	BOOL inSeason = !strcmp(rec_parent(), "season");   // (the game's own joining: no box)
 	cap_on_join(a, b, both);
 	rec_push("join");
 	int r = o_rec_join(a, b);
 	rec_pop();
-	cap_on_joined(a, b, both);
+	cap_on_joined(a, b, both, !inSeason);
 	if (rec_gate()) {
 		rec_start_line("join.out");
 		rec_add(" ok=%d", !rec_is_army(b));
@@ -314,6 +329,12 @@ static int __cdecl h_rec_remove(int slot)
 		rec_army("a", slot);
 		rec_end_line();
 		rec_flush();
+	}
+	if (cap_gate() && cap_is_army(slot)) {
+		char army[48];
+		cap_army_name(slot, army, sizeof army);
+		if (!strcmp(rec_parent(), "result")) cap_on_fallen(slot);
+		else cap_on_remove(slot, from, army);
 	}
 	rec_push("remove");
 	int r = o_rec_remove(slot);
@@ -369,6 +390,7 @@ static void ev_load_out(int r)
 // FUN_00497ced: a new campaign is set up (its starting armies are raised and the first season begins inside).
 static int __cdecl h_rec_new(void)
 {
+	cap_reset_asks();
 	if (rec_gate()) {
 		rec_start_line("new.begin");
 		rec_end_line();

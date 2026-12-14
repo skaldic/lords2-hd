@@ -12,6 +12,7 @@
 #define RI(a) (*(int *)(a))
 
 static int t_recMen[7], t_recMade;
+static const char *t_rec_string(int table, int idx) { (void)table, (void)idx; return "The Lions."; }
 static BYTE t_recSave[0x200000];   // a "save": the fake game memory as it was
 
 static void t_rec_set_men(int a, int b, int c, int d, int e, int f, int g)
@@ -152,7 +153,7 @@ static void t_rec_stubs(void)
 }
 static void t_rec_on(void) { g_evOn = g_recOn = TRUE; }
 static void t_rec_off(void) { g_evOn = g_recOn = g_capOn = FALSE; g_screenFixes = g_fixLoadMap = TRUE; }
-static void t_rec_forget(void) { g_evOn = g_recOn = g_capOn = FALSE; g_screenFixes = g_fixLoadMap = TRUE; g_capQuestion = g_capDebugXp = 0; memset(g_capDebugTrait, 0, sizeof g_capDebugTrait); memset(&g_capBattle, 0, sizeof g_capBattle); g_recQuestion = g_recInNew = g_recDepth = g_recLen = g_recFailed = 0; t_recMade = 0; g_jenMods = FALSE; g_aiLevelSet = 0; g_moreFigures = FALSE; g_lsiegeSet = 0; g_jenGarrison = 0; g_garOwn = FALSE; }
+static void t_rec_forget(void) { g_evOn = g_recOn = g_capOn = FALSE; g_screenFixes = g_fixLoadMap = TRUE; g_capQuestion = g_capDebugXp = 0; memset(g_capDebugTrait, 0, sizeof g_capDebugTrait); memset(&g_capBattle, 0, sizeof g_capBattle); g_capAsks = 0; g_capString = t_rec_string; g_capUi = 0; g_csKind = 0; g_csHits = 0; g_recQuestion = g_recInNew = g_recDepth = g_recLen = g_recFailed = 0; t_recMade = 0; g_jenMods = FALSE; g_aiLevelSet = 0; g_moreFigures = FALSE; g_lsiegeSet = 0; g_jenGarrison = 0; g_garOwn = FALSE; }
 
 static void t_rec_fight(int att, int def, int county, int assault, int castle)
 {

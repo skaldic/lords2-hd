@@ -7,8 +7,10 @@ static int t_cap_give(int owner, int county, int kind, int n)   // an army of n 
 	t_recMen[kind] = n;
 	return t_rec_slot(owner, county);
 }
+static const char *t_cap_string(int table, int idx) { (void)table, (void)idx; return "The Lions."; }
 static void t_cap_start(void)
 {
+	g_capString = t_cap_string;
 	t_rec_forget();
 	t_rec_memory();
 	g_capOn = TRUE;
@@ -114,7 +116,7 @@ TEST(captain_nothing_written_when_off_in_multiplayer_or_a_custom_battle)
 		DWORD begun = t_rec_game_crc();
 		cap_on_battle(); cap_on_calc(0x43be6a); cap_on_result(); cap_on_result_done();
 		BYTE both[2][7];
-		cap_on_join(a, b, both); cap_on_joined(a, b, both);
+		cap_on_join(a, b, both); cap_on_joined(a, b, both, TRUE);
 		CHECK(t_rec_game_crc() == begun);
 		CHECK(was != 0);
 		captain_t c;
@@ -153,7 +155,7 @@ TEST(captain_a_join_keeps_the_more_experienced)
 		BYTE both[2][7];
 		cap_on_join(a, b, both);
 		memset(cap_army(b), 0, 0x1a4);
-		cap_on_joined(a, b, both);
+		cap_on_joined(a, b, both, TRUE);
 		captain_t e;
 		REQUIRE(cap_read(a, &e));
 		CHECK_EQ(e.name, second == 2 ? d.name : c.name);
@@ -318,4 +320,230 @@ TEST(captain_panel_numbers_stay_in_range)
 				CHECK(own.n >= 1 && own.n <= 6 && other.n >= 1 && army.n >= 2);
 				for (int i = 0; i < own.n; i++) CHECK(!strstr(own.line[i], "-") || strstr(own.line[i], "hand-") != NULL);
 			}
+}
+
+/* ---- builds 2 and 3: bynames, offers, the questions and their answers ---- */
+
+TEST(captain_bynames_and_the_name_on_two_lines)
+{
+	captain_t c = { 0 };
+	c.name = 0;
+	char a[40], b[40], s[80];
+	cap_two_lines(&c, a, b);
+	CHECK(!strcmp(a, "Adam") && !strcmp(b, "of Ashby"));
+	CHECK(!*cap_byname(&c));
+	cap_short_name(&c, s, sizeof s);
+	CHECK(!strcmp(s, "Adam of Ashby"));
+	c.trait[0] = CAP_WARY; c.trait[1] = CAP_RAIDER;          // the first trait names him, for good
+	cap_two_lines(&c, a, b);
+	CHECK(!strcmp(b, "the Wary"));
+	cap_short_name(&c, s, sizeof s);
+	CHECK(!strcmp(s, "Adam the Wary"));
+}
+
+TEST(captain_the_offer_is_two_of_what_the_win_earned)
+{
+	captain_t c = { 0 };
+	int o[2];
+	int earned = 1 << CAP_CASTLE_TAKER | 1 << CAP_BOLD | 1 << CAP_WARY | 1 << CAP_RAIDER;
+	c.xp2 = 0;
+	CHECK_EQ(cap_offer(&c, earned, o), 0);                   // level 1: none owed
+	c.xp2 = 2;
+	CHECK_EQ(cap_offer(&c, earned, o), 2);
+	CHECK(o[0] == CAP_CASTLE_TAKER && o[1] == CAP_BOLD);
+	CHECK_EQ(cap_offer(&c, 0, o), 0);
+	c.trait[0] = CAP_WARY; c.xp2 = 10;                       // owed another: Bold is shut out by Wary
+	CHECK_EQ(cap_offer(&c, earned, o), 2);
+	CHECK(o[0] == CAP_CASTLE_TAKER && o[1] == CAP_RAIDER);
+}
+
+TEST(captain_backgrounds_offered_are_the_fifths)
+{
+	t_cap_start();
+	int s = t_cap_give(1, 3, 3, 60), k[8];
+	BYTE *r = cap_army(s);
+	CHECK_EQ(cap_backgrounds(r, k), 1);
+	CHECK_EQ(k[0], 3);
+	cap_on_raise(s, 0x00435c44);
+	CHECK_EQ(g_capAsks, 0);                                  // one kind: nothing to ask
+	*(short *)(r + 0x16c) = 20; *(short *)(r + 0x16c + 2 * 4) = 19;   // 60 swords, 20 peasants, 19 pikes of 99
+	CHECK_EQ(cap_backgrounds(r, k), 2);
+	CHECK(k[0] == 0 && k[1] == 3);
+	r[0x196] = 100;                                          // hired men are a kind of their own
+	CHECK_EQ(cap_backgrounds(r, k), 2);
+	CHECK(k[0] == 3 && k[1] == 7);
+	t_rec_off();
+}
+
+TEST(captain_the_background_box_only_for_your_own_raising)
+{
+	t_cap_start();
+	int a = t_cap_give(1, 3, 3, 60);
+	*(short *)(cap_army(a) + 0x16c) = 60;
+	cap_on_raise(a, 0x004a5088);                             // the game's own raising
+	CHECK_EQ(g_capAsks, 0);
+	int b = t_cap_give(2, 3, 3, 60);
+	*(short *)(cap_army(b) + 0x16c) = 60;
+	cap_on_raise(b, 0x00435c44);                             // another lord's
+	CHECK_EQ(g_capAsks, 0);
+	cap_on_raise(a, 0x00435c44);
+	REQUIRE(g_capAsks == 1);
+	CHECK_EQ(g_capAsk[0].kind, CAP_ASK_BG);
+	captain_t c;
+	cap_answer_background(&g_capAsk[0], 0);
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.bg, 0);
+	cap_army(a)[0x14f]++;                                    // another army now: the answer goes nowhere
+	cap_answer_background(&g_capAsk[0], 3);
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.bg, 0);
+	t_rec_off();
+}
+
+TEST(captain_your_trait_is_asked_and_later_keeps_it_owed)
+{
+	t_cap_start();
+	int a = t_cap_give(1, 3, 3, 100), b = t_cap_give(2, 3, 3, 130);
+	t_cap_won(a, b, a, 0, 0, 1);                             // beat a stronger army: level 2, a trait owed
+	captain_t c;
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.trait[0], 0);                                 // not taken for you
+	REQUIRE(g_capAsks == 1);
+	CHECK_EQ(g_capAsk[0].kind, CAP_ASK_TRAIT);
+	CHECK_EQ(g_capAsk[0].trait[0], CAP_BOLD);
+	cap_answer_trait(&g_capAsk[0], 0);                       // later
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.trait[0], 0);
+	cap_answer_trait(&g_capAsk[0], CAP_CASTELLAN);           // not one of the offered
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.trait[0], 0);
+	cap_answer_trait(&g_capAsk[0], CAP_BOLD);
+	REQUIRE(cap_read(a, &c));
+	CHECK_EQ(c.trait[0], CAP_BOLD);
+	t_rec_off();
+}
+
+TEST(captain_joined_armies_ask_which_captain)
+{
+	for (int mode = 0; mode < 5; mode++) {   // asked; both new of one background; another lord's; the game's own; the other chosen
+		t_cap_start();
+		int owner = mode == 2 ? 2 : 1;
+		int a = t_cap_give(owner, 3, 3, 80), b = t_cap_give(owner, 3, mode == 1 ? 3 : 4, 60);
+		cap_sweep();
+		captain_t c, d;
+		REQUIRE(cap_read(a, &c) && cap_read(b, &d));
+		BYTE both[2][7];
+		cap_on_join(a, b, both);
+		memset(cap_army(b), 0, 0x1a4);
+		cap_on_joined(a, b, both, mode != 3);
+		CHECK_EQ(g_capAsks, mode == 0 || mode == 4 ? 1 : 0);
+		if (mode == 4 && g_capAsks) {
+			CHECK_EQ(g_capAsk[0].kind, CAP_ASK_JOIN);
+			cap_answer_join(&g_capAsk[0], 1);
+			captain_t e;
+			REQUIRE(cap_read(a, &e));
+			CHECK(e.name == d.name && e.bg == 4);
+		}
+		t_rec_off();
+	}
+}
+
+TEST(captain_a_split_asks_which_half_then_the_others_background)
+{
+	for (int which = 0; which < 2; which++) {
+		t_cap_start();
+		int a = t_cap_give(1, 3, 3, 80);
+		cap_on_new_army(a);
+		captain_t c, d, e, f;
+		REQUIRE(cap_read(a, &c));
+		c.xp2 = 9; cap_encode(cap_army(a) + CAP_AT, &c);
+		int b = t_cap_give(1, 3, 4, 60);
+		*(short *)(cap_army(b) + 0x16c) = 60;                // pikes and peasants: a background to pick
+		*(short *)(cap_army(a) + 0x16c) = 80;
+		cap_on_split(a, b, 0x00437d5d);
+		REQUIRE(g_capAsks == 1);
+		CHECK_EQ(g_capAsk[0].kind, CAP_ASK_SPLIT);
+		REQUIRE(cap_read(b, &d));
+		cap_ask_t q = g_capAsk[0];
+		g_capAsks = 0;
+		cap_answer_split(&q, which);
+		REQUIRE(cap_read(a, &e) && cap_read(b, &f));
+		CHECK_EQ(e.name, which ? d.name : c.name);
+		CHECK_EQ(f.name, which ? c.name : d.name);
+		CHECK_EQ((which ? f : e).xp2, 9);
+		REQUIRE(g_capAsks == 1);                             // the new captain's background
+		CHECK_EQ(g_capAsk[0].kind, CAP_ASK_BG);
+		CHECK_EQ(g_capAsk[0].a.slot, which ? a : b);
+		t_rec_off();
+	}
+}
+
+TEST(captain_farewells_only_for_yours_who_have_won)
+{
+	const struct { unsigned long from; int owner, wins, said; } k[] = { { 0x004ad0db, 1, 2, 1 }, { 0x004ad301, 1, 1, 1 },
+		{ 0x0043888d, 1, 3, 1 }, { 0x0043888d, 1, 0, 0 }, { 0x004ad0db, 2, 2, 0 }, { 0x004ad38d, 1, 2, 0 }, { 0x004aa6c2, 1, 2, 0 } };
+	for (int i = 0; i < 7; i++) {
+		t_cap_start();
+		int a = t_cap_give(k[i].owner, 3, 3, 80);
+		cap_on_new_army(a);
+		captain_t c;
+		REQUIRE(cap_read(a, &c));
+		c.wins = k[i].wins; cap_encode(cap_army(a) + CAP_AT, &c);
+		cap_on_remove(a, k[i].from, "The Lions");
+		CHECK_EQ(g_capAsks, k[i].said);
+		if (g_capAsks) { CHECK_EQ(g_capAsk[0].kind, CAP_ASK_NOTE); CHECK(g_capAsk[0].line[0][0] && g_capAsk[0].line[1][0]); }
+		t_rec_off();
+	}
+}
+
+TEST(captain_one_who_fell_is_kept_for_the_report)
+{
+	t_cap_start();
+	int a = t_cap_give(2, 3, 3, 100), b = t_cap_give(1, 3, 3, 40);
+	cap_sweep();
+	captain_t c;
+	REQUIRE(cap_read(b, &c));
+	c.wins = 2; cap_encode(cap_army(b) + CAP_AT, &c);
+	t_cap_won(a, b, a, 0, 0, 1);
+	cap_on_fallen(b);
+	CHECK(g_capBattle.side[1].fallen && !g_capBattle.side[1].told);
+	CHECK_EQ(g_capBattle.side[1].c.wins, 2);
+	CHECK(g_capBattle.side[0].c.wins == 1);                  // the winner's as he now is
+	t_rec_off();
+}
+
+TEST(captain_right_click_on_a_split_keeps_the_half_that_stays)
+{
+	t_cap_start();
+	int a = t_cap_give(1, 3, 3, 80);
+	cap_on_new_army(a);
+	captain_t c, d;
+	REQUIRE(cap_read(a, &c));
+	int b = t_cap_give(1, 3, 4, 60);
+	*(short *)(cap_army(b) + 0x16c) = 60;
+	cap_on_split(a, b, 0x00437d5d);
+	REQUIRE(g_capAsks == 1);
+	cap_pop(&g_csAsk);
+	g_csKind = CS_ASK; g_capUi = 1;
+	cap_ui_close();
+	CHECK(!g_capUi);
+	REQUIRE(cap_read(a, &d));
+	CHECK_EQ(d.name, c.name);
+	REQUIRE(g_capAsks == 1);
+	CHECK_EQ(g_capAsk[0].kind, CAP_ASK_BG);
+	t_rec_off();
+}
+
+TEST(captain_hook_on_the_battle_screens_is_where_the_game_has_it)
+{
+	if (!t_map_game()) return;
+	if (known_build()) {
+		static const BYTE k[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };
+		CHECK(!memcmp((void *)0x004224e7, k, 6));
+		g_capOn = TRUE;
+		cap_screens_install();
+		CHECK_EQ(*(BYTE *)0x004224e7, 0xE9);
+		g_capOn = FALSE;
+	}
+	t_unmap_game();
 }

@@ -12511,7 +12511,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (n == 2) g_lbDown = TRUE; else if (n == 3) { g_lbDown = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // (a tilted field's box ends)
 	if (n == 6 && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; }
 	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(-1, -1, fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
-	if (g_capUi) { if (n == 5) { cap_ui_close(); g_menuEatRUp = TRUE; } return 0; }   // the captain's panel
+	if (g_capUi) { if (n == 5) { cap_ui_close(); g_menuEatRUp = TRUE; } if (n == 2) cap_ui_click(fx, fy); return 0; }   // a captain's screen
 	if (n == 2 || n == 3) {   // the army bar's cards (the driver aims at the picture as a player does)
 		int px, py, pw;
 		if (!ab_game_p(fx, fy, &px, &py, &pw)) px = py = -1, pw = 0;
@@ -13330,8 +13330,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && alerts_key(msg, wp)) return 0;   // campaign alerts: G, H, Esc over the history
 	if ((msg == WM_KEYDOWN || msg == WM_CHAR) && co_key(msg, wp)) return 0;   // the county views' O, L and Esc
 	if (msg == WM_RBUTTONUP && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; } // the release of the right-click that closed it
-	if (g_capUi && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {   // the captain's panel: a right-click closes it
+	if (g_capUi && msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {   // a captain's screen: a right-click closes it
 		if (msg == WM_RBUTTONDOWN) { cap_ui_close(); g_menuEatRUp = TRUE; }
+		if (msg == WM_LBUTTONDOWN) { int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); client_to_game(&mx, &my); cap_ui_click(mx, my); }
 		return 0;
 	}
 	if (g_menuOpen) {
@@ -15754,12 +15755,12 @@ static void army_panel_draw(int id)
 	int row = 0;
 	if (cap_gate()) {   // the captain's name, in red on two lines (most are too wide for one): a click opens the panel
 		captain_t c;
-		char who[40], *of;
+		char who[40], more[40];
 		row = 20;
 		if (cap_read(id, &c)) {
-			cap_name(c.name, who, sizeof who);
-			if ((of = strstr(who, " of ")) != NULL) { *of = 0; ctext(of + 1, AP_X + 2, AP_Y + 46, AP_W - 4, small, 0xf9); }
+			cap_two_lines(&c, who, more);
 			ctext(who, AP_X + 2, AP_Y + 34, AP_W - 4, small, 0xf9);
+			ctext(more, AP_X + 2, AP_Y + 46, AP_W - 4, small, 0xf9);
 		}
 	}
 	for (int t = 0; t < 7; t++) { // a row a kind, mercenaries with their kind
@@ -15796,7 +15797,7 @@ static void army_panel_keep(void)
 	int sig = id * 131 + *(const int *)(o + 0x168) * 7 + o[0x196] * 3 + o[0x195];
 	for (int t = 0; t < 7; t++) sig = sig * 31 + *(const short *)(o + 0x16c + t * 2);
 	captain_t cap;
-	if (cap_gate() && cap_read(id, &cap)) sig = sig * 31 + cap.name + 1;
+	if (cap_gate() && cap_read(id, &cap)) sig = (sig * 31 + cap.name + 1) * 31 + cap.trait[0];
 	sig |= 1;
 	BOOL same = g_apDrawn && ap_region(0);
 	if (sig == g_apSig && same) return;
@@ -16079,6 +16080,7 @@ static void menu_scroll_keep(void)
 }
 
 #include "captain_panel.h"
+#include "captain_boxes.h"   // the profile's screen, the questions, the battle screens
 
 // The county map's zoom (DAT_0057cb18): 0 and 1 scroll. The kingdom overview (2) is one fixed
 // picture of the kingdom - the game places it at column 14 and turns scrolling off - widened with
@@ -28386,6 +28388,7 @@ static void install(void)
 	o_load_file = make_trampoline(LOAD_FILE, sizeof kLoadPrologue);
 	if (o_load_file && redirect(LOAD_FILE, sizeof kLoadPrologue, h_load_file)) logf_("file loader hooked");
 	rec_install(); // [Game] Captains or [Debug] BattleRecord only (battle_record.h)
+	cap_screens_install();
 	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
 	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
 	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");

@@ -1,5 +1,7 @@
 /* captains.h - army captains ([Game] Captains=1, off by default): every lord's army is led by a named captain with
- * experience, levels and traits. Build 1: the traits and the background are titles, they change nothing in the game.
+ * experience, levels and traits. The traits and the background are titles: they change nothing in the game yet.
+ * The player is asked (a box of the patch's) about a new army's background, a trait after a win, which captain leads
+ * joined armies and which half of a split one. Whatever happens, the no-box answer is written first; the box changes it.
  * Single player campaigns only: nothing is written when off, in multiplayer or in a custom battle.
  * Our own code; included by lords2hd.c before battle_record.h, whose hooks call the cap_on_* functions here.
  *
@@ -30,7 +32,8 @@ static int g_capDebugTrait[4];       // [Debug] CaptainTraits: the traits (1..9)
 static int g_capQuestion;            // the last of "Autocalc battle?", "Surrender castle?", "Retreat from field?" opened
 
 // The open battle's armies as it began: the result changes their records before it can be judged.
-typedef struct { int slot, owner, name, formed, human, men[8], htype; } cap_side_t;
+// (the captain and the army's name too: the battle screens show them, and the report after an army is gone)
+typedef struct { int slot, owner, name, formed, human, men[8], htype, has, fallen, told; captain_t c; } cap_side_t;
 static struct { int on, calc, quit, thrown, cowner; cap_side_t side[2]; } g_capBattle;   // side 0: the attacker
 
 static BYTE *cap_army(int slot) { return (BYTE *)0x0052f0b0 + slot * 0x1a4; }
@@ -102,6 +105,14 @@ static const char *const kCapBackground[8] = { "Reeve of the levy", "Pavise capt
 static const char *const kCapTraitName[CAP_TRAITS + 1] = { "", "Castle taker", "Castellan", "Bold", "Horse breaker",
 	"Stubborn", "Wary", "Ambusher", "Raider", "Old campaigner" };
 
+// A byname from the first trait earned, shown with the name from then on (traits are never lost).
+static const char *const kCapByname[CAP_TRAITS + 1] = { "", "the Stormer", "the Castellan", "the Bold",
+	"the Horsebreaker", "the Stubborn", "the Wary", "the Fox", "the Raider", "the Old" };
+static const char *cap_byname(const captain_t *c)   // "" = none
+{
+	return c->trait[0] >= 1 && c->trait[0] <= CAP_TRAITS ? kCapByname[c->trait[0]] : "";
+}
+
 static int cap_kind_men(const BYTE *r, int k) { return k < 7 ? ((const short *)(r + 0x16c))[k] : r[0x196]; }
 static int cap_background(const BYTE *r)   // the largest troop kind, hired men a kind of their own; ties to the first
 {
@@ -144,6 +155,158 @@ static int cap_new_name(int slot)
 	return best;
 }
 
+// The name on two lines: the given name, then the byname or else the place.
+static void cap_two_lines(const captain_t *c, char *first, char *second)   // each at least 40
+{
+	char who[40];
+	cap_name(c->name, who, sizeof who);
+	char *of = strstr(who, " of ");
+	lstrcpynA(second, *cap_byname(c) ? cap_byname(c) : of ? of + 1 : "", 40);
+	if (of) *of = 0;
+	lstrcpynA(first, who, 40);
+}
+// Where one line is short of room: "Walter the Wary", else "Walter of Ashby".
+static void cap_short_name(const captain_t *c, char *out, size_t size)
+{
+	char a[40], b[40];
+	cap_two_lines(c, a, b);
+	snprintf(out, size, *b ? "%s %s" : "%s", a, b);
+}
+
+/* ---- what the player is still to be asked ---- */
+
+enum { CAP_ASK_BG = 1, CAP_ASK_TRAIT, CAP_ASK_JOIN, CAP_ASK_SPLIT, CAP_ASK_NOTE };
+// An army as it was when the question came up: a slot is reused, and a captain can move.
+typedef struct { int slot, owner, name, formed, captain; } cap_id_t;
+typedef struct {
+	int kind;
+	cap_id_t a, b;        // the army; a split's other half
+	int trait[2];         // the trait box's offer (the second 0: one only)
+	BYTE cap[2][7];       // a join's two captains: the joined army's own before, and the other
+	int face;             // a line's picture: the captain's background
+	char line[3][96];     // a line's words
+} cap_ask_t;
+#define CAP_ASKS 16
+static cap_ask_t g_capAsk[CAP_ASKS];
+static int g_capAsks;
+// The battle record's line about what the player chose (battle_record.h).
+static void cap_record(const char *what, int slot, int value);
+
+static void cap_reset_asks(void) { g_capAsks = 0; }
+static void cap_push(const cap_ask_t *q) { if (g_capAsks < CAP_ASKS) g_capAsk[g_capAsks++] = *q; }
+static void cap_push_first(const cap_ask_t *q)
+{
+	if (g_capAsks >= CAP_ASKS) g_capAsks--;
+	memmove(g_capAsk + 1, g_capAsk, g_capAsks * sizeof *g_capAsk);
+	g_capAsk[0] = *q;
+	g_capAsks++;
+}
+static BOOL cap_pop(cap_ask_t *q)
+{
+	if (!g_capAsks) return FALSE;
+	*q = g_capAsk[0];
+	memmove(g_capAsk, g_capAsk + 1, --g_capAsks * sizeof *g_capAsk);
+	return TRUE;
+}
+static void cap_identify(cap_id_t *id, int slot)
+{
+	captain_t c;
+	const BYTE *r = cap_army(slot);
+	memset(id, 0, sizeof *id);
+	id->slot = slot;
+	id->owner = r[0]; id->name = r[0x14f]; id->formed = *(const short *)(r + 0x164);
+	id->captain = cap_read(slot, &c) ? c.name : -1;
+}
+static BOOL cap_still(const cap_id_t *id)   // the same army, led by the same captain
+{
+	cap_id_t now;
+	if (!cap_is_army(id->slot)) return FALSE;
+	cap_identify(&now, id->slot);
+	return now.owner == id->owner && now.name == id->name && now.formed == id->formed && now.captain == id->captain;
+}
+static BOOL cap_mine(int slot)   // an army of the player's own
+{
+	const BYTE *r = cap_army(slot);
+	return cap_is_army(slot) && r[1] && (signed char)r[0] == *(const int *)0x0057c8cc;
+}
+
+// The troop kinds a new captain may come from: each at least a fifth of the army, in the game's order (hired men last).
+static int cap_backgrounds(const BYTE *r, int out[8])
+{
+	int total = 0, n = 0;
+	for (int k = 0; k < 8; k++) total += cap_kind_men(r, k);
+	for (int k = 0; k < 8; k++) if (total && 5 * cap_kind_men(r, k) >= total) out[n++] = k;
+	if (!n) out[n++] = cap_background(r);
+	return n;
+}
+static void cap_ask_background(int slot)   // nothing to ask with one kind only
+{
+	int kinds[8];
+	cap_ask_t q = { CAP_ASK_BG };
+	if (cap_backgrounds(cap_army(slot), kinds) < 2) return;
+	cap_identify(&q.a, slot);
+	cap_push(&q);
+}
+
+/* The answers. Each checks that the army is still the one asked about. */
+static void cap_answer_background(const cap_ask_t *q, int bg)
+{
+	captain_t c;
+	if (!cap_still(&q->a) || !cap_read(q->a.slot, &c)) return;
+	c.bg = bg & 7;
+	cap_encode(cap_army(q->a.slot) + CAP_AT, &c);
+	cap_record("background", q->a.slot, c.bg);
+	logf_("captain: army %d's captain is a %s", q->a.slot, kCapBackground[c.bg]);
+}
+static void cap_answer_trait(const cap_ask_t *q, int trait)   // 0: later
+{
+	captain_t c;
+	if (!cap_still(&q->a) || !cap_read(q->a.slot, &c) || (trait != q->trait[0] && trait != q->trait[1])) return;
+	for (int i = 0; trait && i < 4; i++)
+		if (!c.trait[i]) {
+			c.trait[i] = trait;
+			cap_encode(cap_army(q->a.slot) + CAP_AT, &c);
+			cap_record("trait", q->a.slot, trait);
+			logf_("captain: army %d's captain takes %s", q->a.slot, kCapTraitName[trait]);
+			break;
+		}
+}
+static void cap_answer_join(const cap_ask_t *q, int which)   // 0 the joined army's own captain before it, 1 the other
+{
+	captain_t c;
+	if (!cap_is_army(q->a.slot) || (signed char)cap_army(q->a.slot)[0] != q->a.owner || cap_army(q->a.slot)[0x14f] != q->a.name
+		|| !cap_decode(q->cap[which & 1], &c)) return;
+	memcpy(cap_army(q->a.slot) + CAP_AT, q->cap[which & 1], 7);
+	cap_record("lead", q->a.slot, c.name);
+	char name[40];
+	cap_name(c.name, name, sizeof name);
+	logf_("captain: %s leads army %d, as you chose", name, q->a.slot);
+}
+// which: 0 the half that stayed keeps the captain (as it is already), 1 the half that marched off. Then the other
+// half's new captain is asked about.
+static void cap_answer_split(const cap_ask_t *q, int which)
+{
+	int fresh = q->b.slot;
+	if (!cap_still(&q->a) || !cap_still(&q->b)) return;
+	if (which) {
+		BYTE *a = cap_army(q->a.slot) + CAP_AT, *b = cap_army(q->b.slot) + CAP_AT, t[7];
+		memcpy(t, a, 7); memcpy(a, b, 7); memcpy(b, t, 7);
+		captain_t c;
+		fresh = q->a.slot;
+		if (cap_read(fresh, &c)) {
+			c.bg = cap_background(cap_army(fresh));
+			cap_encode(a, &c);
+		}
+		cap_record("swap", q->a.slot, q->b.slot);
+		logf_("captain: army %d's captain goes with the other half (army %d)", q->a.slot, q->b.slot);
+	}
+	int kinds[8];
+	cap_ask_t next = { CAP_ASK_BG };
+	if (cap_backgrounds(cap_army(fresh), kinds) < 2) return;
+	cap_identify(&next.a, fresh);
+	cap_push_first(&next);
+}
+
 /* ---- giving and keeping ---- */
 
 static void cap_give(int slot)
@@ -182,6 +345,44 @@ static void cap_on_new_army(int slot)   // raised, or the half split off (the ca
 	memset(cap_army(slot) + CAP_AT, 0, 7);
 	cap_give(slot);
 }
+// Raised from your own raising screen (the call at 0x435c3f): its background is yours to pick.
+static void cap_on_raise(int slot, unsigned long from)
+{
+	cap_on_new_army(slot);
+	if (from == 0x00435c44 && cap_gate() && cap_mine(slot) && cap_eligible(slot)) cap_ask_background(slot);
+}
+// Your split (the call at 0x437d58): which half keeps the captain, then the other half's background.
+static void cap_on_split(int old, int made, unsigned long from)
+{
+	cap_on_new_army(made);
+	if (from != 0x00437d5d || !cap_gate() || !cap_mine(old) || !cap_mine(made) || !cap_eligible(made)) return;
+	cap_ask_t q = { CAP_ASK_SPLIT };
+	cap_identify(&q.a, old);
+	cap_identify(&q.b, made);
+	if (q.a.captain >= 0) cap_push(&q);
+}
+// An army of yours is about to be removed by the game (the callers' return addresses: hunger, the hired company gone,
+// your disbanding). Other causes are silent, and so is a captain who never won.
+static void cap_on_remove(int slot, unsigned long from, const char *army)
+{
+	captain_t c;
+	if (!cap_gate() || !cap_mine(slot) || !cap_read(slot, &c) || !c.wins) return;
+	cap_ask_t q = { CAP_ASK_NOTE };
+	char name[40];
+	cap_short_name(&c, name, sizeof name);
+	q.face = c.bg;
+	if (from == 0x004ad0db) {
+		snprintf(q.line[0], 96, "%s have perished for want of food.", army);
+		snprintf(q.line[1], 96, "%s is lost with them.", name);
+	} else if (from == 0x004ad301) {
+		snprintf(q.line[0], 96, "%s has no men left to lead,", name);
+		snprintf(q.line[1], 96, "and is gone from your service.");
+	} else if (from == 0x0043888d) {
+		snprintf(q.line[0], 96, "%s are disbanded.", army);
+		snprintf(q.line[1], 96, "%s goes home after %d %s won.", name, c.wins, c.wins == 1 ? "battle" : "battles");
+	} else return;
+	cap_push(&q);
+}
 
 static void cap_on_join(int a, int b, BYTE both[2][7])
 {
@@ -191,7 +392,7 @@ static void cap_on_join(int a, int b, BYTE both[2][7])
 	if (cap_is_army(b)) memcpy(both[1], cap_army(b) + CAP_AT, 7);
 }
 // The captain with more experience leads the joined army; on a tie the one whose army stays. The other is gone.
-static void cap_on_joined(int a, int b, BYTE both[2][7])
+static void cap_on_joined(int a, int b, BYTE both[2][7], BOOL ask)
 {
 	captain_t first, second;
 	if (!cap_gate() || cap_is_army(b) || !cap_eligible(a)) return;   // (b still there: the join was refused)
@@ -202,11 +403,39 @@ static void cap_on_joined(int a, int b, BYTE both[2][7])
 	char name[40];
 	cap_name(c.name, name, sizeof name);
 	logf_("captain: %s leads the joined army %d", name, a);
+	// Yours, two captains, and something to choose between: two new ones of one background are as good as each other.
+	if (!ask || !one || !two || !cap_mine(a)) return;
+	BOOL fresh = !first.xp2 && !first.wins && !first.trait[0] && !second.xp2 && !second.wins && !second.trait[0];
+	if (fresh && first.bg == second.bg) return;
+	cap_ask_t q = { CAP_ASK_JOIN };
+	cap_identify(&q.a, a);
+	memcpy(q.cap, both, sizeof q.cap);
+	cap_push(&q);
 }
 
 static void cap_on_season(void) { cap_sweep(); }
 
 /* ---- battles ---- */
+
+static const char *game_str(int table, int idx);
+static const char *(*g_capString)(int, int) = game_str;   // (the game's words; the tests give their own)
+// An army's name as the patch writes it: without the game's quotes and full stop. From its lord and its name's number,
+// so it can still be written when the army is gone.
+static void cap_army_name_of(int owner, int name, char *out, int size)
+{
+	char raw[64];
+	lstrcpynA(raw, g_capString(owner + 0x5d, name), sizeof raw);
+	char *a = raw, *e;
+	while (*a && (strchr("\"'.", *a) || (BYTE)*a >= 0x80)) a++;
+	e = a + lstrlenA(a);
+	while (e > a && (strchr("\"'. ", e[-1]) || (BYTE)e[-1] >= 0x80)) e--;
+	*e = 0;
+	lstrcpynA(out, a, size);
+}
+static void cap_army_name(int slot, char *out, int size)
+{
+	cap_army_name_of((signed char)cap_army(slot)[0], cap_army(slot)[0x14f], out, size);
+}
 
 static void cap_take_side(cap_side_t *s, int slot)
 {
@@ -216,6 +445,19 @@ static void cap_take_side(cap_side_t *s, int slot)
 	const BYTE *r = cap_army(slot);
 	s->owner = r[0]; s->name = r[0x14f]; s->formed = *(const short *)(r + 0x164); s->human = r[1]; s->htype = r[0x195];
 	for (int k = 0; k < 8; k++) s->men[k] = cap_kind_men(r, k);
+	s->has = cap_read(slot, &s->c);
+}
+// The army in slot is being removed by the battle's result: its side keeps what it was, and says it fell.
+static void cap_on_fallen(int slot)
+{
+	captain_t c;
+	for (int i = 0; i < 2; i++) {
+		cap_side_t *s = &g_capBattle.side[i];
+		if (s->slot != slot || !s->has) continue;
+		if (cap_read(slot, &c)) s->c = c;
+		s->fallen = 1;
+		s->told = !(s->human && s->c.wins);   // (yours, with a battle won: owed a farewell)
+	}
 }
 static void cap_take_battle(void)
 {
@@ -259,17 +501,27 @@ static void cap_on_calc(unsigned long from)
 	if (from >= 0x0043be65 && from < 0x0043bee6 && (g_capQuestion == 11 || g_capQuestion == 12)) g_capBattle.quit = 1;
 }
 
-// A computer lord's captain who is owed a trait takes the first one this win earned (yours are offered later).
-static void cap_take_trait(captain_t *c, int earned)
+// The traits this win offers: up to two of those it earned, in order, if the captain is owed one. Bold and Wary shut
+// each other out.
+static int cap_offer(const captain_t *c, int earned, int out[2])
 {
-	int held = 0, have = 0;
+	int held = 0, have = 0, n = 0;
+	out[0] = out[1] = 0;
 	for (int i = 0; i < 4; i++) if (c->trait[i]) { held++; have |= 1 << c->trait[i]; }
-	if (cap_level(c->xp2) / 2 - held <= 0) return;
-	for (int t = 1; t <= CAP_TRAITS; t++) {
+	if (cap_level(c->xp2) / 2 - held <= 0) return 0;
+	for (int t = 1; t <= CAP_TRAITS && n < 2; t++) {
 		if (!(earned & (1 << t)) || have & (1 << t)) continue;
 		if ((t == CAP_BOLD && have & (1 << CAP_WARY)) || (t == CAP_WARY && have & (1 << CAP_BOLD))) continue;
-		for (int i = 0; i < 4; i++) if (!c->trait[i]) { c->trait[i] = t; return; }
+		out[n++] = t;
 	}
+	return n;
+}
+// A computer lord's captain takes the first one offered.
+static void cap_take_trait(captain_t *c, int earned)
+{
+	int offer[2];
+	if (!cap_offer(c, earned, offer)) return;
+	for (int i = 0; i < 4; i++) if (!c->trait[i]) { c->trait[i] = offer[0]; return; }
 }
 
 // Before the game applies the result: the winner's captain gains experience by how strong the loser was.
@@ -297,7 +549,7 @@ static void cap_on_result(void)
 	cap_name(c.name, name, sizeof name);
 	logf_("captain: %s won: experience +%d.%d, now %d.%d (level %d), %d battles won", name, gain / 2, gain % 2 * 5,
 		c.xp2 / 2, c.xp2 % 2 * 5, cap_level(c.xp2), c.wins);
-	if (!w->human) {
+	{
 		int before = cap_total(w->men), after = 0, lmen = cap_total(l->men);
 		for (int k = 0; k < 8; k++) after += cap_kind_men(cap_army(winner), k);
 		int knights = l->men[6] + (l->htype == 6 ? l->men[7] : 0);
@@ -311,9 +563,17 @@ static void cap_on_result(void)
 		if (attacking && 2 * enemy >= mine && 4 * enemy < 3 * mine) earned |= 1 << CAP_AMBUSHER;
 		if (attacking && g_capBattle.cowner != 0 && g_capBattle.cowner != w->owner) earned |= 1 << CAP_RAIDER;
 		if (c.wins >= 6) earned |= 1 << CAP_OLD_CAMPAIGNER;
-		cap_take_trait(&c, earned);
+		if (!w->human) cap_take_trait(&c, earned);
+		cap_encode(cap_army(winner) + CAP_AT, &c);
+		g_capBattle.side[attacking ? 0 : 1].c = c;
+		int offer[2];
+		if (w->human && cap_mine(winner) && cap_offer(&c, earned, offer)) {
+			cap_ask_t q = { CAP_ASK_TRAIT };
+			cap_identify(&q.a, winner);
+			q.trait[0] = offer[0]; q.trait[1] = offer[1];
+			cap_push(&q);
+		}
 	}
-	cap_encode(cap_army(winner) + CAP_AT, &c);
 }
 
 // After it: an assault of yours or theirs, fought and thrown back with over half the men lost, maims the captain.
@@ -333,6 +593,13 @@ static void cap_on_result_done(void)
 	char name[40];
 	cap_name(c.name, name, sizeof name);
 	logf_("captain: %s is maimed", name);
+	if (!cap_mine(att->slot)) return;
+	cap_ask_t q = { CAP_ASK_NOTE };
+	cap_short_name(&c, name, sizeof name);
+	q.face = c.bg;
+	snprintf(q.line[0], 96, "%s was carried from the walls", name);
+	snprintf(q.line[1], 96, "sorely hurt.");
+	cap_push(&q);
 }
 
 // A save made during a battle goes straight back into it, so the armies are taken again (as the battle began).
@@ -340,6 +607,7 @@ static void cap_on_load(void)
 {
 	g_capQuestion = 0;
 	g_capBattle.on = 0;
+	cap_reset_asks();
 	if (!cap_gate()) return;
 	cap_sweep();
 	cap_take_battle();
