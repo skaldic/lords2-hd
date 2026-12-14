@@ -56,10 +56,11 @@ static const char *const kCsEffect[CAP_TRAITS + 2][3] = {
 	{ "Takes 5% less hand to hand", "Marches 1 move less" },
 	{ "Marches 1 move less" },
 };
-static const char *const kCsWhy[CAP_TRAITS + 1] = { "", "You stormed a castle.", "You held your castle.",
-	"You beat a stronger army.", "The enemy had many knights.", "A quarter of your men were left.",
-	"You kept two thirds of your men.", "You fell on a weaker army.", "You won in another lord's land.",
-	"Six battles won or more." };
+// why the trait is offered, in two lines
+static const char *const kCsWhy[CAP_TRAITS + 1][2] = { { "" }, { "You stormed a castle." }, { "You held your castle." },
+	{ "You beat a stronger army." }, { "The enemy had many knights." }, { "A quarter of your men,", "or fewer, were left." },
+	{ "Two thirds of your men,", "or more, came through." }, { "You fell on a weaker army." },
+	{ "You won in another", "lord's land." }, { "Six battles won or more." } };
 
 static void cs_hit(int x, int y, int w, int h, int id)
 {
@@ -101,14 +102,10 @@ static void cs_draw_background(int x0, int y0)
 		cp_picture(CS_SMALL_FRAMES + bg, x0 + 24, y, 56, 72);
 		CS_TEXT(kCapBackground[bg], x0 + 92, y + 2, CS_BODY, CS_INK);
 		snprintf(s, sizeof s, "%d %s", cap_kind_men(cap_army(g_csAsk.a.slot), bg), bg < 7 ? kCpTroops[bg] : "hired men");
-		CS_TEXT(s, x0 + 92, y + 22, CS_SMALL, CS_RED);
+		CS_TEXT(s, x0 + 92 + CS_WIDTH(kCapBackground[bg], CS_BODY) + 14, y + 4, CS_SMALL, CS_RED);
 		char line[3][64];
 		cp_background_lines(bg, 1 + 2 * rank, cap_level(c.xp2), line);
-		const char *wrapped[6];
-		char wbuf[6][64];
-		int nl = 0;
-		for (int k = 0; k < 3; k++) nl = cp_wrap(line[k], g_csW - 190, wrapped, wbuf, nl, 4);
-		for (int k = 0; k < nl; k++) CS_TEXT(wrapped[k], x0 + 92, y + 36 + k * (nl > 3 ? 10 : 12), CS_SMALL, CS_INK);
+		for (int k = 0; k < 3; k++) CS_TEXT(line[k], x0 + 92, y + 23 + k * 14, CS_SMALL, CS_INK);
 		cs_button(x0 + g_csW - 88, y + 24, 66, "Choose", CB_PICK + bg);
 	}
 	captain_t now = c;
@@ -127,18 +124,18 @@ static void cs_draw_trait(int x0, int y0)
 	int n = g_csAsk.trait[1] ? 2 : 1;
 	for (int i = 0; i < n; i++) {
 		int t = g_csAsk.trait[i], w = 218, x = n == 1 ? x0 + (g_csW - w) / 2 : x0 + 16 + i * (w + 12), y = y0 + 64;
-		cp_box(x, y, w, 222);
+		cp_box(x, y, w, 236);
 		cp_picture(CS_BIG_FRAMES + t - 1, x + (w - 64) / 2, y + 10, 64, 64);
 		cs_centre(kCapTraitName[t], x, y + (t == CAP_WARY ? 86 : 82), w, t == CAP_WARY ? CS_BODY : CS_TITLE, CS_INK);
 		char q[64];
 		snprintf(q, sizeof q, "\"%s\"", kCsQuirk[t]);
 		cs_centre(q, x, y + 114, w, CS_SMALL, CS_INK);
 		for (int k = 0; k < 3; k++) if (kCsEffect[t][k]) cs_centre(kCsEffect[t][k], x, y + 134 + k * 13, w, CS_SMALL, CS_INK);
-		cs_centre(kCsWhy[t], x, y + 176, w, CS_SMALL, CS_RED);
-		cs_button(x + (w - 86) / 2, y + 193, 86, "Take it", CB_PICK + t);
+		for (int k = 0; k < 2; k++) if (kCsWhy[t][k]) cs_centre(kCsWhy[t][k], x, y + 178 + k * 13, w, CS_SMALL, CS_RED);
+		cs_button(x + (w - 86) / 2, y + 208, 86, "Take it", CB_PICK + t);
 	}
-	cs_button(x0 + (g_csW - 86) / 2, y0 + 294, 86, "Later", CB_LATER);
-	cs_centre("Titles only for now: traits change nothing yet.", x0, y0 + 324, g_csW, CS_SMALL, CS_INK);
+	cs_button(x0 + (g_csW - 86) / 2, y0 + 302, 86, "Later", CB_LATER);
+	cs_centre("Titles only for now: traits change nothing yet.", x0, y0 + 328, g_csW, CS_SMALL, CS_INK);
 }
 
 // "Horse breaker, Wary" (or "No traits yet"), broken for a narrow column
@@ -184,8 +181,9 @@ static void cs_draw_join(int x0, int y0)
 		cs_button(x + (w - 86) / 2, y + 219, 86, "Leads", CB_PICK + i);
 	}
 	cap_name(c[keeps].name, army, sizeof army);
-	snprintf(s, sizeof s, "Right-click: %s leads. The other captain leaves your service.", army);
-	cs_centre(s, x0, y0 + g_csH - 26, g_csW, CS_SMALL, CS_INK);
+	cs_centre("The other captain leaves your service.", x0, y0 + g_csH - 32, g_csW, CS_SMALL, CS_INK);
+	snprintf(s, sizeof s, "Right-click: %s leads.", army);
+	cs_centre(s, x0, y0 + g_csH - 19, g_csW, CS_SMALL, CS_INK);
 }
 
 static void cs_draw_split(int x0, int y0)
@@ -196,7 +194,7 @@ static void cs_draw_split(int x0, int y0)
 	cap_name(c.name, name, sizeof name);
 	cp_picture(CS_FACE_FRAMES + c.bg, x0 + 28, y0 + 12, 34, 44);
 	cs_title(name, x0, y0 + 14, g_csW);
-	cs_centre("The army is divided. Which half does this captain lead?", x0, y0 + 46, g_csW, CS_SMALL, CS_INK);
+	cs_centre("Which half does this captain lead?", x0, y0 + 46, g_csW, CS_SMALL, CS_INK);
 	for (int i = 0; i < 2; i++) {
 		int slot = i ? g_csAsk.b.slot : g_csAsk.a.slot;
 		int w = 236, x = x0 + 14 + i * (w + 12), y = y0 + 64;
@@ -231,7 +229,7 @@ static void cs_draw_note(int x0, int y0)
 	}
 	for (int i = 0; i < n; i++) CS_TEXT(wrapped[i], x0 + 96, y0 + 34 + i * 18, CS_BODY, CS_INK);
 	cs_centre("Click to close", x0, y0 + g_csH - 26, g_csW, CS_SMALL, CS_INK);
-	cs_hit(x0, y0, g_csW, g_csH, CB_CLOSE);
+	cs_hit(-1000, -1000, 3000, 3000, CB_CLOSE);   // a note: any click
 }
 
 /* ---- the list of traits ---- */
@@ -266,7 +264,7 @@ static void cs_draw_list(int x0, int y0)
 
 static void cs_size(void)
 {
-	static const int size[6][2] = { { 0, 0 }, { 480, 0 }, { 480, 352 }, { 512, 352 }, { 512, 320 }, { 416, 144 } };
+	static const int size[6][2] = { { 0, 0 }, { 560, 0 }, { 480, 352 }, { 512, 352 }, { 512, 320 }, { 416, 144 } };
 	if (g_csKind == CS_PROFILE) { g_csW = CP_W; g_csH = CP_H; }
 	else if (g_csKind == CS_LIST) { g_csW = 576; g_csH = 416; }
 	else {
@@ -553,7 +551,7 @@ static void cap_battle_draw(int left, int right, int mode)
 		cap_side_t *s = NULL;
 		for (int k = 0; k < 2; k++) if (g_capBattle.side[k].slot == slot && g_capBattle.side[k].has) s = &g_capBattle.side[k];
 		if (!s) continue;   // (a county's own defenders: none)
-		int fx = i ? 390 : 56, cx = i ? (mode ? 318 : 340) : 140, fy = 176;
+		int fx = i ? 390 : 56, cx = i ? 340 : 140, fy = 176;
 		cp_picture(CS_FACE_FRAMES + (s->c.bg & 7), fx, fy, 34, 44);
 		char name[40], line[96];
 		cap_short_name(&s->c, name, sizeof name);
@@ -565,8 +563,9 @@ static void cap_battle_draw(int left, int right, int mode)
 			cs_centre(line, cx - 100, 433, 200, CS_SMALL, CS_RED);
 			s->told = 1;
 		} else {
-			snprintf(line, sizeof line, "%s, level %d", name, cap_level(s->c.xp2));
-			cs_centre(line, cx - 100, 424, 200, CS_SMALL, CS_RED);
+			cs_centre(name, cx - 100, 421, 200, CS_SMALL, CS_RED);   // two lines: on one, the two sides' run together
+			snprintf(line, sizeof line, "Level %d", cap_level(s->c.xp2));
+			cs_centre(line, cx - 100, 433, 200, CS_SMALL, CS_RED);
 		}
 		g_csFace[i].x = cx - 80; g_csFace[i].y = 418; g_csFace[i].w = 160; g_csFace[i].h = 28;
 		g_csFace[i].screen = *(BYTE *)0x004eac50;

@@ -235,7 +235,7 @@ static void cp_draw(const cp_show_t *show_)
 	char s[96], name[40], a[16], b[16];
 	cap_name(c.name, name, sizeof name);
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, CP_W / 16, CP_H / 16);
-	ctext(name, x0, y0 + 22, CP_W, title, ink);
+	ctext(name, x0, y0 + (*name == 'W' ? 26 : 22), CP_W, *name == 'W' ? body : title, ink);   // (the large W reads as M)
 	// level and the way to the next
 	wsprintfA(s, "Level %d", level);
 	text(s, x0 + 30, y0 + 46, body, ink);
