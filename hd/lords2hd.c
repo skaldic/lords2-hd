@@ -8665,6 +8665,11 @@ static void castle_ground(float *hgt, const BYTE *msk)
 		if (wk[i] && wk[i + 1] && wk[i + n]) continue;
 		worst = max(worst, max(fabsf(hgt[i + 1] - hgt[i]), fabsf(hgt[i + n] - hgt[i])) / 8);
 	}
+	if (worst > 0.9f) {   // (a gate or a tower out in the water: its foot would tear the ground)
+		for (int i = 0; i < nn; i++) hgt[i] = 0;
+		logf_("battle ground: the castle stands level (a hill would be %.2f steep somewhere)", worst);
+		goto done;
+	}
 	logf_("battle ground: the castle stands %.0f high (%.1f cells from its walls to the water; steepest ground %.2f)", top, (float)room / BL_R, worst);
 done:
 	free(wk); free(in); free(dw); free(dh); free(st);
@@ -12007,7 +12012,7 @@ static const char kTlShader[] =
 "  float2 e = float2((26u >> k) & 1, (52u >> k) & 1), s = r.xy + B.yz + e * r.zw;\n"
 "  float dy = proj(f.xy, hgt(f.xy)).y - flat(f.xy).y;\n"   // the feet's lift: the sprite stands where they are
 "  VS2 o; o.src = s; o.id = (uint)f.z; o.hd = a.xy + e * r.zw / A.z * 2; o.far = float3(f.w, f.xy);\n"
-"  o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - 0.001); return o; }\n"
+"  o.pos = ndc(float2(s.x, s.y + dy), 0.9 - f.y / 3200 - (f.w > 0.5 && a.z < -1e8 ? 0.005 : 0.001)); return o; }\n"   // (a mark beyond the frame: a ring reaches below its man's feet, over the ground there)
 "float4 psS(VS2 i) : SV_Target {\n"
 "  if (i.far.x > 0.5) {\n"   // beyond the frame: its own HD art, lit where it stands
 "    float4 c = Fa.Load(int3(int2(floor(i.hd)), 0)); if (c.a < 0.01) discard;\n"
