@@ -8674,11 +8674,11 @@ static void castle_ground(float *hgt, const BYTE *msk)
 done:
 	free(wk); free(in); free(dw); free(dh); free(st);
 }
-// [Debug] Battle25DShade=percent (a trial, off): with the sun off, the slopes alone shaded a little, as the castles' art is lit
+// With the sun off, the tilted view's slopes alone shaded a little (25%, the user's choice, 2026-12-14; [Debug] Battle25DShade=percent, 0 none), as the castles' art is lit
 // (from the upper left): those facing away darker, those facing it a little lighter; no cast shadows, level ground as drawn.
 static void bl_shade(const float *hgt, DWORD *out)
 {
-	int pc = GetPrivateProfileIntA("Debug", "Battle25DShade", 0, g_iniPath);
+	int pc = GetPrivateProfileIntA("Debug", "Battle25DShade", 25, g_iniPath);
 	const int n = BL_N;
 	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
 		int i = y * n + x, r = 3, xm = max(0, x - r), xp = min(n - 1, x + r), ym = max(0, y - r), yp = min(n - 1, y + r), v = 128;
