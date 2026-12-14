@@ -8604,22 +8604,21 @@ static BOOL g_csNew;   // a battle has begun: a siege's hill is worked out once,
 // A siege's ground (with the tilt): the castle stands on its hill. As castles did: the top levelled, the walls at its edge, the
 // ground falling away outside them (the motte's and the ringwork's shape). The top is the works (the cells with a level, byte
 // +4, the gates' roofs, flag 4) and what they close in: the ground within 7 cells of works on all sides, and every hole in
-// that. It is level all over, so no wall or tower bends. From there the ground falls to the country round it over 5 cells, or
-// to the water where that is nearer; the water lies where it lies. The height goes by the room there is between the walls and
-// the water, at the slope the fields' own hills have at most (about 0.5): a water castle stands low, one on dry land high.
+// that. It is level all over, so no wall or tower bends. From there the ground falls to the country round it, or to the water
+// where that is nearer, nowhere steeper than CS_SLOPE (as steep as the fields' own hills get): so the height goes by the
+// room there is between the walls and the water. A castle in its moat stands level with the country, one on dry land high.
 // hgt: the country's heights, in HD pixels (samples); msk: the water.
-#define CS_TOP 112.0f                // the highest a castle stands
-#define CS_LOW 40.0f                 // the lowest
-#define CS_SLOPE 0.55f
-#define CS_FALL 5                    // cells the ground falls over
+#define CS_TOP 144.0f                // the highest a castle stands
+#define CS_SLOPE 0.6f                // HD pixels down a pixel out, at most
+#define CS_FALL 6                    // cells the ground falls over
 static void castle_ground(float *hgt, const BYTE *msk)
 {
 	const int n = BL_N, nn = BL_N * BL_N, reach = 7 * BL_R + BL_R / 4;
 	const BYTE *cells = (const BYTE *)0x005440e0;
 	BYTE *wk = calloc(nn, 1), *in = calloc(nn, 1);
-	float *dw = malloc(nn * sizeof(float)), *dh = malloc(nn * sizeof(float)), *t = malloc(nn * sizeof(float));
+	float *dw = malloc(nn * sizeof(float)), *dh = malloc(nn * sizeof(float));
 	int *st = malloc(nn * sizeof(int)), nw = 0;
-	if (!wk || !in || !dw || !dh || !t || !st) goto done;
+	if (!wk || !in || !dw || !dh || !st) goto done;
 	for (int i = 0; i < nn; i++) {
 		const BYTE *c = cells + ((i / n / BL_R) * 80 + (i % n) / BL_R) * 8;
 		wk[i] = c[4] != 0 || (c[1] & 4) != 0; nw += wk[i];
@@ -8639,28 +8638,52 @@ static void castle_ground(float *hgt, const BYTE *msk)
 		if (y > 0 && !in[i - n]) { in[i - n] = 2; st[sp++] = i - n; }
 		if (y < n - 1 && !in[i + n]) { in[i + n] = 2; st[sp++] = i + n; }
 	}
-	for (int i = 0; i < nn; i++) in[i] = in[i] != 2 && (wk[i] || !msk[i]);
-	// the room: how far the works are from the water (all but the nearest twentieth of them)
+	// the room: the works' nearest water (a bridge's or a gate's few cells in it aside: the nearest hundredth), and the height it allows
 	bl_dist(msk, dw, n);
-	int hist[12 * BL_R + 1] = { 0 }, room = 0, sum = 0;
-	for (int i = 0; i < nn; i++) if (wk[i]) hist[(int)min(12.0f * BL_R, dw[i])]++;
-	while (room < 12 * BL_R && (sum += hist[room]) * 20 < nw) room++;
-	float top = max(CS_LOW, min(CS_TOP, 8.0f * room * CS_SLOPE)), set = (float)GetPrivateProfileIntA("Debug", "Battle25DCastle", 0, g_iniPath);
-	if (set > 0) top = set;
-	// a cell's margin of level ground outside the walls, then down
-	bl_dist(in, dh, n);
-	for (int i = 0; i < nn; i++) {
-		float d = max(0.0f, dh[i] - BL_R), f = min(1.0f, d / (CS_FALL * BL_R));
-		float v = 1 - f * f * (3 - 2 * f);
-		if (dw[i] < 12 * BL_R) v = min(v, dw[i] / max(1.0f, dw[i] + dh[i]) * (d > 0 ? 1.0f : 1.3f));
-		v = in[i] ? 1 : min(1.0f, v);
-		hgt[i] = msk[i] ? -6.0f : hgt[i] + (top - hgt[i]) * v;
+	int hist[40 * BL_R + 1] = { 0 }, room = 0, sum = 0;
+	for (int i = 0; i < nn; i++) if (wk[i]) hist[(int)min(40.0f * BL_R, dw[i])]++;
+	while (room < 40 * BL_R && (sum += hist[room]) * 100 < nw) room++;
+	float top = min(CS_TOP, 8.0f * room * CS_SLOPE), set = (float)GetPrivateProfileIntA("Debug", "Battle25DCastle", 0, g_iniPath);
+	if (set > 0) top = min(set, 8.0f * room * CS_SLOPE);
+	if (room < 2 * BL_R) {   // walls that rise out of the water: no room for a bank, so all level, as moated castles stand
+		for (int i = 0; i < nn; i++) hgt[i] = 0;
+		logf_("battle ground: the castle stands level in its water (%.1f cells from its walls)", (float)room / BL_R);
+		goto done;
 	}
-	bl_box(hgt, t, n, 3); bl_box(hgt, t, n, 2);
-	for (int i = 0; i < nn; i++) if (in[i]) hgt[i] = top;   // (level to the last wall)
-	logf_("battle ground: the castle stands %.0f high (%.1f cells from its walls to the water)", top, (float)room / BL_R);
+	for (int i = 0; i < nn; i++) in[i] = wk[i] || (in[i] == 1 && dw[i] >= room);   // (the yards' ground right by the water: the bank)
+	float most = 1;
+	for (int i = 0; i < nn; i++) most = max(most, hgt[i]);
+	bl_dist(in, dh, n);
+	for (int i = 0; i < nn; i++) {   // half a cell of level ground outside the walls, then down; the country lower than the castle
+		float low = max(0.0f, hgt[i]) / most * 0.5f * top, f = min(1.0f, max(0.0f, dh[i] - BL_R / 2) / (CS_FALL * BL_R));
+		float h = low + (top - low) * (1 - f * f * (3 - 2 * f));
+		hgt[i] = msk[i] ? 0 : in[i] ? top : min(h, 8.0f * CS_SLOPE * dw[i]);
+	}
+	float worst = 0;   // (the steepest step from sample to sample outside the works: what the tilt stretches or folds)
+	for (int y = 0; y < n - 1; y++) for (int x = 0; x < n - 1; x++) {
+		int i = y * n + x;
+		if (wk[i] && wk[i + 1] && wk[i + n]) continue;
+		worst = max(worst, max(fabsf(hgt[i + 1] - hgt[i]), fabsf(hgt[i + n] - hgt[i])) / 8);
+	}
+	logf_("battle ground: the castle stands %.0f high (%.1f cells from its walls to the water; steepest ground %.2f)", top, (float)room / BL_R, worst);
 done:
-	free(wk); free(in); free(dw); free(dh); free(t); free(st);
+	free(wk); free(in); free(dw); free(dh); free(st);
+}
+// [Debug] Battle25DShade=percent (a trial, off): with the sun off, the slopes alone shaded a little, as the castles' art is lit
+// (from the upper left): those facing away darker, those facing it a little lighter; no cast shadows, level ground as drawn.
+static void bl_shade(const float *hgt, DWORD *out)
+{
+	int pc = GetPrivateProfileIntA("Debug", "Battle25DShade", 0, g_iniPath);
+	const int n = BL_N;
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		int i = y * n + x, r = 3, xm = max(0, x - r), xp = min(n - 1, x + r), ym = max(0, y - r), yp = min(n - 1, y + r), v = 128;
+		if (pc > 0) {
+			float gx = (hgt[y * n + xp] - hgt[y * n + xm]) / (8 * (xp - xm)), gy = (hgt[yp * n + x] - hgt[ym * n + x]) / (8 * (yp - ym));
+			float d = (gx + gy) * 0.7071f;   // up towards the lower right: facing the light
+			v = (int)(128 * (1 + (d > 0 ? 0.5f : 1.0f) * max(-1.0f, min(1.0f, d / 0.6f)) * pc / 100.0f) + 0.5f);
+		}
+		out[i] = (DWORD)v << 16 | (DWORD)v << 8 | (DWORD)v;
+	}
 }
 static void bl_build(int season)
 {
@@ -8806,8 +8829,8 @@ static void bl_build(int season)
 	bl_box(hgt, lit, n, 7); bl_box(hgt, lit, n, 7); bl_box(hgt, lit, n, 7);   // the picture's ground smoother still (the rule keeps the heights above): no creases in the light
 	if (IN_SIEGE) {   // the country round a castle lies low; the castle on its hill. No sun: the castles' art has its shadows painted in
 		g_hgBuilt = FALSE;   // (the castles keep the game's own rule)
-		for (int i = 0; i < nn; i++) { hgt[i] *= 0.3f; out[i] = 0x808080; }
 		castle_ground(hgt, msk);
+		bl_shade(hgt, out);
 		free(flat); flat = NULL;
 		goto built;
 	}
@@ -8822,7 +8845,7 @@ static void bl_build(int season)
 		if (msk[i]) hgt[i] = -6.0f;
 	}
 	if (flat) memcpy(flat, hgt, nn * sizeof(float));   // (the tilt's ground: without the canopy, whose steps it stretched into streaks along the woods)
-	if (!g_sunSet) { for (int i = 0; i < nn; i++) out[i] = 0x808080; goto built; }
+	if (!g_sunSet) { bl_shade(hgt, out); goto built; }
 	bl_blur(tmp, lit, n);
 	for (int i = 0; i < nn; i++) {   // the canopy: its full height for the shadows it casts, some of it for its shape
 		float c = tmp[i] * (34.0f + 9.0f * bl_hash(i % n, i / n, seed));
@@ -9640,6 +9663,13 @@ static const BYTE *tl_far_art(const BYTE *buf, int frame, const char **name)   /
 	}
 	return NULL;
 }
+// The cells the game draws after the troops (flag 4, FUN_004bd07f: the gates' roofs) hide the men under them: in the frame the
+// picture has it so, beyond it their pixels are left out. x, y: a frame's pixel.
+static BOOL tl_far_roof(int x, int y)
+{
+	int c = (int)floorf((x - *(int *)0x004e6558) / 32.0f) + *(int *)0x004e657c, r = (int)floorf((y - *(int *)0x004e6554) / 32.0f) + *(int *)0x004e6580;
+	return c >= 0 && c < 80 && r >= 0 && r < 80 && (((const BYTE *)0x005440e0)[(r * 80 + c) * 8 + 1] & 4);
+}
 static void tl_far_put(tl_list *L, const BYTE *buf, int frame, int x, int y, int ax, int ay, BOOL mark, int top)   // at x, y as it is
 {
 	const BYTE *p = tl_far_art(buf, frame, NULL), *raw = NULL;
@@ -9652,7 +9682,10 @@ static void tl_far_put(tl_list *L, const BYTE *buf, int frame, int x, int y, int
 		if (w > 64 || h > 16 || *(const int *)(e + 4) <= 0 || *(const int *)(e + 4) > 0x4baf0) return;
 	}
 	if (y >= top || w <= 0 || h <= 0) return;
-	for (int i = 0; i < L->fn; i++) if (L->f[i].set == buf && L->f[i].frame == frame) {   // a frame already copied (a formation shares them): its pixels again
+	BOOL roof = FALSE;
+	if (IN_SIEGE && !mark && ax < 100000) for (int r = 0; r <= h && !roof; r += 16) for (int c = 0; c <= w && !roof; c += 16) roof = tl_far_roof(x + min(c, w - 1), y + min(r, h - 1));
+	if (roof) frame |= 0x10000;   // (its own pixels: not shared)
+	for (int i = 0; i < L->fn && !roof; i++) if (L->f[i].set == buf && L->f[i].frame == frame) {   // a frame already copied (a formation shares them): its pixels again
 		tl_rec e = L->f[i];
 		e.x = x; e.y = y; e.ax = ax; e.ay = ay;
 		L->f[L->fn++] = e;
@@ -9665,7 +9698,7 @@ static void tl_far_put(tl_list *L, const BYTE *buf, int frame, int x, int y, int
 	for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) if (idx[r * w + c]) { foot = r; c0 = min(c0, c); c1 = max(c1, c); }
 	if (foot < 0) return;
 	DWORD *o = L->fpool + L->fused;
-	for (int R = 0; R < 2 * h; R++) for (int C = 0; C < 2 * w; C++) { BYTE v = idx[(R / 2) * w + C / 2]; o[R * 2 * w + C] = v ? (hd ? hd[R * 2 * w + C] : g_lut[v]) | 0xff000000u : 0; }
+	for (int R = 0; R < 2 * h; R++) for (int C = 0; C < 2 * w; C++) { BYTE v = idx[(R / 2) * w + C / 2]; if (roof && v && tl_far_roof(x + C / 2, y + R / 2)) v = 0; o[R * 2 * w + C] = v ? (hd ? hd[R * 2 * w + C] : g_lut[v]) | 0xff000000u : 0; }
 	L->f[L->fn++] = (tl_rec){ buf, x, y, w, h, mark ? TL_MARK : foot, (c0 + c1 + 1) / 2, L->fused, frame, ax, ay };
 	L->fused += 4 * w * h;
 }
@@ -11957,8 +11990,9 @@ static const char kTlShader[] =
 "  float2 p = flat(i.w); float d = clamp(abs(ddy(p.y)), 1, 6);\n"
 "  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
 "  bool own = pic && mask(p) == 0;\n"
-"  float k = saturate((p.y - A.w) / (120 * A.z));\n"   // the frame's far edge: faded into the ground beyond it over 24 game pixels (no seam)
-"  if (own && k >= 1) return float4(tp(p, d), 1);\n"
+"  float k = D.w > 0.5 ? 1 : saturate((p.y - A.w) / (120 * A.z));\n"   // the frame's far edge, lit: faded into the ground beyond it over 120 game pixels (no seam)
+"  float3 m = D.w > 0.5 ? M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128) : 1;\n"   // (the sun off: the picture came as drawn)
+"  if (own && k >= 1) return float4(tp(p, d) * m, 1);\n"
 "  int2 c = int2(floor(i.w / 32)), cc = clamp(c, 0, 79);\n"
 "  float o = max(max(-i.w.x, i.w.x - 2560), max(-i.w.y, i.w.y - 2560));\n"   // past the field's edge: its edge cells carried on, into a haze
 "  uint t = Ce.Load(int3(cc, 0));\n"
@@ -11977,7 +12011,7 @@ static const char kTlShader[] =
 "float4 psS(VS2 i) : SV_Target {\n"
 "  if (i.far.x > 0.5) {\n"   // beyond the frame: its own HD art, lit where it stands
 "    float4 c = Fa.Load(int3(int2(floor(i.hd)), 0)); if (c.a < 0.01) discard;\n"
-"    return float4(c.rgb * M.SampleLevel(S, clamp(i.far.yz, 0, 2560) / 2560, 0).rgb * (255.0 / 128), c.a); }\n"
+"    return float4(D.w > 0.5 ? c.rgb : c.rgb * M.SampleLevel(S, clamp(i.far.yz, 0, 2560) / 2560, 0).rgb * (255.0 / 128), c.a); }\n"
 "  if (mask(i.src) != i.id) discard;\n"
 "  return float4(T.Load(int3(int2(floor(i.src)), 0)).rgb, 1); }\n"
 "float4 psK(float4 pos : SV_Position) : SV_Target { return float4(kSky, 1); }\n"
@@ -12116,7 +12150,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	c[0] = (float)sw; c[1] = (float)sh; c[2] = (float)s; c[3] = (float)top;
 	c[4] = (float)cols; c[5] = (float)ox; c[6] = (float)oy; c[7] = g_tlSquash;
 	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
-	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = 0;
+	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = SUN_ON ? 0.0f : 1.0f;
 	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = (float)(g_tlBox.rgb & 0xffffff);
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
 	// a drop-down open (the battle paused under it): the tilted field as it was just before, kept; the drop-down, the
@@ -12202,18 +12236,8 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	// the selection box (h_box left it out of the frame: drawn there, the tilt bent it with the ground): straight,
 	// its top and bottom where its corners show on the tilted ground, a field pixel thick as the game's
 	if (!held && g_tlg.psB && *(BYTE *)0x004eac50 == 42 && (DWORD)(GetTickCount() - (DWORD)g_tlBox.tick) < 250 && left_button_down() && g_tlField) {
-		const tl_field *Fb = g_tlField;
-		int mapW = battle_map_w(), fh = 2 * GAME_H - 48, gx0 = PANEL_X - mapW;
-		LONG bv = g_snapView >= 0 ? g_snapView : BATTLE_VIEW_NOW();   // (the view of the frame shown, as the ground)
-		int vc = bv % 256, vr = bv / 256, left = *(int *)0x004e6558, topG = *(int *)0x004e6554;
-		float ax = vc * 32.0f - left + PANEL_X - mapW, ay = vr * 32.0f - topG - 24, P = (float)(fh + 48), Lf = g_tlLift / 2;
-		int gx[2] = { g_tlBox.sx, g_tlBox.cx }, gy[2] = { g_tlBox.sy, g_tlBox.cy };
-		float X[2], Y[2];
-		for (int k = 0; k < 2; k++) {
-			float fx = (float)(gx[k] - gx0), py = (float)(gy[k] - 24 + 48) + 0.5f;
-			X[k] = fx;
-			Y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(Fb, fx + 0.5f + ax, py + ay) - Fb->href) * tl_near(py, P);
-		}
+		// (its corners where the mouse went down and is now, as shown)
+		float X[2] = { (float)g_tlBox.sx, (float)g_tlBox.cx }, Y[2] = { g_tlBox.sy + 48.5f, g_tlBox.cy + 48.5f };
 		int x0 = (int)floorf(min(X[0], X[1])) * s, x1 = ((int)floorf(max(X[0], X[1])) + 1) * s;
 		int y0 = (int)floorf(min(Y[0], Y[1]) * s), y1 = (int)floorf(max(Y[0], Y[1]) * s) + s;
 		D3D11_RECT e[4] = { { x0, y0, x1, y0 + s }, { x0, y1 - s, x1, y1 }, { x0, y0, x0 + s, y1 }, { x1 - s, y0, x1, y1 } };
@@ -12264,9 +12288,10 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 // many game pixels above it the point is (0: in the frame), for what the game then works out from it: the cell under the
 // cursor (h_hover), the selection box (bc_box_far).
 static int g_tlFarY, g_tlFarDown, g_tlFarRight;   // of the last point; where the left button went down; where the right was let go
+static int g_tlAtX, g_tlAtY, g_tlDownX, g_tlDownY;   // the last point, and where the left button went down, as shown (field pixels)
 static void tl_field_point(int *fx, int *fy, int fw, int fh)
 {
-	g_tlFarY = 0;
+	g_tlFarY = 0; g_tlAtX = *fx; g_tlAtY = *fy;
 	const tl_field *F = g_tlField;
 	if (!g_tilt || !g_tlShown || !F || !battle_zoom_on() || wz_shown()) return;
 	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554;
@@ -12298,7 +12323,16 @@ static void tl_field_point(int *fx, int *fy, int fw, int fh)
 				}
 				BOOL own = dNear == 0 && q[5] > best, close = dNear < d2 - 0.01f || (dNear < d2 + 0.01f && q[5] > bestNear);
 				if (!own && !close) continue;
-				int cellX = (int)floorf(q[10] - ax), cellY = (int)floorf(q[11] - ay) - 48;
+				float wcx = q[10], wcy = q[11], nd = 20 * 20;   // a man on the march is drawn a little short of the cell he is in: that cell
+				for (int u = 1; u <= 80; u++) {
+					const BYTE *m = (const BYTE *)0x00554480 + u * 0x1b0;
+					if (!m[0x2c]) continue;
+					int c = *(const short *)(m + 0x20), r = *(const short *)(m + 0x22);
+					const int *at = (const int *)(0x004e4030 + (signed char)m[0x18] * 0x88 + (signed char)m[0x32] * 8);
+					float ux = c * 32.0f + 16 + at[0] - q[10], uy = r * 32.0f + 8 + at[1] - q[11];
+					if (ux * ux + uy * uy < nd) { nd = ux * ux + uy * uy; wcx = c * 32.0f + 16; wcy = r * 32.0f + 16; }
+				}
+				int cellX = (int)floorf(wcx - ax), cellY = (int)floorf(wcy - ay) - 48;
 				if (close && dNear < 1e17f) { d2 = dNear; bestNear = q[5]; nearX = cellX; nearY = cellY; }
 				if (own) { best = q[5]; gotX = cellX; got = max(0, cellY); farY = max(0, -cellY); }
 				continue;
@@ -18879,7 +18913,7 @@ static void __cdecl h_box(int x, int y, int w, int h, int colour)
 	// the field tilted: left out of the frame (the tilt would bend it with the hills), drawn straight by tl_gpu
 	if (zoomed && g_tilt && g_tlShown) {
 		if (!left_button_down()) return;   // (let go: the box is over, whatever the screen still says)
-		g_tlBox.sx = *(int *)0x0057a0f4; g_tlBox.sy = *(int *)0x0057a0e8; g_tlBox.cx = *(int *)0x004e65fc; g_tlBox.cy = *(int *)0x004e65f4 - g_tlFarY; g_tlBox.sy -= g_tlFarDown;
+		g_tlBox.sx = g_tlDownX; g_tlBox.sy = g_tlDownY; g_tlBox.cx = g_tlAtX; g_tlBox.cy = g_tlAtY;
 		g_tlBox.rgb = g_lut[colour & 255];
 		InterlockedExchange(&g_tlBox.tick, (LONG)GetTickCount());
 		InterlockedExchange(&g_forcePresent, 1);   // (the frame may not change: the box is a new picture all the same)
@@ -23969,11 +24003,43 @@ static BOOL bc_key(WPARAM vk, BOOL repeat)
 // ')'; '*' while the button is held).
 typedef void (__cdecl *bc_box_t)(unsigned, int, int, int, int, int, int, int);
 static bc_box_t o_bc_box;
+static BOOL tl_box_men(unsigned player, int final);
 static void bc_box_far(unsigned player, int final, int vc, int vr, int x0, int y0, int x1, int y1)   // y0, y1 above the frame (the tilt): as from a view that many rows up
 {
+	if (g_tilt && g_tlShown && player == (unsigned)BC_PLAYER && tl_box_men(player, final)) return;
 	int top = *(int *)0x004e6554, y = min(y0, y1), k = y < 24 ? min(vr, (int)ceilf((top - y) / 32.0f)) : 0;
 	if (k <= 0) { o_bc_box(player, final, vc, vr, x0, y0, x1, y1); return; }
 	o_bc_box(player, final, vc, vr - k, x0, max(top, y0 + 32 * k), x1, max(top, y1 + 32 * k));
+}
+// The box on the tilted field holds the men shown in it. The game's rule (FUN_00479b58: every figure whose cell's middle half
+// the box reaches), with the cells where the tilt shows them; then what FUN_0043c247 does with them.
+static BOOL tl_box_men(unsigned player, int final)
+{
+	const tl_field *F = g_tlField;
+	int dx = abs(g_tlAtX - g_tlDownX), dy = abs(g_tlAtY - g_tlDownY);
+	if (!F || (dx < 0x19 && dy < 0x19)) return FALSE;   // (a click)
+	int X0 = min(g_tlAtX, g_tlDownX), X1 = max(g_tlAtX, g_tlDownX), Y0 = min(g_tlAtY, g_tlDownY) + 48, Y1 = max(g_tlAtY, g_tlDownY) + 48;
+	int vc = *(int *)0x0055ce70, vr = *(int *)0x005678a0, left = *(int *)0x004e6558, top = *(int *)0x004e6554, mapW = battle_map_w();
+	float ax = vc * 32.0f - left + PANEL_X - mapW, ay = vr * 32.0f - top - 24, P = 2.0f * GAME_H, Lf = g_tlLift / 2;
+	((void (__cdecl *)(unsigned))0x00479a71)(player);
+	for (int c = 0; c < 6400; c++) {
+		int u = ((const BYTE *)0x005440e0)[c * 8 + 5];
+		if (!u || u > 80) continue;
+		float wx = (c % 80) * 32.0f, wy = (c / 80) * 32.0f, y[2];
+		if (wx + 24 - ax <= X0 || wx + 8 - ax > X1) continue;
+		for (int k = 0; k < 2; k++) {
+			float py = wy + 8 + 16 * k - ay;
+			y[k] = P + (py - P) * g_tlSquash - Lf * (tl_h(F, wx + 16, wy + 8 + 16 * k) - F->href) * tl_near(py, P);
+		}
+		if (y[1] <= Y0 || y[0] > Y1) continue;
+		FIG(u)[0x0a] |= ((const BYTE *)0x0057bfee)[player * 0x160];
+		if (FIG(u)[0x2c] == (BYTE)player) FIG(u)[0x09] = (BYTE)player;
+		*(int *)0x00553e68 = u;
+	}
+	if (final == 1) {
+		((void (__cdecl *)(unsigned))0x00478987)(player); ((void (__cdecl *)(unsigned))0x00478f0b)(player); ((void (__cdecl *)(void))0x00481b9a)();
+	}
+	return TRUE;
 }
 static void __cdecl h_bc_box(unsigned player, int final, int vc, int vr, int x0, int y0, int x1, int y1)
 {
@@ -24024,7 +24090,7 @@ static void __cdecl h_bc_box(unsigned player, int final, int vc, int vr, int x0,
 static void bc_sent(UINT msg, int x, int y)
 {
 	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) g_bcLeft = TRUE;
-	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) g_tlFarDown = g_tlFarY;
+	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) { g_tlFarDown = g_tlFarY; g_tlDownX = g_tlAtX; g_tlDownY = g_tlAtY; }
 	if (msg == WM_RBUTTONDBLCLK) g_bcRightDown = FALSE;
 	if (msg != WM_RBUTTONDOWN && msg != WM_RBUTTONUP) return;
 	int cx = *(int *)0x004e65fc, cy = *(int *)0x004e65f4;
