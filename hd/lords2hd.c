@@ -5714,8 +5714,8 @@ static void scroll_overlays_catch(int sx, int sw)
 			// (without the map's palette, the game's own pixels as shown: right on the map, off-colour on
 			// screens with their own palette, never the empty cache, which showed as a black scroll)
 			if (!s->mapPal || !ovl_build_mappal(s, sx, sw, c0))
-				for (int r = 0; r < 2 * s->h; r++)
-				memcpy(s->cache + r * 2 * s->w, g_frame2x + (2 * s->y + r) * (2 * sw) + 2 * c0, (size_t)s->w * 8);
+				for (int r = 0; r < 2 * h; r++)
+				memcpy(s->cache + r * 2 * w, g_frame2x + (2 * y + r) * (2 * sw) + 2 * c0, (size_t)w * 8);
 			s->cached = gen + 1;
 		}
 		show[i] = TRUE; col[i] = c0;
