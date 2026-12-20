@@ -14,7 +14,7 @@
 # Battles cut by the clock end at different seconds under load: compare runs second by second over the seconds
 # both have, not by their last hash.
 # Maps: field tb (Three Bridges), isth (Isthmus), lakes (Two Lakes), guer (Guerrilla War), sq (Squigglewood),
-# inland (Inland Sea); sieges palisade, acre (Castle Acre), island (River Island), keep (Norman Keep), bodiam (Bodiam Castle).
+# inland (Inland Sea); sieges palisade, acre (Castle Acre), island (River Island), keep (Norman Keep), bodiam (Bodiam Castle), royal (Royal Castle).
 # Campaign battles (a random battlefield) from a saved game in tests\saves: camp (aibattle.sav, Ireland winter 1277:
 # your 706 peasants attack the Bishop's 103 pikemen in Limerick; you attack, the computer defends). The save is
 # loaded from the main menu, the army is clicked onto the enemy and the battle taken; -Odds and -Roles don't apply
@@ -86,6 +86,16 @@ $mapDefs = @{
     keep     = @{ pre = @('click:480,306', 'wait:2', 'click:533,257'); paused = @() }
     island   = @{ pre = @('click:480,306', 'wait:2', 'click:533,225'); paused = @() }    # River Island
     bodiam   = @{ pre = @('click:480,306', 'wait:2', 'click:533,273'); paused = @() }    # Bodiam Castle (a wide moat)
+    royal    = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 5 + @('click:533,209'); paused = @() }    # Royal Castle (a moat all round) (the list scrolled down)
+    leeds    = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 5 + @('click:533,225'); paused = @() }    # Leeds Castle
+    curtain  = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 5 + @('click:533,241'); paused = @() }    # Curtain Wall
+    chambers = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,193'); paused = @() }    # Chambers
+    ell      = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,209'); paused = @() }    # The Ell
+    icastle  = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,225'); paused = @() }    # Island Castle
+    goodrich = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,241'); paused = @() }    # Goodrich
+    portch   = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,257'); paused = @() }    # Portchester
+    xkeep    = @{ pre = @('click:480,306', 'wait:2') + @('click:612,275', 'wait:0.4') * 9 + @('click:533,273'); paused = @() }    # Expanded Keep
+    wpalace  = @{ pre = @('click:480,306', 'wait:2', 'click:533,241'); paused = @() }    # Wooden Palace
     # campaign: load the save (the only one in the load list), click your army, then the enemy army, take the field
     camp     = @{ save = 'aibattle.sav'; role = 'cpudef'; paused = @()
                   pre = @('click:320,139', 'wait:4', 'click:158,124', 'wait:1', 'click:415,90', 'wait:12',
@@ -214,7 +224,7 @@ try {
         $crash = Select-String -Path "$out\$name.log" -Pattern 'exception|crash' -Quiet
         $s = Get-AiSummary $file
         $line = Format-AiLine ("{0,-8} {1,-6} {2,-7} {3,-6}" -f $m, $r, $p, $o) $s $crash
-        if ($m -in 'palisade', 'acre', 'island', 'keep', 'bodiam' -and -not (Select-String -Path $file -Pattern ' siege, \d+ units' -Quiet)) { $line += ' | NOT A SIEGE' }
+        if ($m -in 'palisade', 'acre', 'island', 'keep', 'bodiam', 'royal', 'leeds', 'curtain', 'chambers', 'ell', 'icastle', 'goodrich', 'portch', 'xkeep', 'wpalace' -and -not (Select-String -Path $file -Pattern ' siege, \d+ units' -Quiet)) { $line += ' | NOT A SIEGE' }
         $line
       } } }
     }

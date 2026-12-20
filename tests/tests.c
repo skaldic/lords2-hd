@@ -103,11 +103,14 @@ static void t_reset(void)
 #include "t_astar.c"
 #include "t_groupspeed.c"
 #include "t_catstop.c"     /* (after t_groupspeed.c: its stand-in mover) */
+#include "t_enginewait.c"
+#include "t_moatmud.c"
 #include "t_controls.c"
 #include "t_armybar.c"
 #include "t_battlespeed.c"
 #include "t_mopuparchers.c"   /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_runasadmin.c"
+#include "t_rsdiff.c"
 #include "t_morefigures.c"    /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_scene.c"
 #include "t_county.c"         /* (after t_settings.c: its helpers) */

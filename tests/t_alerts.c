@@ -208,6 +208,34 @@ TEST(alerts_enemy_army_not_your_ally_nor_in_the_fog)
 	CHECK_EQ(g_alHN, 1);
 }
 
+TEST(army_reports_tell_more_each_season)
+{
+	BOOL was = g_armyReports;
+	ta_reset();
+	MP_SESSION = 0; g_armyReports = TRUE;
+	ta_map();
+	ta_army(5, 2, 0, 15); TA_OBJ(5)[0x10] = 2;             // in lord 2's own county: nobody there tells you
+	ta_army(6, 3, 0, 5);  TA_OBJ(6)[0x10] = 1;             // in yours
+	ta_army(7, 1, 0, 6);  TA_OBJ(7)[0x10] = 1;             // your own army
+	rep_scan();
+	CHECK_EQ(rep_stage(5), -1); CHECK_EQ(rep_stage(6), 0); CHECK_EQ(rep_stage(7), -1);
+	TA_I(0x00553240) = 6; rep_scan(); CHECK_EQ(rep_stage(6), 1);
+	TA_I(0x00553240) = 9; rep_scan(); CHECK_EQ(rep_stage(6), REP_FULL);
+	TA_OBJ(6)[0x10] = 2; rep_scan(); CHECK_EQ(rep_stage(6), -1);   // left
+	TA_OBJ(6)[0x10] = 1; rep_scan(); CHECK_EQ(rep_stage(6), 0);    // and back: counted anew
+	TA_I(0x00553240) = 7; rep_scan(); CHECK_EQ(rep_stage(6), 0);   // an earlier season (a load)
+	g_armyReports = FALSE; CHECK_EQ(rep_stage(6), -1);
+	g_armyReports = TRUE; MP_SESSION = 1; CHECK_EQ(rep_stage(6), -1);   // never in multiplayer
+	MP_SESSION = 0;
+	TA_OBJ(5)[0x10] = TA_OBJ(6)[0x10] = TA_OBJ(7)[0x10] = 0;
+	al_reset(NULL); g_armyReports = was;
+	CHECK_EQ(rep_round(7), 7); CHECK_EQ(rep_round(34), 30); CHECK_EQ(rep_round(97), 100); CHECK_EQ(rep_round(326), 350);
+	char s[96];
+	rep_head(s, sizeof s, 0, 326); TA_STR_EQ(s, "They saw about 350 men.");
+	rep_head(s, sizeof s, 1, 30);  TA_STR_EQ(s, "They saw fewer than 50 men:");
+	rep_head(s, sizeof s, 2, 326); TA_STR_EQ(s, "They saw about 350 men. A rough count:");
+	rep_head(s, sizeof s, 3, 326); TA_STR_EQ(s, "They have counted 326 men:");
+}
 TEST(alerts_food_warning_for_your_counties_only)
 {
 	ta_reset();

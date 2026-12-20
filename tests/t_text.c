@@ -40,7 +40,7 @@ static void t_tx_letter(const char *rows, int w, int h, int x, int y)
 		before[i] = t_txBits[(y + i / w) * 640 + x + i % w];
 		if (src[i]) t_txBits[(y + i / w) * 640 + x + i % w] = src[i];
 	}
-	text_stamp(src, w, h, x, y, own ? -1 : T_TX_INK, before);
+	text_stamp(src, w, h, x, y, own ? -1 : T_TX_INK, before, FALSE);
 }
 // The frame on screen before the letters' layer: the game's picture doubled, the HD art where its pixels still show.
 static void t_tx_compose(void)

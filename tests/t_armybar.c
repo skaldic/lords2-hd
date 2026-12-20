@@ -350,41 +350,34 @@ TEST(armybar_draws_only_its_rows_and_puts_them_back)
 	t_ab_off();
 }
 
-TEST(armybar_report_shown_until_a_click)
+TEST(armybar_report_lines_for_the_result_scroll)
 {
-	static DWORD pic[1696 * 960], orig[1696 * 960];
-	for (int i = 0; i < 1696 * 960; i++) orig[i] = pic[i] = 0x203040;
-	g_abReport = TRUE; g_abBar = FALSE; g_abGauge = FALSE;
-	ab_view v;
-	memset(&v, 0, sizeof v);
-	v.report = 1; v.secs = 155;
-	v.start[0][3] = 75; v.left[0][3] = 40; v.start[1][4] = 125; v.left[1][4] = 0;
-	ab_publish(&v);
-	ab_draw(pic, 1696, 960, 1, FALSE);
-	CHECK(memcmp(pic, orig, sizeof pic) != 0);
-	*(int *)0x0057c8fc = 2; *(BYTE *)0x004eac50 = 43;
-	g_abReportUp = TRUE;
-	CHECK(!ab_mouse(WM_LBUTTONDOWN, 10, 10, 1696));    // a click closes it, and goes on to the game (its result scroll)
-	CHECK(!g_abReportUp);
-	CHECK(!ab_mouse(WM_LBUTTONUP, 10, 10, 1696));
-	*(int *)0x0057c8fc = 0; *(BYTE *)0x004eac50 = 0;
-	memset(&v, 0, sizeof v); ab_publish(&v);
+	int start[2][16], left[2][16], secs = 0; const char *name[16];
+	g_abReport = TRUE; g_abHave = FALSE; g_abReportDone = FALSE;
+	CHECK_EQ(ab_report_get(start, left, &secs, name), 0);   // no battle seen
+	g_abHave = g_abReportDone = TRUE; g_abMs = 155000;
+	memset(&g_abT, 0, sizeof g_abT); memset(g_abLast, 0, sizeof g_abLast);
+	g_abT.me = 1; g_abT.startSum[0][3] = 75; g_abT.startSum[1][4] = 125;
+	CHECK_EQ(ab_report_get(start, left, &secs, name), 2); CHECK_EQ(secs, 155);
+	CHECK(!strcmp(name[0], "Swordsmen")); CHECK_EQ(start[0][0], 75); CHECK_EQ(left[0][0], 0); CHECK_EQ(start[1][0], 0);
+	CHECK(!strcmp(name[1], "Pikemen")); CHECK_EQ(start[1][1], 125);
+	g_abReport = FALSE; CHECK_EQ(ab_report_get(start, left, &secs, name), 0);   // switched off
+	memset(&g_abT, 0, sizeof g_abT); g_abHave = g_abReportDone = FALSE; g_abMs = 0;
 	t_ab_off();
 }
 
-TEST(armybar_report_goes_with_the_scroll_not_over_the_ratings)
+TEST(result_scroll_tall_enough_for_the_report)
 {
-	ab_view v;
-	g_abReport = TRUE; g_abReportUp = TRUE; g_abHave = TRUE; g_abReportDone = TRUE;
-	*(int *)0x0057c8fc = 0; *(int *)0x0052af94 = 2;
-	*(BYTE *)0x004eac50 = 43;                           // the result scroll, the game already out of the battle mode
-	ab_frame();
-	REQUIRE(ab_read(&v)); CHECK(v.report); CHECK(g_abReportUp);
-	*(BYTE *)0x004eac50 = 46;                           // the game's Battle Master ratings: the same losses, its own
-	ab_frame();
-	REQUIRE(ab_read(&v)); CHECK(!v.report); CHECK(!g_abReportUp);
-	*(int *)0x0052af94 = 0; *(BYTE *)0x004eac50 = 0;
-	g_abHave = g_abReportDone = FALSE;
-	memset(&v, 0, sizeof v); ab_publish(&v);
-	t_ab_off();
+	be_plan p = be_layout(0, TRUE, 456);                 // no report: the game's own scroll
+	CHECK_EQ(p.y, 0x30); CHECK_EQ(p.rows, 0x16); CHECK_EQ(p.video, 0x49); CHECK_EQ(p.title, 0x138); CHECK_EQ(p.body, 0x158);
+	p = be_layout(0, FALSE, 456); CHECK_EQ(p.y, 0x90); CHECK_EQ(p.rows, 10);
+	for (int n = 1; n <= 8; n++) for (int video = 0; video < 2; video++) for (int zoom = 0; zoom < 2; zoom++) {
+		int limit = zoom ? 920 : 456;
+		p = be_layout(n, video, limit);
+		CHECK(p.y >= 24); CHECK(p.y + p.rows * 16 <= limit);
+		CHECK(p.table >= p.body + 32);
+		CHECK(p.table + (n + 2) * p.rh + 2 <= p.y + p.rows * 16 - 12);   // the lines end over the rolled end
+		if (zoom) CHECK(!p.tight);
+		if (video) CHECK(p.title >= p.video + 0xc2);
+	}
 }

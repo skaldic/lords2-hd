@@ -176,7 +176,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 		"GetPrivateProfileStringA(\"Game\", \"BattleControls\", \"Classic\",", "GetPrivateProfileIntA(\"Game\", \"PathAStar\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupSpeed\", 1,", "GetPrivateProfileIntA(\"Game\", \"ChokeWait\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupLanes\", 1,",
-		"GetPrivateProfileIntA(\"Game\", \"CatapultStop\", 1,", "GetPrivateProfileIntA(\"Game\", \"MopUpArchers\", 0," };
+		"GetPrivateProfileIntA(\"Game\", \"CatapultStop\", 1,", "GetPrivateProfileIntA(\"Game\", \"EngineWait\", 1,", "GetPrivateProfileIntA(\"Game\", \"MoatMud\", 1,", "GetPrivateProfileIntA(\"Game\", \"MopUpArchers\", 0," };
 	char *src = t_slurp("hd\\lords2hd.c");
 	for (int k = 0; k < (int)(sizeof k18 / sizeof *k18); k++) {
 		if (!src || !strstr(src, k18[k])) printf("    not read at start-up: %s\n", k18[k]);
@@ -199,6 +199,8 @@ static void t_ini18(void)
 	g_fixGroupLanes = GetPrivateProfileIntA("Game", "GroupLanes", 1, g_iniPath) != 0;
 	g_fixCatStop = GetPrivateProfileIntA("Game", "CatapultStop", 1, g_iniPath) != 0;
 	g_fixMopUpArchers = GetPrivateProfileIntA("Game", "MopUpArchers", 0, g_iniPath) != 0;
+	g_moatMud = GetPrivateProfileIntA("Game", "MoatMud", 1, g_iniPath) != 0;
+	g_fixEngineWait = GetPrivateProfileIntA("Game", "EngineWait", 1, g_iniPath) != 0;
 }
 
 /* The settings as a player who just installed has them: the shipped ini, the panel opened. */
@@ -282,11 +284,11 @@ static int t_panel(int i)
 	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown;
 	case M_ABAR: return g_abBar;          case M_AGAUGE: return g_abGauge;      case M_AREPORT: return g_abReport;
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
-	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop;
+	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
 	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks;
-	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;
+	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;     case M_AL_REPORT: return g_armyReports;
 	case M_AL_FOOD: return g_alFood;     case M_AL_TIPFIX: return g_alTipFix; case M_AL_PAUSE: return g_alPause;
 	case M_CO_VIEW: return g_coView;      case M_CO_HOVER: return g_coHover;    case M_CO_KEYS: return g_coKeys;
 	case M_JEN: return g_jenMods;         case M_JEN_RATION: return g_fixRation; case M_JEN_MPMSG: return g_mpMsgFix;
@@ -826,7 +828,7 @@ TEST(jen_econ_mods_go_in_and_out)
 	CHECK_EQ(*(DWORD *)0x00465257, 800); CHECK_EQ(*(DWORD *)0x004652b7, 1200);
 	menu_change(M_JEN_ICONS);                   // 3/5 and 4/5
 	CHECK_EQ(*(DWORD *)0x00465257, 1200); CHECK_EQ(*(DWORD *)0x004652b7, 1600);
-	{ char iv[96]; BOOL irs; menu_value(M_JEN_ICONS, iv, sizeof iv, &irs); CHECK(!strcmp(iv, "3/5 and 4/5 (2 men from 1200, 3 from 1600)")); }
+	{ char iv[96]; BOOL irs; menu_value(M_JEN_ICONS, iv, sizeof iv, &irs); CHECK(!strcmp(iv, "3/5 and 4/5 (1200 and 1600)")); }
 	menu_change(M_JEN_ICONS);                   // off: the game's own
 	CHECK_EQ(*(DWORD *)0x00465257, ICON_1); CHECK_EQ(*(DWORD *)0x004652b7, ICON_2);
 	menu_change(M_JEN_ICONS);                   // (back to 1/5 and 2/5)
@@ -1028,9 +1030,10 @@ TEST(f10_restart_marks)
 	char v[96]; BOOL rs;
 	// (the 1.8.0 battle switches' hooks, as an install puts them in: stand-ins, never called here)
 	void *was[4] = { (void *)o_route_search, (void *)o_mover, (void *)o_mopup, (void *)o_logic_steps };
-	BOOL bcOk = g_bcOk, lsOk = g_lsiegeOk;
+	BOOL bcOk = g_bcOk, lsOk = g_lsiegeOk, ewOk = g_ewOk;
 	o_route_search = (route_search_t)1; o_mover = (mover_t)1; o_mopup = (mopup_t)1; o_logic_steps = (logic_steps_t)1; g_bcOk = TRUE;
-	g_lsiegeOk = TRUE;
+	g_lsiegeOk = g_ewOk = TRUE;
+	moat_filled_t mudWas = o_moat_filled; o_moat_filled = (moat_filled_t)1;
 	for (int i = 0; i < M_COUNT; i++) { menu_value(i, v, sizeof v, &rs); CHECK(v[0]); CHECK(!rs); }   // nothing pending after an install
 	menu_change(M_MUARCH); menu_value(M_MUARCH, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
 	o_mopup = NULL;                             // Mop-Up archers was off at start-up: its hook isn't in
@@ -1048,7 +1051,11 @@ TEST(f10_restart_marks)
 	menu_change(M_MOREFIG); menu_value(M_MOREFIG, v, sizeof v, &rs); CHECK(!strcmp(v, "Original")); CHECK(!rs);
 	o_mf_tiers = mfWas;
 	o_route_search = NULL; menu_value(M_ASTAR, v, sizeof v, &rs); CHECK(rs);
+	menu_value(M_MOATMUD, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
 	o_mover = NULL; menu_value(M_CATSTOP, v, sizeof v, &rs); CHECK(rs);
+	menu_value(M_MOATMUD, v, sizeof v, &rs); CHECK(rs); o_moat_filled = mudWas;
+	menu_value(M_ENGWAIT, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
+	g_ewOk = FALSE; menu_value(M_ENGWAIT, v, sizeof v, &rs); CHECK(rs); g_ewOk = ewOk;
 	g_bcOk = FALSE; menu_change(M_BCTRL); menu_value(M_BCTRL, v, sizeof v, &rs); CHECK(!strcmp(v, "Modern")); CHECK(rs);
 	CHECK_EQ(g_battleControls, BC_MODERN);      // (the scheme it asks for in multiplayer too)
 	menu_change(M_BCTRL); CHECK(!g_bcSet); CHECK_EQ(g_battleControls, BC_CLASSIC);

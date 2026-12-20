@@ -478,3 +478,33 @@ TEST(hooks_march_finishes_a_step_on_any_square)
 
 TEST(hooks_no_null_trampoline_called_4_3) { int bad = t_null_calls(0); if (bad >= 0) CHECK_EQ(bad, 0); }
 TEST(hooks_no_null_trampoline_called_widescreen) { int bad = t_null_calls(1); if (bad >= 0) CHECK_EQ(bad, 0); }
+
+// The game's own rules for moat tiles: where three arms meet, the tile shows water in a corner only if it is there.
+static int t_mm_tile(const BYTE *rules, const char *nb)   // FUN_0046c2de
+{
+	for (int r = 0; r < 0x31; r++) {
+		int i = 0;
+		for (; i < 8; i++) if (rules[r * 12 + i] != 2 && rules[r * 12 + i] != nb[i] - '0') break;
+		if (i == 8) return rules[r * 12 + 8];
+	}
+	return -1;
+}
+TEST(moat_tiles_where_three_arms_meet)
+{
+	BYTE rules[0x31 * 12];
+	if (!t_map_game()) return;
+	memcpy(rules, (const void *)0x004d7610, sizeof rules);
+	t_unmap_game();
+	REQUIRE(t_mm_tile(rules, "00101010") == 0xcc);    // moat E, S and W, both corners dry: the game's tile had water SW
+	CHECK(moat_tiles_fix(rules));
+	CHECK_EQ(t_mm_tile(rules, "00101010"), 0xcd); CHECK_EQ(t_mm_tile(rules, "10001010"), 0xd0);
+	CHECK_EQ(t_mm_tile(rules, "10100010"), 0xd3); CHECK_EQ(t_mm_tile(rules, "10101000"), 0xd6);
+	CHECK_EQ(t_mm_tile(rules, "00101110"), 0xcc); CHECK_EQ(t_mm_tile(rules, "00111010"), 0xcb);
+	CHECK_EQ(t_mm_tile(rules, "00111110"), 0xa8); CHECK_EQ(t_mm_tile(rules, "11111111"), 0xa0);
+	for (int m = 0; m < 256; m++) {   // every set of neighbours still has a tile
+		char nb[9] = { 0 };
+		for (int i = 0; i < 8; i++) nb[i] = '0' + (m >> i & 1);
+		CHECK(t_mm_tile(rules, nb) > 0);
+	}
+	CHECK(!moat_tiles_fix(rules));   // once only
+}

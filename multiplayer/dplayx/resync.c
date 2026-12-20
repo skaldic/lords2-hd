@@ -784,6 +784,17 @@ static void rs_host_send(BYTE *buf, DWORD size)
 
 /* Joiner reader thread, cs NOT held: the host's repaired file, in order. On END: hash check, local bytes merged from
  * our own turn-end copy, written as lastturn.svb BEFORE this thread queues the 0x16 that follows on the same link. */
+/* The joiner's list of what the host's file and its own copy disagree on (rsdiff.h), gathered under cs and logged
+ * after it: one line per run of differing shared bytes, so the next desync report says which values drifted. */
+#define RS_DIFF_LINES 40
+static char rs_diff_txt[RS_DIFF_LINES + 1][200];
+static int rs_diff_n;
+static void rs_diff_line(void *ctx, const char *text)
+{
+    (void)ctx;
+    if (rs_diff_n <= RS_DIFF_LINES) lstrcpynA(rs_diff_txt[rs_diff_n++], text, sizeof rs_diff_txt[0]);
+}
+
 static void rs_on_frame(const BYTE *f, DWORD n, int gen)
 {
     DWORD sub = n >= 4 ? ((DWORD *)f)[0] : 0;
@@ -820,8 +831,8 @@ static void rs_on_frame(const BYTE *f, DWORD n, int gen)
         memcpy(rs_dn.buf + off, f + 8, len);
         rs_dn.got += len;
     } else if (sub == RS_DN_END && rs_dn.on && n >= 12) {
-        DWORD h, k, own = 0;
-        int ok;
+        DWORD h, k, own = 0, differ = 0;
+        int ok, i;
         rs_dn.on = 0;
         if (rs_dn.got != rs_dn.total || (h = rs_fnv(rs_dn.buf, rs_dn.total, 0x811c9dc5u)) != rs_dn.fnv) {
             SLOG("RESYNC refused: file incomplete or hash differs (%lu/%lu bytes) - this peer keeps its own file", rs_dn.got, rs_dn.total);
@@ -829,6 +840,11 @@ static void rs_on_frame(const BYTE *f, DWORD n, int gen)
         }
         EnterCriticalSection(&cs);
         ok = rs_validate() && rs_snap_ok && rs_snap_turn == rs_dn.turn && rs_snap_epoch == rs_dn.epoch;
+        rs_diff_n = 0;
+        if (ok) {   /* before the host's file takes our local bytes: what the two copies disagree on */
+            rsd_layout L = { rs_county, rs_army, rs_noble, RS_NENT, rs_eptr, rs_esz, rs_eoff };
+            differ = rsd_list(&L, rs_dn.buf, rs_snap, rs_mask, RS_IMG, RS_DIFF_LINES, rs_diff_line, NULL);
+        }
         if (ok) for (k = 0; k < RS_IMG; k++) {
             BYTE m = rs_mask[k];
             if (m == 1 || m == 3) { if (rs_dn.buf[k] != rs_snap[k]) own++; rs_dn.buf[k] = rs_snap[k]; }
@@ -836,6 +852,9 @@ static void rs_on_frame(const BYTE *f, DWORD n, int gen)
         }
         LeaveCriticalSection(&cs);
         if (!ok) { SLOG("RESYNC refused: no own turn-end copy for turn %lu epoch %lu - this peer keeps its own file", rs_dn.turn, rs_dn.epoch); return; }
+        SLOG("RESYNC differences turn=%lu epoch=%lu: %lu shared byte(s) of the host's file differ from this peer's own copy%s", rs_dn.turn, rs_dn.epoch, differ,
+             differ ? " (host value, ours):" : "");
+        for (i = 0; i < rs_diff_n; i++) SLOG("RESYNC differ: %s", rs_diff_txt[i]);
         {
             char why[96];
             if (!rs_check_img(rs_dn.buf, why, sizeof why)) { SLOG("RESYNC refused: the host's file fails the bounds check (%s) - not written, this peer keeps its own file", why); return; }

@@ -836,6 +836,7 @@ static void lv_roster_send(void);                          /* lobby.c */
 static void lv_on_caps(int ci, const BYTE *f, DWORD n);    /* lobby.c */
 static int lv_caps_tail(BYTE *b);                          /* lobby.c */
 #include "sync.c"
+#include "rsdiff.h"
 #include "resync.c"
 #include "trust.c"
 #include "diag.c"

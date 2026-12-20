@@ -44,6 +44,11 @@ def stamp(out, ys, xs, colours, shape_fn, lum_ref):
                 out[yy, xx] = out[yy, xx] * (1 + w) if w < 0 else out[yy, xx] * (1 - w) + c * shade * w
     return out
 
+def on_stone(rgb):
+    """0..1: the moss on a boulder or a wall, green as grass but duller: nothing grows tall or flowers there"""
+    h, s, v = sb.hsv(ndimage.gaussian_filter(rgb, (2.5, 2.5, 0), mode='nearest'))
+    return 1 - sb.smooth(0.62, 0.74, s)
+
 def open_grass(rgb, sheet, frame):
     """where small things may lie: open grass, not woods, not deep shadow, not a wet bank or marsh"""
     h, s, v, green, water, grey, leaf, straw = sb.weights(rgb)
@@ -52,7 +57,9 @@ def open_grass(rgb, sheet, frame):
     bank, rim, marsh, shelf = sb.wet_maps(rgb, sheet, frame)
     return m * (1 - np.clip(bank * 2, 0, 1)) * (1 - marsh) * sb.smooth(0.10, 0.18, v)
 
-BUSHES = {'t32_bat1': range(124, 144)}
+# The bushes with green on them. The other tiles of 124-143 are brown mounds that read as rocks (124, 128-130, 132),
+# mossy rocks (131, 138), planks (140-143) or plain grass: blossom on those looked like rocks in bloom (a player, 2026-12-13).
+BUSHES = {'t32_bat1': (125, 127, 134, 135, 136, 137, 139)}
 
 def canopy_map(rgb, sheet, frame):
     """(canopy 0..1, crown light 0..1, v), or (None, None, v) where there is none: the woods' crowns in a
@@ -88,6 +95,7 @@ def details(look_a, rgb, season, sheet, frame):
         clump = ndimage.gaussian_filter(rng.random((H, W)), 4)   # flowers and leaves gather a little
         cand &= clump > np.quantile(clump, 0.50)
         return np.nonzero(cand)
+    if season != 'autumn': m = m * (1 - on_stone(rgb))   # (leaves do fall on rocks)
     if season == 'spring':
         out = sb.mix(out, np.clip(out * np.array([1.04, 1.07, 0.96]), 0, 1), m * 0.8)   # the meadow a touch fresher
         L = sb.luma(look_a)
