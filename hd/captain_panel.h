@@ -289,7 +289,7 @@ static void cp_draw(const cp_show_t *show_)
 		else cp_box(x0 + 35, y - 1, 34, 34);
 		const char *head = t ? kCapTraitName[t] : "Empty", *first = t ? kCpTraitLines[t][0] : s,
 			*second = t ? kCpTraitLines[t][1] : "", *third = t ? kCpTraitLines[t][2] : NULL;
-		if (!t && cap_level(c.xp2) >= 2 * (i + 1)) wsprintfA(s, "Earned. Choosing comes later");
+		if (!t && cap_level(c.xp2) >= 2 * (i + 1)) wsprintfA(s, "Earned. Offered after a win");
 		else if (!t) wsprintfA(s, "Offered at level %d", 2 * (i + 1));
 		// (the large lettering's W reads as M: "Wary" would be "Mary")
 		text(head, x0 + 76, y + (*head == 'W' ? 4 : 0), *head == 'W' ? small : body, ink);

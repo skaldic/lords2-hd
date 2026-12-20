@@ -5684,6 +5684,7 @@ static BOOL ovl_build_mappal(SCROLL_OVL *s, int sx, int sw, int c0)
 // (cz_field), which would hide the army scroll there, and laid on (scroll_overlays_lay) over it.
 static BOOL g_ovlShow[3];
 static int g_ovlCol[3];
+static RECT g_ovlAt[3]; // x, y and size as caught: the game's thread may set another before they are laid on
 static void scroll_overlays_catch(int sx, int sw)
 {
 	BOOL *show = g_ovlShow;
@@ -5693,18 +5694,22 @@ static void scroll_overlays_catch(int sx, int sw)
 	for (int i = 0; i < 3; i++) { // first catch each from the frame as the game made it...
 		SCROLL_OVL *s = &g_ovl[i];
 		if (!s->on || !s->snap) continue;
-		int c0 = s->x + g_off - sx;
-		if (c0 < 0 || c0 + s->w > sw || s->y < 0 || s->y + s->h > GAME_H) continue;
+		int x = s->x, y = s->y, w = s->w, h = s->h;
+		int c0 = x + g_off - sx;
+		if (c0 < 0 || c0 + w > sw || y < 0 || y + h > GAME_H) continue;
 		LONG gen = s->gen;
 		BOOL whole = TRUE; // whole in this frame? Then caught again (so fades and palette changes reach it too)
-		for (int r = 0; r < s->h && whole; r++) whole = !memcmp(g_frame8 + (s->y + r) * sw + c0, s->snap + r * s->w, s->w);
-		if (!whole && !s->cached) continue; // never seen whole: the game's own drawing stands (else the last copy, until the new one is seen: no flicker on a change)
+		for (int r = 0; r < h && whole; r++) whole = !memcmp(g_frame8 + (y + r) * sw + c0, s->snap + r * w, w);
+		// Never seen whole at this size (a captain's screens differ): the game's own drawing stands. Else the last
+		// copy, until the new one is seen: no flicker on a change.
+		if (!whole && (!s->cached || s->cacheW != w || s->cacheH != h)) continue;
 		if (whole) {
-			if (!s->cache || s->cacheW < s->w || s->cacheH < s->h) {
+			if (!s->cache || s->cacheW != w || s->cacheH != h) {
 				free(s->cache);
-				s->cache = malloc((size_t)s->w * s->h * 16);
+				s->cached = 0; s->cacheW = s->cacheH = 0;
+				s->cache = malloc((size_t)w * h * 16);
 				if (!s->cache) continue;
-				s->cacheW = s->w; s->cacheH = s->h;
+				s->cacheW = w; s->cacheH = h;
 			}
 			// (without the map's palette, the game's own pixels as shown: right on the map, off-colour on
 			// screens with their own palette, never the empty cache, which showed as a black scroll)
@@ -5714,6 +5719,7 @@ static void scroll_overlays_catch(int sx, int sw)
 			s->cached = gen + 1;
 		}
 		show[i] = TRUE; col[i] = c0;
+		SetRect(&g_ovlAt[i], x, y, x + w, y + h);
 	}
 }
 static void scroll_overlays_lay(int sw)
@@ -5723,11 +5729,12 @@ static void scroll_overlays_lay(int sw)
 	for (int i = 0; i < 3; i++) { // ... then lay them on, the settings scroll last: only the scroll's own
 		SCROLL_OVL *s = &g_ovl[i];   // pixels (where it differs from what it covers), so the live map
 		if (!show[i]) continue;      // shows through its ragged edges instead of a frozen strip of it
-		for (int r = 0; r < s->h; r++) {
-			const BYTE *sn = s->snap + r * s->w, *un = s->under ? s->under + r * s->w : NULL;
-			DWORD *o0 = g_frame2x + (2 * (s->y + r)) * (2 * sw) + 2 * col[i], *o1 = o0 + 2 * sw;
-			const DWORD *c0 = s->cache + (2 * r) * (2 * s->w), *c1 = c0 + 2 * s->w;
-			for (int c = 0; c < s->w; c++) {
+		int y = g_ovlAt[i].top, w = g_ovlAt[i].right - g_ovlAt[i].left, h = g_ovlAt[i].bottom - y;
+		for (int r = 0; r < h; r++) {
+			const BYTE *sn = s->snap + r * w, *un = s->under ? s->under + r * w : NULL;
+			DWORD *o0 = g_frame2x + (2 * (y + r)) * (2 * sw) + 2 * col[i], *o1 = o0 + 2 * sw;
+			const DWORD *c0 = s->cache + (2 * r) * (2 * w), *c1 = c0 + 2 * w;
+			for (int c = 0; c < w; c++) {
 				if (un && sn[c] == un[c]) continue;
 				o0[2 * c] = c0[2 * c]; o0[2 * c + 1] = c0[2 * c + 1];
 				o1[2 * c] = c1[2 * c]; o1[2 * c + 1] = c1[2 * c + 1];

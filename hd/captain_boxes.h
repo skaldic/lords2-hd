@@ -126,7 +126,7 @@ static void cs_draw_trait(int x0, int y0)
 		int t = g_csAsk.trait[i], w = 218, x = n == 1 ? x0 + (g_csW - w) / 2 : x0 + 16 + i * (w + 12), y = y0 + 64;
 		cp_box(x, y, w, 236);
 		cp_picture(CS_BIG_FRAMES + t - 1, x + (w - 64) / 2, y + 10, 64, 64);
-		cs_centre(kCapTraitName[t], x, y + (t == CAP_WARY ? 86 : 82), w, t == CAP_WARY ? CS_BODY : CS_TITLE, CS_INK);
+		cs_centre(kCapTraitName[t], x, y + (t == CAP_WARY ? 87 : 82), w, t == CAP_WARY ? CS_SMALL : CS_TITLE, CS_INK);
 		char q[64];
 		snprintf(q, sizeof q, "\"%s\"", kCsQuirk[t]);
 		cs_centre(q, x, y + 114, w, CS_SMALL, CS_INK);
@@ -181,9 +181,9 @@ static void cs_draw_join(int x0, int y0)
 		cs_button(x + (w - 86) / 2, y + 219, 86, "Leads", CB_PICK + i);
 	}
 	cap_name(c[keeps].name, army, sizeof army);
-	cs_centre("The other captain leaves your service.", x0, y0 + g_csH - 32, g_csW, CS_SMALL, CS_INK);
+	cs_centre("The other captain leaves your service.", x0, y0 + g_csH - 39, g_csW, CS_SMALL, CS_INK);
 	snprintf(s, sizeof s, "Right-click: %s leads.", army);
-	cs_centre(s, x0, y0 + g_csH - 19, g_csW, CS_SMALL, CS_INK);
+	cs_centre(s, x0, y0 + g_csH - 26, g_csW, CS_SMALL, CS_INK);
 }
 
 static void cs_draw_split(int x0, int y0)

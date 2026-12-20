@@ -547,3 +547,31 @@ TEST(captain_hook_on_the_battle_screens_is_where_the_game_has_it)
 	}
 	t_unmap_game();
 }
+
+/* The captain's screens share one overlay and differ in size: a bigger one not yet whole in the frame must not be
+   laid on from the smaller one's copy (it read past its end: the game crashed as the join box opened). */
+TEST(captain_screen_of_another_size_never_uses_the_last_copy)
+{
+	static BYTE small[32 * 16], big[64 * 48];
+	const int sw = 640;
+	SCROLL_OVL *o = &g_ovl[2];
+	memset(g_frame8, 0, (size_t)sw * 64);
+	memset(big, 1, sizeof big);
+	g_off = 0;
+	o->x = o->y = 0; o->w = 32; o->h = 16; o->snap = small; o->under = NULL; o->mapPal = 0; o->on = 1; o->gen = 1;
+	scroll_overlays_catch(0, sw);
+	CHECK(g_ovlShow[2]);
+	o->w = 64; o->h = 48; o->snap = big; o->gen = 2;   /* the next box, the frame still as it was */
+	scroll_overlays_catch(0, sw);
+	CHECK(!g_ovlShow[2]);
+	for (int r = 0; r < 48; r++) memcpy(g_frame8 + r * sw, big + r * 64, 64);
+	scroll_overlays_catch(0, sw);
+	CHECK(g_ovlShow[2]);
+	CHECK_EQ(o->cacheW, 64);
+	CHECK_EQ(o->cacheH, 48);
+	scroll_overlays_lay(sw);
+	free(o->cache);
+	memset(o, 0, sizeof *o);
+	g_ovlShow[2] = FALSE;
+	memset(g_frame8, 0, (size_t)sw * 64);
+}
