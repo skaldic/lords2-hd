@@ -20,7 +20,8 @@
  *   T_CAPS   joiner -> host, right after that INFO (before its CREATEPL): id[RU_ID], u32 can, lobby.c's part ("L2LV",
  *            version[16], features: RU_CAPS_LV bytes), u32 mods. Only to a host that sent the marker, and only when
  *            ddraw said who it is. mods: the hash of the files its mods\ folder serves (LF_NetModsSet; 0 when the
- *            frame has no "L2LV" part or stops before it: an older dplayx).
+ *            frame has no "L2LV" part or stops before it: an older dplayx). Then (2026-12-21) u32 exe: the CRC-32 of
+ *            the joiner's Lords2.exe file, the number session.txt shows (an older host reads only up to mods).
  *   T_RULES  host -> each joiner that sent T_CAPS: u32 rules, u32 locked, u32 why (RU_WHY_*: why the rules are 0; an
  *            older joiner reads the first 8). Sent whenever the rules change before the
  *            game starts (a player made, a player gone, the host's settings) - each one before any game message that
@@ -34,7 +35,14 @@
  *
  * Mods (2026-12-05): a player whose mods' hash differs from the host's counts as another patch: the original rules for
  * everyone, and ddraw loads no mod files in that game (its RU_MODS bit is then 0). The host logs which conn, and why
- * (RU_WHY_MODS) goes to every joiner with the rules, so each PC can say why (LF_NetRulesWhy). */
+ * (RU_WHY_MODS) goes to every joiner with the rules, so each PC can say why (LF_NetRulesWhy).
+ *
+ * Lords2.exe (2026-12-21): exepatch.c knows the 5 Jun 1997 exe by its header (date stamp and image size), so a
+ * byte-patched copy (a 2023 mod pack's, say) passes it, gets our fixes and plays - and every county it works out can
+ * come out other than on the host: AllYourBases' games went out of sync on turn 1 and the repair could not hold. Each
+ * joiner now sends the CRC-32 of its Lords2.exe file; the host compares it with its own and marks a joiner whose file
+ * differs in the roster (lobby.c LV_EXEDIFF), so both lobbies say so and the start banner warns. The rules stay as
+ * they are: a warning, not a refusal (a copy that differs only where nothing is worked out would still play). */
 #define RU_VER 1
 #define RU_INFO 100   /* T_INFO bytes with the marker */
 #define RU_WHY_OTHER 1   /* a player with another id, or none (another patch, an older dplayx, Windows DirectPlay) */
@@ -48,6 +56,33 @@ static int ru_set;              /* ddraw said who it is */
 static volatile LONG ru_rules, ru_have, ru_why;   /* this session's rules; 1 once they are known (host: open; joiner: a T_RULES) */
 static int ru_host_aware;       /* joiner: the host sent the marker */
 static int ru_frozen;           /* the session locked: the rules stay as they are */
+
+/* The CRC-32 of this process's exe file (ddraw's crc_file: the same number session.txt shows), read once; 0 when it
+ * can't be read (then nothing is compared). */
+static DWORD ru_exe(void)
+{
+    static DWORD crc;
+    static int done;
+    char path[MAX_PATH];
+    BYTE buf[16384];
+    DWORD n, c = 0xffffffffu, k;
+    HANDLE h;
+    if (done) return crc;
+    done = 1;
+    if (!GetModuleFileNameA(NULL, path, sizeof path)) return 0;
+    h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    while (ReadFile(h, buf, sizeof buf, &n, NULL) && n)
+        for (k = 0; k < n; k++) {
+            int b;
+            c ^= buf[k];
+            for (b = 0; b < 8; b++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1;
+        }
+    CloseHandle(h);
+    crc = ~c;
+    logf_("rules: our Lords2.exe crc %08lx", (unsigned long)crc);
+    return crc;
+}
 
 static void ru_reset(void)   /* cs held: a new session */
 {
@@ -84,6 +119,12 @@ static void ru_recompute(const char *why)
     lv_roster_send();   /* lobby.c: who is in, with what, to the joiners that show it */
 }
 
+/* host: this joiner said its Lords2.exe, and it is not the host's file */
+static int ru_exe_differs(const Conn *c)
+{
+    return c->ru_has && c->ru_exe && ru_exe() && c->ru_exe != ru_exe();
+}
+
 /* host, cs held: the joiner's T_CAPS */
 static void ru_on_caps(int ci, const BYTE *f, DWORD n)
 {
@@ -92,11 +133,15 @@ static void ru_on_caps(int ci, const BYTE *f, DWORD n)
     memcpy(G.conns[ci].ru_id, f, RU_ID);
     G.conns[ci].ru_can = *(const DWORD *)(f + RU_ID);
     G.conns[ci].ru_mods = n >= RU_CAPS_MODS + 4 && !memcmp(f + RU_ID + 4, "L2LV", 4) ? *(const DWORD *)(f + RU_CAPS_MODS) : 0;
+    G.conns[ci].ru_exe = n >= RU_CAPS_MODS + 8 && !memcmp(f + RU_ID + 4, "L2LV", 4) ? *(const DWORD *)(f + RU_CAPS_MODS + 4) : 0;
     G.conns[ci].ru_has = 1;
     memcpy(id, f, RU_ID); id[RU_ID] = 0;
-    SLOG("rules: conn %d is '%s', can %08lx, mods %08lx%s", ci, id, (unsigned long)G.conns[ci].ru_can, (unsigned long)G.conns[ci].ru_mods,
+    SLOG("rules: conn %d is '%s', can %08lx, mods %08lx, exe %08lx%s", ci, id, (unsigned long)G.conns[ci].ru_can, (unsigned long)G.conns[ci].ru_mods,
+         (unsigned long)G.conns[ci].ru_exe,
          memcmp(f, ru_id, RU_ID) ? " - not this patch: the original rules" :
          G.conns[ci].ru_mods != ru_mods ? " - other mods than the host's: the original rules, no mods" : "");
+    if (ru_exe_differs(&G.conns[ci])) SLOG("rules: conn %d's Lords2.exe (crc %08lx) is not the host's (%08lx): the game will go out of sync - both lobbies warn",
+         ci, (unsigned long)G.conns[ci].ru_exe, (unsigned long)ru_exe());
     lv_on_caps(ci, f, n);   /* lobby.c: its version, after id and can */
 }
 
@@ -134,7 +179,7 @@ static void ru_info(BYTE *info)
 /* joiner, cs held, the host's INFO in hand and G.jout set: tell a host that listens who we are */
 static void ru_join(const BYTE *info, DWORD n)
 {
-    BYTE b[RU_ID + 4 + 32 + 4];   /* + lobby.c's version part, then our mods (an older host reads id and can) */
+    BYTE b[RU_ID + 4 + 32 + 8];   /* + lobby.c's version part, then our mods and exe (an older host reads id and can) */
     int k;
     ru_host_aware = n >= RU_INFO && !memcmp(info + 92, "L2RU", 4) && *(const DWORD *)(info + 96) == RU_VER;
     if (!ru_host_aware || !ru_set) {
@@ -145,7 +190,8 @@ static void ru_join(const BYTE *info, DWORD n)
     *(DWORD *)(b + RU_ID) = ru_can;
     k = lv_caps_tail(b + RU_ID + 4);   /* RU_CAPS_LV bytes */
     *(DWORD *)(b + RU_ID + 4 + k) = ru_mods;
-    jsend(T_CAPS, b, RU_ID + 4 + k + 4);
+    *(DWORD *)(b + RU_ID + 4 + k + 4) = ru_exe();
+    jsend(T_CAPS, b, RU_ID + 4 + k + 8);
 }
 
 /* joiner, cs held: the host's T_RULES */

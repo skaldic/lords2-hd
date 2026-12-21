@@ -32,9 +32,35 @@ static MlLobby t_ml_lobby(DWORD rules, int joinerKind, DWORD joinerCan, const ch
 TEST(ml_layout_matches_dplayx)
 {
 	CHECK_EQ(sizeof(MlPlayer), 80);
-	CHECK_EQ(sizeof(MlLobby), 1040);
+	CHECK_EQ(sizeof(MlLobby), 1044);
 	CHECK_EQ(offsetof(MlLobby, pl), 40);
 	CHECK_EQ(offsetof(MlLobby, refused), 680);
+	CHECK_EQ(offsetof(MlLobby, exediff), 1040);   // (an older dplayx fills the first 1040 bytes)
+}
+
+TEST(ml_other_exe_is_red_and_warned)
+{
+	MlLobby L = t_ml_lobby(T_FIX3 | 1u << RU_BC_MODERN, ML_SAME, RU_FIX_MASK | 1u << RU_BC_MODERN, "1.9.1");
+	char ln[3][24], s[240]; int bad[3];
+	L.pl[0].dpid = 0x1000; L.pl[1].dpid = 0x1001;
+	CHECK_EQ(ml_fallback_text(&L, s, sizeof s), 0);   // the same exe: nothing to say
+	L.exediff = 2;                                    // the joiner's exe is not the host's
+	ml_box_lines(&L, &L.pl[1], ln, bad);
+	CHECK(!strcmp(ln[2], "other exe"));
+	CHECK(bad[2]);
+	MlPlayer copy = L.pl[1];                          // (ml_poll passes a copy)
+	ml_box_lines(&L, &copy, ln, bad);
+	CHECK(!strcmp(ln[2], "other exe"));
+	ml_box_lines(&L, &L.pl[0], ln, bad);              // the host's own box stays as it was
+	CHECK(!strcmp(ln[2], "fixes on"));
+	CHECK(!bad[2]);
+	CHECK_EQ(ml_fallback_text(&L, s, sizeof s), 1);   // the host's banner names the joiner
+	CHECK(strstr(s, "Bert's Lords2.exe is not the same file as the host's") != NULL);
+	CHECK(strstr(s, "out of sync") != NULL);
+	L.host = 0; L.pl[0].you = 0; L.pl[1].you = 1;     // the joiner's own banner tells it what to do
+	CHECK_EQ(ml_fallback_text(&L, s, sizeof s), 1);
+	CHECK(strstr(s, "Your Lords2.exe") != NULL);
+	CHECK(strstr(s, "Copy the host's Lords2.exe") != NULL);
 }
 
 TEST(ml_box_same_build)

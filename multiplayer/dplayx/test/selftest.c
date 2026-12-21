@@ -80,6 +80,8 @@
  *       listed and EnumSessions shows no relay rooms: GameRanger keeps its own path
  *   T44 (lobby.c) the lobby: versions in the enum and join answers, T_CAPS and T_ROSTER, LF_NetLobbyGet, the session
  *       list name, a refusal with its reason (L2RJ), shown in words on a joiner
+ *   T46 (rules.c, lobby.c) a joiner whose Lords2.exe CRC differs from the host's is marked in the lobby and its roster
+ *       row, the rules unchanged; no CRC (an older dplayx) is not marked; an older ddraw's shorter LvLobby still works
  *   T37 (v12 settings) a lotr2net.ini beside the DLL at load moves into lords2hd.ini [Multiplayer]: keys lords2hd.ini
  *       lacks are copied, its own (ghost=1) win, other sections stay, the old file becomes lotr2net.ini.old
  */
@@ -570,6 +572,31 @@ static void send_caps_mods(SOCKET s, const char *id, DWORD can, DWORD mods)
     strcpy((char *)f + 37, "1.2.3");
     *(DWORD *)(f + 57) = mods;
     send(s, (char *)f, 61, 0);
+}
+/* T46 (rules.c, Lords2.exe): T_CAPS as T45's, then the CRC-32 of the joiner's exe file */
+static void send_caps_exe(SOCKET s, const char *id, DWORD can, DWORD exe)
+{
+    BYTE f[65];
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 61; f[4] = 15;
+    strcpy((char *)f + 5, id);
+    *(DWORD *)(f + 29) = can;
+    memcpy(f + 33, "L2LV", 4);
+    strcpy((char *)f + 37, "1.2.3");
+    *(DWORD *)(f + 61) = exe;
+    send(s, (char *)f, 65, 0);
+}
+/* T46: the CRC-32 of this process's exe file, as rules.c ru_exe works it out */
+static DWORD own_exe_crc(void)
+{
+    char path[MAX_PATH];
+    DWORD c = 0xffffffffu;
+    int ch, b;
+    FILE *f;
+    if (!GetModuleFileNameA(NULL, path, sizeof path) || !(f = fopen(path, "rb"))) return 0;
+    while ((ch = fgetc(f)) != EOF) { c ^= (DWORD)ch; for (b = 0; b < 8; b++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1; }
+    fclose(f);
+    return ~c;
 }
 /* T43: the next T_RULES on a raw joiner's conn (0xdead = none within its timeout); its locked word in g43_locked, its
  * why word in g43_why (T45; 0xeeeeeeee when the frame had none) */
@@ -2226,6 +2253,68 @@ int main(int argc, char **argv)
                     a1, aw1, b1, bw1, hw1, b2, bw2, hw2, c1, cw1);
             result("T45 players with other mods play the original rules", a1 == 0x03 && aw1 == 0 && b1 == 0 && bw1 == 2 && hw1 == 2 &&
                    b2 == 0x03 && bw2 == 0 && hw2 == 0 && c1 == 0 && cw1 == 2, buf);
+        }
+    }
+    {   /* T46 (rules.c, lobby.c; 2026-12-21): a joiner whose Lords2.exe is not the host's file (its CRC-32 in T_CAPS after
+         * the mods) is marked in the lobby (LF_NetLobbyGet's exediff, the roster's LV_EXEDIFF), the rules stay as they
+         * are; the host's own file and a joiner that sends no CRC (an older dplayx) are not marked; a ddraw with the
+         * older, shorter LvLobby still gets its lobby */
+        typedef void (WINAPI *RSET)(const char *, DWORD, DWORD);
+        typedef struct { DWORD dpid, lord, kind, can, rtt_ms; int you, host; char name[32], ver[20]; } LP;
+        typedef struct { DWORD size; int open, host, started, rules_known, host_aware; DWORD rules, want, fixmask; int n; LP pl[8]; char refused[200], resume[160]; } LLOLD;
+        typedef struct { DWORD size; int open, host, started, rules_known, host_aware; DWORD rules, want, fixmask; int n; LP pl[8]; char refused[200], resume[160]; DWORD exediff; } LL;
+        typedef int (WINAPI *LGET)(void *);
+        RSET rset = (RSET)GetProcAddress(m, "LF_NetRulesSet");
+        LGET lget = (LGET)GetProcAddress(m, "LF_NetLobbyGet");
+        NAME_ nm = {sizeof nm, 0, "host46", NULL};
+        DWORD me46 = 0, a1 = 0, b1 = 0, c1 = 0, mine = own_exe_crc(), flagged = 0, want = 0;
+        int len = 0, k, oldok = 0, roster = 0, ty;
+        SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
+        BYTE ib[200], rb[600];
+        LL L;
+        LLOLD O;
+        if (!rset || !lget || !mine) result("T46 a joiner with another Lords2.exe is marked", 0, "LF_NetLobbyGet not exported, or no exe CRC");
+        else {
+            ((CLOSE)dp->vt[4])(dp);
+            rset("L2HD test 1", 0x0f, 0x0b);
+            ((OPEN)dp->vt[24])(dp, &sd, 2);
+            ((CPL)dp->vt[6])(dp, &me46, &nm, NULL, NULL, 0, 0);
+            hello_len(proto, ib, sizeof ib, &len, &ja);                /* A: the host's exe -> rules 03, not marked */
+            send_caps_exe(ja, "L2HD test 1", 0x07, mine);
+            make_player(ja, "a46");
+            a1 = next_rules(ja);
+            hello_len(proto, ib, sizeof ib, &len, &jb);                /* B: another exe -> rules still 03, marked */
+            send_caps_exe(jb, "L2HD test 1", 0x0f, mine ^ 0x5a5a5a5au);
+            make_player(jb, "b46");
+            b1 = next_rules(ja);
+            for (k = 0; k < 10 && !roster; k++) {                      /* A's roster says so too (B's row, LV_EXEDIFF 0x200); it follows the T_RULES */
+                memset(rb, 0, sizeof rb);
+                if (!(ty = readframe(ja, rb, sizeof rb))) break;
+                if (ty == 17) {
+                    DWORD n = *(DWORD *)(rb + 16), i;
+                    for (i = 0; i < n && i < 8; i++) if (*(DWORD *)(rb + 20 + i * 32 + 8) & 0x200) roster++;
+                }
+            }
+            hello_len(proto, ib, sizeof ib, &len, &jc);                /* C: an older dplayx, no CRC -> not marked */
+            send_caps_mods(jc, "L2HD test 1", 0x0f, 0);
+            make_player(jc, "c46");
+            c1 = next_rules(ja);
+            Sleep(200);
+            memset(&L, 0, sizeof L); L.size = sizeof L;
+            lget(&L);
+            for (k = 0; k < L.n; k++) if (L.exediff >> k & 1) {
+                if (!strcmp(L.pl[k].name, "b46")) flagged |= 1; else flagged |= 2;   /* 2: someone else marked */
+            }
+            want = L.rules;
+            memset(&O, 0, sizeof O); O.size = sizeof O;
+            oldok = lget(&O) && O.size == sizeof O && O.n == L.n;
+            closesocket(jc); closesocket(jb); closesocket(ja);
+            ((CLOSE)dp->vt[4])(dp);
+            rset(NULL, 0, 0);
+            sprintf(buf, "rules A %02lx, with B %02lx, with C %02lx (03 03 03; C's old T_CAPS has no mods word mismatch: mods 0); marked %lx (1: only B), "
+                    "A's roster rows marked %d (>=1), lobby rules %02lx, older LvLobby %d (1), exe crc %08lx",
+                    a1, b1, c1, flagged, roster, want, oldok, (unsigned long)mine);
+            result("T46 a joiner with another Lords2.exe is marked", a1 == 0x03 && b1 == 0x03 && c1 == 0x03 && flagged == 1 && roster >= 1 && oldok, buf);
         }
     }
     if (rl_raw_list(NULL, 0) < 0) printf("SKIP T42: no lords2-relay on 127.0.0.1:%d\n", RELAY_PORT);
