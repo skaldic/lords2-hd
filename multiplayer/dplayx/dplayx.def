@@ -11,3 +11,6 @@ LF_NetLobbyGet @13
 LF_NetVersionSet @14
 LF_NetModsSet @15
 LF_NetRulesWhy @16
+LF_NetCfgSet @17
+LF_NetCfgGet @18
+LF_NetCfgHook @19

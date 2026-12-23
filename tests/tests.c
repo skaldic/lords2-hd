@@ -94,6 +94,7 @@ static void t_reset(void)
 #include "t_alerts.c"
 #include "t_countylooks.c"
 #include "t_settings.c"
+#include "t_hostmods.c"      /* (after t_settings.c: its helpers) */
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
 #include "t_qty.c"
