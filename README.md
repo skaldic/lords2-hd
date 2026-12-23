@@ -4,7 +4,7 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.1** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+Current version: **1.10.2** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
 [Watch what's new in 1.10.0](https://github.com/skaldic/lords2-hd/releases/download/v1.10.0/lords2hd-1.10.0.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
@@ -24,13 +24,15 @@ Current version: **1.10.1** · [Download](https://github.com/skaldic/lords2-hd/r
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battle-report.jpg" alt="The battle report on the result scroll" title="The battle report on the result scroll" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/army-report.jpg" alt="Your peasants report an enemy army" title="Your peasants report an enemy army" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/castle.jpg" alt="Castle builder" title="Castle builder" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/crests.jpg" alt="Players' own coats of arms in a multiplayer game" title="Players' own coats of arms in a multiplayer game" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/captains.jpg" alt="Army captains on the battle report" title="Army captains on the battle report" width="49%">
 </p>
 
 The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.1-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.2-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -44,7 +46,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.1.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.2.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -56,15 +58,15 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.1
+## New in 1.10.2
 
-- **Battles:** one click ends the result scroll; filled moat squares turn to **mud** and are slow to cross;
-  **Hold position** (H) holds through a fight; a new mace icon and smoother digits on the battle cards.
-- **Sieges:** the computer's siege towers and ram wait until the moat is filled wide enough.
-- **County map:** a sharp middle zoom; calmer County looks; **Enemy army reports** (F10 → Alerts, off by default).
-- **Music:** each song starts from its beginning. The main menu shows the patch's version.
-- **Multiplayer:** a log of what differed when games go out of sync. 1.10.0 and 1.10.1 players can play
-  together, with the original rules.
+- **Your own coat of arms** on your lord's shields and banner: put a PNG in the `crests` folder and pick it in
+  F10 → Coats of arms. In multiplayer the players see each other's ([how](#your-own-coat-of-arms)).
+- **Army captains** (F10 → Experimental, off by default; single player): each army has a named captain who
+  gains levels and traits from the battles won. They are titles only: battles don't change.
+- **Multiplayer:** the host's F11 mods and the mud in filled moats now count for every player; a warning
+  when a player's `Lords2.exe` differs. Every player needs 1.10.2, or everyone plays the original rules.
+- **Town Center:** art in finer detail for every season. **Maps:** long names fit the list; no black squares outside the counties.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -278,6 +280,9 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.10.1 and 1.10.2 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods, and only the 1.10.2 players see coats of arms. For the fixes,
+  Modern and mods, every player needs 1.10.2.
 - **1.10.0 and 1.10.1 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.1.
 - **1.9.0 and 1.10.0 players can play together**, but then everyone plays the original rules with
@@ -358,6 +363,20 @@ Never read from a mod: saves (`.sav`, `.svb`, `.sg2`), `castles.dat` (it goes in
 read from mods yet.
 
 **Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
+
+### Your own coat of arms
+
+1. Get a PNG picture of one: Korvus's [coat of arms page](https://lord-editor.200.work/crest/) makes them, and
+   its files fit as they are. Any other PNG works too, best with a clear background round the shield.
+2. In the game press F10, open **Coats of arms** and click **Open the crests folder** (it is `crests` in the
+   game's folder). Put the picture there, under any name.
+3. The first one is used at once. With more than one, each click on **Your coat of arms** takes the next;
+   None is the game's own shield.
+
+It shows on your lord's shields and on your banner among the greatest nobles, inside a rim of your lord's
+colour; troops, flags and counties keep theirs. In a multiplayer game the other players see it, and you see
+theirs, without anyone copying files: choose it before the game starts. **Show coats of arms** can hide the
+other players' (Mine only) or all of them. It needs the AI art (F10 → Display → AI art: map, units).
 
 ## Fixes for common Windows 10/11 problems
 
@@ -537,6 +556,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
+| Experimental | Army captains | Off, On | Off | `Captains` |
 | Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
 | Alerts | Message history | On (H), Off | Off | `AlertHistory` |
 | Alerts | Enemy army warning | On, Off | Off | `AlertEnemy` |
@@ -547,6 +567,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
+| Coats of arms | Your coat of arms | None, or a picture in the `crests` folder | None | `Crest` in `[Display]` |
+| Coats of arms | Open the crests folder | (opens it in Windows) | click | |
+| Coats of arms | Show coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |
 
 </details>
 
@@ -628,8 +651,10 @@ fields; Off also stops computer lords raising the people of a threatened county 
 as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
-by the original sizes. The mods (all but the Fixes tab) work in single player games only: in a
-multiplayer game everyone plays the original rules. In `lords2hd.ini` the door and reclaim numbers can be anything
+by the original sizes. In a multiplayer game the host decides: the host's weather, pillaging, field reclaim,
+Black Death, uncapped resources, resource multiplier, unit stats and unit costs are everyone's, fixed when the
+game starts, if every player has the same version of the patch. Game speed, population average, army size and
+icons and the Buildings tab work in single player games only. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
 
 Uncapped game speed lets the game speed go past 10 (set back to 10 when turned off); every speed past 10 is the same, as fast as the PC runs the game. The Black Death can be milder

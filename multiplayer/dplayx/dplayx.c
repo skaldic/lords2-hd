@@ -113,7 +113,7 @@ typedef struct Out {
     char tag[16];
 } Out;
 typedef struct { int used; SOCKET s; Out *o; int haveplayer, ncreate, sync_n, rs_n, bad_lord, dt_tok, dt_over, dt_rate, dg_n; DWORD sync_t, rs_t, lord, dt_t, dg_t; u_long ip;
-    int ru_has; DWORD ru_can, ru_mods; char ru_id[RU_ID];
+    int ru_has; DWORD ru_can, ru_mods, ru_exe; char ru_id[RU_ID];   /* ru_exe: its Lords2.exe's CRC-32 (0: an older dplayx did not say) */
     int lv_has; DWORD lv_feat; char lv_ver[16]; } Conn;   /* ru_*: its T_CAPS (rules.c; ru_mods: its mods' hash, 0 none); lv_*: its version part of it (lobby.c) */   /* ip: the peer's address (F3 per-address caps) */   /* lord: the one lord slot this conn may speak for (resync.c rs_conn_lord) */
 
 static CRITICAL_SECTION cs;
@@ -844,6 +844,7 @@ static int lv_caps_tail(BYTE *b);                          /* lobby.c */
 #include "rules.c"
 #include "lobby.c"
 #include "resume.c"
+#include "crest.c"
 
 /* ---- v10 ghost hub. The game asks for DPSESSION_MIGRATEHOST and handles DPSYS_HOST (FUN_004b8c3a ->
  * FUN_0043e6a2(4): that peer's game takes the host flag 0x553248 and the host duties). Our joiners reach only the hub
@@ -922,6 +923,7 @@ static int ghost_go(void)   /* do_close on the host of a locked game: 1 = became
     int k, n = 0;
     for (k = 0; k < MAXPL; k++) if (G.pl[k].used && G.pl[k].conn >= 0) n++;
     if (!n) return 0;
+    lf_snapshot("the host's game left; this PC keeps relaying for the other players (ghost hub)");   /* before sy_reset clears the counts */
     for (k = 0; k < MAXPL; k++) if (G.pl[k].used && G.pl[k].conn < 0) {   /* our own player, if the game did not destroy it */
         DPID id = G.pl[k].id;
         G.pl[k].used = 0;
@@ -1107,8 +1109,9 @@ static DWORD WINAPI conn_thread(LPVOID a)
     G.conns[ci].sync_n = 0; G.conns[ci].sync_t = 0;
     G.conns[ci].rs_n = 0; G.conns[ci].rs_t = 0;
     G.conns[ci].dg_n = 0; G.conns[ci].dg_t = 0;
-    G.conns[ci].ru_has = 0; G.conns[ci].ru_can = 0; G.conns[ci].ru_mods = 0;   /* rules.c: until its T_CAPS */
+    G.conns[ci].ru_has = 0; G.conns[ci].ru_can = 0; G.conns[ci].ru_mods = 0; G.conns[ci].ru_exe = 0;   /* rules.c: until its T_CAPS */
     G.conns[ci].lv_has = 0; G.conns[ci].lv_feat = 0; memset(G.conns[ci].lv_ver, 0, sizeof G.conns[ci].lv_ver);   /* lobby.c */
+    cr_conn_new(ci);   /* crest.c */
     G.conns[ci].dt_tok = DATA_BURST; G.conns[ci].dt_over = 0; G.conns[ci].dt_t = GetTickCount(); G.conns[ci].dt_rate = data_rate();
     InterlockedIncrement(&g_live);
     tj = GetTickCount();
@@ -1213,6 +1216,8 @@ static DWORD WINAPI conn_thread(LPVOID a)
             ru_on_caps(ci, f, n);   /* rules.c (and lobby.c's part) */
         } else if (type == T_SAVE && n >= 4 && G.conns[ci].haveplayer && !G.ghost) {
             sv_on_host_frame(ci, f, n);   /* resume.c: a joiner's answer about its copy of the save the game loads */
+        } else if (type == T_CREST && G.conns[ci].haveplayer && !G.ghost) {
+            cr_on_host_frame(ci, f, n);   /* crest.c: a joiner's coat of arms */
         } else if (type == T_DATA && n >= 8) {
             DPID from = ((DWORD *)f)[0], to = ((DWORD *)f)[1];
             DWORD len = n - 8;
@@ -1432,6 +1437,8 @@ static DWORD join_body(LPVOID a)
             ru_on_rules(f, n);   /* rules.c */
         } else if (type == T_ROSTER) {
             lv_on_roster(f, n);   /* lobby.c */
+        } else if (type == T_CREST) {
+            cr_on_join_frame(f, n);   /* crest.c: another player's coat of arms */
         } else if (type == T_HOST && n >= 4) {   /* v10: the hub's game left; this player plays the game host now */
             DPID id = *(DWORD *)f;
             logf_("game host is now player %08lx%s", (unsigned long)id, id == G.myid ? " - this game (DPSYS_HOST)" : "");
@@ -1522,7 +1529,6 @@ static void do_close(int may_ghost)
     EnterCriticalSection(&cs);
     if (G.ghost) { LeaveCriticalSection(&cs); return; }   /* v10: hub for the last game; nothing of this game is left */
     if (G.open && G.host && G.locked && ghost_ok && ghost_go()) {
-        lf_snapshot("the host's game left; this PC keeps relaying for the other players (ghost hub)");
         for (i = 0; i < MAXCONN; i++) if (G.conns[i].used) {   /* R12-2: hold each link until DESTROY + T_HOST have left */
             InterlockedIncrement(&G.conns[i].o->refs);
             os[no++] = G.conns[i].o;
@@ -1569,7 +1575,7 @@ static void do_close(int may_ghost)
         rs_reset();
         tr_reset();
         ru_reset();   /* rules.c: no rules outside a session */
-        lv_reset(); sv_reset();   /* lobby.c, resume.c */
+        lv_reset(); sv_reset(); cr_reset();   /* lobby.c, resume.c, crest.c */
         G.open = 0; G.host = 0; G.locked = 0; G.connected = 0; G.myid = 0; G.pidWaiting = 0; G.gamehost = 0;
     }
     LeaveCriticalSection(&cs);
@@ -2751,6 +2757,7 @@ static DPHR WINAPI dp2_Send(Obj *t, DPID from, DPID to, DWORD flags, BYTE *buf, 
     else if (jsend(T_DATA, m, 8 + size)) r = DPERR_NOCONNECTION;
     LeaveCriticalSection(&cs);
     free(m);
+    ru_notify();   /* rules.c: the host's settings as they froze, before its own game starts */
     return r;
 }
 
@@ -2761,6 +2768,11 @@ static DPHR WINAPI dp2_Receive(Obj *t, DPID *from, DPID *to, DWORD flags, BYTE *
     if (!from || !to || !size) return DPERR_INVALIDPARAMS;
     sy_flush_title();   /* game thread, cs not held (sync.c) */
     EnterCriticalSection(&cs);
+    while (ru_gen != ru_seen) {   /* rules.c: the host's settings are in the game before a message that came after them */
+        LeaveCriticalSection(&cs);
+        ru_notify();
+        EnterCriticalSection(&cs);
+    }
     if (!G.open) r = DPERR_INVALIDOBJECT;
     else if ((m = G.qh) != NULL) {
         if (!buf || *size < m->len) { *size = m->len; r = DPERR_BUFFERTOOSMALL; logf_("Receive: buffer too small, need %lu", m->len); }
