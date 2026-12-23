@@ -266,14 +266,23 @@ TEST(mods_load_in_multiplayer_only_when_every_player_has_the_same)
 TEST(maps_long_names_fit_the_list)
 {
 	static const char *const kC[][2] = {
-		{ "Slovenia", "Slovenia" }, { "Centreville", "Centreville" }, { "VoncamSea5Player 2", "VoncamSea 2" },
-		{ "VoncamSea5Player 13", "VoncamSe 13" }, { "The Long Island", "The Long Is" }, { "Four Tress of X", "Four Tress" },
-		{ "Winter 1268-1300", "Winter 1268" }, { "", "" } };
-	for (int i = 0; i < 8; i++) {
+		{ "Slovenia", "Slovenia" },
+		{ "Centreville", "Centreville" },
+		{ "Central Am.", "Central Am." },
+		{ "VoncamSea5Player 2", "VoncamSe 2" },
+		{ "VoncamSea5Player 13", "Voncam 13" },
+		{ "The Long Island", "The Long I" },
+		{ "Four Tress of X", "Four Tress" },
+		{ "Winter 1268-1300", "Winter 1268" },
+		{ "MMMMMMMM 7", "MMMM 7" },
+		{ "", "" },
+	};
+	for (int i = 0; i < (int)(sizeof kC / sizeof *kC); i++) {
 		char s[L2MAP_NAME];
 		lstrcpynA(s, kC[i][0], sizeof s);
 		l2map_short(s);
 		CHECK(!strcmp(s, kC[i][1]));
+		CHECK(l2map_width(s, lstrlenA(s)) <= L2MAP_SHOWN);
 	}
 }
 
