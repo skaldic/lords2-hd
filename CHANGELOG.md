@@ -14,6 +14,7 @@ every release, with its installer and notes, is on the [releases page](https://g
   click there no longer changes a setting that does nothing.
 - **Another Lords2.exe:** the lobby and a banner warn when a player's `Lords2.exe` is not the same file
   as the host's, which puts the game out of sync.
+- **Maps from the map editor:** a long map name no longer runs over the map list's scroll bar.
 - **Multiplayer logs:** the summary in the host's `session.txt` counts the sync checks again (it said 0
   when the host left first).
 

@@ -263,6 +263,20 @@ TEST(mods_load_in_multiplayer_only_when_every_player_has_the_same)
 
 // ---- campaign maps from the map editor (.l2map) ----
 
+TEST(maps_long_names_fit_the_list)
+{
+	static const char *const kC[][2] = {
+		{ "Slovenia", "Slovenia" }, { "Centreville", "Centreville" }, { "VoncamSea5Player 2", "VoncamSea 2" },
+		{ "VoncamSea5Player 13", "VoncamSe 13" }, { "The Long Island", "The Long Is" }, { "Four Tress of X", "Four Tress" },
+		{ "Winter 1268-1300", "Winter 1268" }, { "", "" } };
+	for (int i = 0; i < 8; i++) {
+		char s[L2MAP_NAME];
+		lstrcpynA(s, kC[i][0], sizeof s);
+		l2map_short(s);
+		CHECK(!strcmp(s, kC[i][1]));
+	}
+}
+
 // A .l2map as the editor writes it: one record whose counties are 1-3 (tag in its first byte), the minimap quarter
 // filled with tag, then the names given ("Name\0Outside\0County 1\0...").
 static void t_l2map_write(const char *rel, BYTE tag, const char *names, int namesLen)
