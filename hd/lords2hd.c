@@ -177,6 +177,7 @@ static BOOL g_hdVideos = TRUE; // [Display] HDVideos: the videos' 2x frames from
 static BOOL g_showScreens;     // (the F8 panel's HD art switch, defined with it)
 static BOOL g_tutorialOnce = TRUE; // [Display] TutorialOnce: each tutorial scroll once (h_tutorial)
 static int g_frameLimit; // [Display] FrameLimit: game frames a second (0 = no limit)
+static int g_crests;         // [Display] Crests: coats of arms, 0 off, 1 everyone's, 2 only one's own (crest.h)
 static BOOL g_blueShield;   // [Display] BlueShield: the blue lord's battle shield is blue (shield_loaded)
 static BOOL g_wasdOn;    // [Display] WASD: the keys scroll the map (wasd_edges)
 static BOOL g_arrowsOn = TRUE; // [Display] ArrowKeys: the arrow keys scroll the map too (wasd_bit)
@@ -362,6 +363,7 @@ static void read_settings(void)
 	if (GetPrivateProfileIntA("Debug", "Stats", 0, g_iniPath)) g_statsOn = 2;
 	g_miniPop = GetPrivateProfileIntA("Display", "MinimapPop", 0, g_iniPath) != 0;
 	g_blueShield = GetPrivateProfileIntA("Display", "BlueShield", 1, g_iniPath) != 0;
+	g_crests = max(0, min(2, (int)GetPrivateProfileIntA("Display", "Crests", 1, g_iniPath)));
 	g_abBar = GetPrivateProfileIntA("Display", "ArmyBar", 1, g_iniPath) != 0;
 	g_abGauge = GetPrivateProfileIntA("Display", "StrengthGauge", 1, g_iniPath) != 0;
 	g_abReport = GetPrivateProfileIntA("Display", "BattleReport", 1, g_iniPath) != 0;
@@ -3858,6 +3860,7 @@ static void tl_record(const void *set, const char *name, const BYTE *idx, int x,
 // that animation's rectangle (game coordinates) counts, as only that part stays in the frame.
 static BOOL g_tcClipOn;
 static RECT g_tcClip;
+#include "crest.h"   // coats of arms: a player's own on his lord's shields (crest_frame)
 static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 {
 	if (stamp_record(buf, index, x, y, 1)) return;
@@ -3881,6 +3884,10 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	for (int i = 0; i < MAX_SPRITE_SETS; i++)
 		if (g_spriteSets[i].buf == buf) { set = i; data = g_spriteSets[i].data; setPal = g_spriteSets[i].pal; setName = g_spriteSets[i].name; break; }
 	if (!data || index < 0 || index >= *(const int *)data || !g_back) return;
+	int off = ((const int *)data)[1 + index];
+	const BYTE *cIdx = off ? data + off + 4 : NULL;   // a shield with its lord's coat of arms: its own 2x picture
+	const DWORD *crest = !off || g_gpCol >= 0 ? NULL : crest_frame(setName, data, index, &cIdx, *(const WORD *)(cIdx - 4), *(const WORD *)(cIdx - 2),
+		(const DWORD *)(cIdx + *(const WORD *)(cIdx - 4) * *(const WORD *)(cIdx - 2)));
 	// Off the map a sprite may be drawn under another screen's palette than its art was made with
 	// (map portraits in the Armoury's scroll): then it stays as the game drew it. A new screen is
 	// drawn while it is still faded out (the screen's palette all black), so the palette the game is
@@ -3899,6 +3906,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 			live &= e[i].peRed >> 2 == setPal[i * 3] && e[i].peGreen >> 2 == setPal[i * 3 + 1] && e[i].peBlue >> 2 == setPal[i * 3 + 2];
 			target &= GAME_PAL[i * 3] >> 2 == setPal[i * 3] && GAME_PAL[i * 3 + 1] >> 2 == setPal[i * 3 + 1] && GAME_PAL[i * 3 + 2] >> 2 == setPal[i * 3 + 2];
 		}
+		if (crest && !live && !target && !_strnicmp(setName, "panels2", 7)) live = crest_pal_shown(e), target = TRUE;   // (the title's shields: that file's art was made with another screen's palette; a crest's colours are its own)
 		if (!live && !target) {
 			// Often the screen's palette is not even chosen yet (the castle screen loads it after
 			// drawing): tried again when the game next sets a palette (sprites_retry_late). (Not a
@@ -3923,12 +3931,18 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 				g_sprPal[i].peRed = GAME_PAL[i * 3]; g_sprPal[i].peGreen = GAME_PAL[i * 3 + 1]; g_sprPal[i].peBlue = GAME_PAL[i * 3 + 2];
 			}
 	}
-	int off = ((const int *)data)[1 + index];
 	if (!off) return;
 	const BYTE *p = data + off;
 	int w = *(const WORD *)p, h = *(const WORD *)(p + 2);
 	const BYTE *idx = p + 4;
 	const DWORD *hd = (const DWORD *)(idx + w * h);
+	if (crest) {
+		int shield; BOOL grey;
+		const crest_sheet *cs = crest_which(setName, index, &shield, &grey);
+		if (IN_BATTLE_NOW() && cs) crest_lay_add(crest_lord(shield, cs->chooser), cIdx, w, h, x + g_back->org, y, crest, hd);
+		hd = crest; idx = cIdx;
+	}
+	if (crest && !g_crestDim && !_strnicmp(setName, "misc_sel", 8)) g_crestSel.buf = buf, g_crestSel.index = index, g_crestSel.x = x, g_crestSel.y = y;
 	if (g_gpCol >= 0) hd = gp_ground(data, index, w, h, hd); // the battlefield's ground: the season's patches
 	if (g_softShadows && battle_zoom_on() && g_btLayer && !g_btGnd) g_btGnd = calloc(g_frameW, g_frameH);
 	int kind = stamp_kind(setName);
@@ -3963,7 +3977,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		}
 		return;
 	}
-	if (soft_stamp(set, setName, data, index, idx, hd, w, h, x, y)) return; // the side panel's icons: soft edges
+	if (!crest && soft_stamp(set, setName, data, index, idx, hd, w, h, x, y)) return; // the side panel's icons: soft edges
 	static int logged;
 	if (g_timing && logged < 60) {
 		int total = 0, hit = 0;
@@ -6658,7 +6672,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6721,7 +6735,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, M_CAPTAINS, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST, M_QSAVE, M_BSAVE, M_CAPTAINS, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
 	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
 };
@@ -6929,6 +6943,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
+	case M_CREST: snprintf(v, n, "%s%s", g_crests == 2 ? "Mine only" : g_crests ? "On" : "Off", g_crests && !g_hdTiles ? " (needs the AI art: map)" : g_crests && !g_crestOwn.hash ? " (yours: put crest.png in the game folder)" : ""); break;
 	case M_CLOOKS: snprintf(v, n, "%s%s", kClName[g_countyLooks >= 0 && g_countyLooks <= 2 ? g_countyLooks : 0], g_countyLooks && g_clNoWide ? " (needs widescreen: Wide=1)" : g_countyLooks && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
@@ -7005,7 +7020,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks", "Coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7111,6 +7126,7 @@ static void menu_change(int i)
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
+	case M_CREST: g_crests = (g_crests + 1) % 3; ini_set("Display", "Crests", g_crests); g_layerGen++; break;   // (each shield from its next drawing; the others' and ours in a multiplayer game: crest_tick)
 	case M_CLOOKS: g_countyLooks = (g_countyLooks + 1) % 3; ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
@@ -10516,6 +10532,7 @@ static BOOL present_battle(const PALETTEENTRY *pal, BOOL palSame)
 	BOOL wz = wz_shown();
 	g_bt.big = (v.bottom - v.top) >= lh * 2 || wz;
 	pool_run((lh + BT_BAND - 1) / BT_BAND, bt_rows_job); // the picture's rows, on all threads
+	if (g_crests) crest_overlay(copy, pitch, g_off + PANEL_X, min(pitch, g_off + GAME_W), 0, curPic, lw, mapW - 2 * (g_off + PANEL_X), pal);   // (the side panel's shields)
 	GetClientRect(g_hwnd, &c);
 	HDC dc = GetDC(g_hwnd);
 	if (!dc) return FALSE;
@@ -11414,6 +11431,7 @@ static BOOL present(void)
 		if (sw == GAME_W && g_showScreens) hd_overlay(pal);
 		if (g_showTiles || g_artLite) screen_sprites(pal, sx, sw); ct_add(1, &ct);   // (g_artLite: only what it loaded)
 		if (g_showTiles || g_artLite) tile_overlay(pal, sx, sw); ct_add(2, &ct);
+		if (g_crests && IN_BATTLE_NOW()) crest_overlay(g_frame8, sw, 0, sw, sx, g_frame2x, 2 * sw, 0, pal);
 		text_overlay(sx, sw); ct_add(3, &ct);
 		// A window over the zoomed-out map: where it is (no window found there - the map behind it moved: the
 		// normal view, as without the zoom).
@@ -14803,7 +14821,7 @@ static int __cdecl h_load_file(const char *name, void *buffer, unsigned size, lo
 	maps_dat_overlay(name, buffer, n, offset);
 	n = maps_eng(name, buffer, n, (int)size, offset);
 	base01_note_load(name, buffer, n, offset);
-	shield_loaded(name, buffer, n, offset);
+	if (shield_loaded(name, buffer, n, offset)) g_shieldBlued = TRUE;
 	BOOL tiles = !_strnicmp(name, "base", 4) || !_strnicmp(name, "roads", 5) || !_strnicmp(name, "mtns", 4) ||
 		!_strnicmp(name, "town", 4) || !_strnicmp(name, "castle", 6);
 	if (n > 0 && offset == 0) sprites_loaded(name, buffer);
@@ -16070,10 +16088,10 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 5 rows: the 2.5D two, County looks, then the saves
-		ctext("2.5D: next battle, field battles only; high ground: 1 player", x0, y0 + 174, MS_W, small, ink);
-		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 188, MS_W, small, ink);
-		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 202, MS_W, small, ink);
+	if (g_menuTab == TAB_DEBUG) { // under its 7 rows (the last ends at y0 + 177)
+		ctext("2.5D: next battle, field battles only; high ground: 1 player", x0, y0 + 179, MS_W, small, ink);
+		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 193, MS_W, small, ink);
+		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 207, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
 		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
@@ -16845,6 +16863,17 @@ static void __cdecl h_cell_top(int mode)
 // it stayed 1x. Stamped as they are, at the frame's own x and y (no clipped part to step past).
 typedef void (__cdecl *place_sprite_t)(const BYTE *, int, int, int);
 static place_sprite_t o_place_sprite;
+typedef void (__cdecl *dim_box_t)(int, int, int, int);
+static dim_box_t o_dim_box;
+static void __cdecl h_dim_box(int x, int y, int w, int h)   // FUN_004b13ed: the setup's row of a player who isn't ready
+{
+	o_dim_box(x, y, w, h);
+	if (!g_crestSel.buf || g_crestSel.x < x || g_crestSel.y < y || g_crestSel.x >= x + w || g_crestSel.y >= y + h) return;
+	g_crestDim = TRUE;
+	stamp_sprite(g_crestSel.buf, g_crestSel.index, g_crestSel.x, g_crestSel.y);
+	g_crestDim = FALSE;
+	g_crestSel.buf = NULL;
+}
 static void __cdecl h_place_sprite(const BYTE *buf, int frame, int x, int y)
 {
 	if (buf && frame >= 0 && !g_czPass) {
@@ -26625,6 +26654,7 @@ static void mp_rules_sync(void)
 		else if (game) logf_("multiplayer F11 mods: the game's own values");
 	}
 	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
+	crest_tick();     // (coats of arms: crest.png, and the other players')
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -28535,6 +28565,8 @@ static void install(void)
 	hook_code((BYTE *)0x004b48b8, kBlitPrologue, 6, h_blit5, &o_blit[5]);
 	hook_code((BYTE *)0x004b49f7, kBlitPrologue, 6, h_blit6, &o_blit[6]);
 	hook_code((BYTE *)0x004b4cb8, kBlitPrologue, 6, h_blit7, &o_blit[7]);
+	{ static const BYTE kDim[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14 };   // push ebp; mov ebp,esp; sub esp,14h
+	  hook_code((BYTE *)0x004b13ed, kDim, sizeof kDim, h_dim_box, &o_dim_box); }   // (coats of arms on a dimmed row)
 	hook_code((BYTE *)0x0040a567, kBlitPrologue, 6, h_place_sprite, &o_place_sprite);
 	hook_code((BYTE *)0x00403cf4, kBlitPrologue, 6, h_box, &o_box);
 	hook_code((BYTE *)0x00423b4f, kBlitPrologue, 6, h_paused, &o_paused);

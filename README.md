@@ -359,6 +359,15 @@ read from mods yet.
 
 **Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
 
+### Your own coat of arms
+
+Put a picture of it in the game's folder as `crest.png`. Any PNG works, best with a clear background round
+the shield; the ones Korvus's [coat of arms page](https://lord-editor.200.work/crest/) saves fit as they
+are. It shows on your lord's shields and on your banner among the greatest nobles, inside a rim of your
+lord's colour; troops, flags and counties keep theirs. In a multiplayer game the other players see it, and
+you see theirs; have it in place before the game starts. F10 → Experimental → **Coats of arms**: On,
+Mine only, or Off. It needs the AI art (F10 → Display → AI art: map, units).
+
 ## Fixes for common Windows 10/11 problems
 
 The original game asks Windows for a 640x480 screen with 256 colours, which Windows 8 and newer only
@@ -535,6 +544,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
+| Experimental | Coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
 | Experimental | Army captains | Off, On | Off | `Captains` |
