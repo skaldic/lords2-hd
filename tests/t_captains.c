@@ -616,6 +616,7 @@ TEST(captain_f10_row_in_multiplayer_changes_nothing)
 	g_capOn = FALSE; g_capSet = FALSE; g_evOn = TRUE;
 	t_cap_give(1, 3, 3, 80);
 	RI(0x00553030) = 1;
+	jen_sync();   // (1.10.2 puts the host's weapon prices in at every message of a multiplayer game: not ours)
 	DWORD was = t_rec_game_crc();
 	char v[64]; BOOL restart;
 	menu_change(M_CAPTAINS);
@@ -699,5 +700,38 @@ TEST(captain_boxes_come_on_the_map_in_4_3_too)
 	g_mapSticky = TRUE; CHECK(cap_map_free());
 	o_redraw_map = was; g_mapSticky = sticky; g_menuOpen = menu;
 	RI(0x0052af94) = mode; RI(0x0057c8fc) = dlg; MAP_ZOOM = zoom; RI(0x0053e910) = letter; *(BYTE *)0x004eac50 = screen;
+	t_rec_off();
+}
+
+/* 1.10.2: the host's rules (F11 mods, moat mud) reach every player. Captains are none of them: with every rule on, a
+ * multiplayer game still has none, whoever hosts, and this player's switch is left as it was. */
+static DWORD WINAPI t_cap_all_rules(DWORD *v) { *v = ~0u; return 1; }
+TEST(captain_none_in_multiplayer_whatever_the_host_rules)
+{
+	char v[96]; BOOL restart;
+	t_cap_start();
+	g_capSet = TRUE;
+	int a = t_cap_give(1, 3, 3, 80), b = t_cap_give(2, 3, 3, 80);
+	cap_on_new_army(a);                          // a captain from before (single player)
+	BYTE had[7]; memcpy(had, cap_army(a) + CAP_AT, 7);
+	CHECK(had[0]);
+	g_rulesGet = (void *)t_cap_all_rules;
+	RI(0x00553030) = 1;
+	jen_sync();                                  // (the host's weapon prices, which 1.10.2 keeps putting in: not ours)
+	DWORD in = t_rec_game_crc();
+	for (int host = 0; host < 2; host++) {
+		g_ml.open = TRUE; g_ml.host = host; g_ml.started = !host;
+		CHECK(rule_on(RU_HOSTMODS, FALSE) && rule_on(RU_MUD, FALSE));
+		CHECK(!cap_gate());
+		cap_on_new_army(b); cap_sweep(); cap_on_remove(a, 0x004ad0db, "The Lions"); cap_on_load();
+		CHECK(t_rec_game_crc() == in && !g_capAsks && !cap_window_captain());
+		menu_value(M_CAPTAINS, v, sizeof v, &restart);
+		CHECK(!strcmp(v, "Off in multiplayer"));
+		menu_change(M_CAPTAINS);
+		CHECK(g_capSet && g_capOn);
+	}
+	RI(0x00553030) = 0;
+	CHECK(!memcmp(had, cap_army(a) + CAP_AT, 7) && cap_gate());   // back in single player
+	g_rulesGet = NULL; g_ml.open = g_ml.host = g_ml.started = FALSE; g_capSet = FALSE;
 	t_rec_off();
 }
