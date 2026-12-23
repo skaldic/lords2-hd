@@ -3,17 +3,15 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
-## Coats of arms (its version not chosen yet)
+## New in 1.10.2
 
 - **Your own coat of arms:** put a picture of it in the game's folder as `crest.png` (any PNG; the ones
   Korvus's [coat of arms page](https://lord-editor.200.work/crest/) saves fit as they are). It shows on
   your lord's shields and on your banner among the greatest nobles, inside a rim of your lord's colour.
   Troops, flags and counties keep their colours.
-- **Multiplayer:** the players see each other's. A player with an older version can still join: they see
-  the game's own shields, and everyone plays the original rules, as with any mix of versions. F10 → Experimental, `Crests`: On, Mine only, Off.
-
-## New in 1.10.2
-
+- **Coats of arms in multiplayer:** the players see each other's. A player with an older version can still join: they see
+  the game's own shields, and everyone plays the original rules, as with any mix of versions.
+  F10 → Experimental → Coats of arms (`Crests`): On, Mine only, Off.
 - **Multiplayer mods, the host decides:** the host's F11 settings for the Black Death, uncapped resources,
   resource multiplier, field reclaim, weather, pillaging, unit stats and unit costs now count for every
   player, and so does the mud in filled moats. They are fixed when the game starts. Every player needs
