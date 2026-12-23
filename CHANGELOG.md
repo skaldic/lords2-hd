@@ -13,6 +13,12 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Coats of arms in multiplayer:** the players see each other's. A player with an older version can still join: they see
   the game's own shields, and everyone plays the original rules, as with any mix of versions.
   Show coats of arms (`Crests`): On, Mine only, Off.
+- **Army captains** (F10 → Experimental, off by default; single player campaigns): every lord's army has a
+  named captain with a portrait, a background and a profile. Captains gain experience and levels from the
+  battles they win, and earn traits you choose. Right-click an army to see its captain; both captains show
+  before and after a battle. You choose who leads when armies join or split. Backgrounds, traits and
+  ratings are titles only: battles and marching stay as they were. You can switch it in the middle of a
+  campaign.
 - **Multiplayer mods, the host decides:** the host's F11 settings for the Black Death, uncapped resources,
   resource multiplier, field reclaim, weather, pillaging, unit stats and unit costs now count for every
   player, and so does the mud in filled moats. They are fixed when the game starts. Every player needs
