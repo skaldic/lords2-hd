@@ -585,7 +585,25 @@ static void __cdecl h_side_men(int a, int b, int x, int y, void *font, int mode)
 static void cap_screens_install(void)   // (after rec_install)
 {
 	static const BYTE kSub10[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };
-	if (!g_capOn) return;
+	if (!g_capOn || o_side_men) return;
 	if (memcmp((const void *)0x004224e7, kSub10, 6) || !hook_code((BYTE *)0x004224e7, kSub10, 6, h_side_men, &o_side_men))
 		logf_("captains: no names on the battle screens (unexpected code at 004224e7)");
+}
+
+// F10's "Army captains", as the panel left g_capSet: in or out at once. Switched on in a campaign, every lord's army
+// gets a captain (a battle already under way doesn't count for them). Switched off, nothing is shown or written and
+// the captains in the armies are left alone: the game clears all of an army's bytes when it removes one or raises
+// another, so none passes to a new army.
+static void cap_switch(void)
+{
+	BOOL on = g_capSet && ev_hook();
+	if (on == g_capOn) return;
+	g_capOn = on;
+	cap_reset_asks();
+	g_capQuestion = 0;
+	g_capBattle.on = 0;
+	logf_("captains %s", on ? "on" : "off");
+	if (!on) return;
+	cap_screens_install();
+	cap_sweep();
 }

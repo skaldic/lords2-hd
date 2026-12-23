@@ -541,9 +541,11 @@ TEST(captain_hook_on_the_battle_screens_is_where_the_game_has_it)
 		static const BYTE k[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };
 		CHECK(!memcmp((void *)0x004224e7, k, 6));
 		g_capOn = TRUE;
+		o_side_men = NULL;                      // (a fresh copy of the game: nothing of it hooked)
 		cap_screens_install();
 		CHECK_EQ(*(BYTE *)0x004224e7, 0xE9);
 		g_capOn = FALSE;
+		o_side_men = NULL;
 	}
 	t_unmap_game();
 }
@@ -574,4 +576,80 @@ TEST(captain_screen_of_another_size_never_uses_the_last_copy)
 	memset(o, 0, sizeof *o);
 	g_ovlShow[2] = FALSE;
 	memset(g_frame8, 0, (size_t)sw * 64);
+}
+
+/* F10's row (cap_switch): in and out in the middle of a campaign. */
+TEST(captain_switched_on_mid_campaign_every_lords_army_gets_one)
+{
+	t_cap_start();
+	g_capOn = FALSE;
+	g_evOn = TRUE;                              // the sites' hooks: in already (their install has a test of its own)
+	int a = t_cap_give(1, 3, 3, 80), b = t_cap_give(2, 3, 3, 40);
+	captain_t c;
+	CHECK(!cap_read(a, &c));
+	g_capSet = TRUE; cap_switch();
+	CHECK(g_capOn);
+	CHECK(cap_read(a, &c) && cap_read(b, &c));
+	cap_read(a, &c);
+	int name = c.name;
+	g_capBattle.on = 1; g_capAsks = 1; g_capQuestion = 11;
+
+	g_capSet = FALSE; cap_switch();             // off: nothing pending, nothing written, the captains left as they are
+	CHECK(!g_capOn && !g_capBattle.on && !g_capAsks && !g_capQuestion);
+	DWORD was = t_rec_game_crc();
+	cap_sweep(); cap_on_new_army(a); cap_on_load();
+	cap_on_battle(); cap_on_calc(0x43be6a); cap_on_result(); cap_on_result_done();
+	CHECK(t_rec_game_crc() == was);
+	int made = t_cap_give(1, 3, 3, 30);         // one raised while they were off has none, until they are on again
+	CHECK(!cap_read(made, &c));
+
+	g_capSet = TRUE; cap_switch();
+	CHECK(cap_read(a, &c) && c.name == name);   // the same man
+	CHECK(cap_read(made, &c));
+	g_capSet = FALSE; cap_switch();
+	t_rec_off();
+}
+
+TEST(captain_f10_row_in_multiplayer_changes_nothing)
+{
+	t_cap_start();
+	g_capOn = FALSE; g_capSet = FALSE; g_evOn = TRUE;
+	t_cap_give(1, 3, 3, 80);
+	RI(0x00553030) = 1;
+	DWORD was = t_rec_game_crc();
+	char v[64]; BOOL restart;
+	menu_change(M_CAPTAINS);
+	CHECK(!g_capSet && !g_capOn);
+	menu_value(M_CAPTAINS, v, sizeof v, &restart);
+	CHECK(!strcmp(v, "Off in multiplayer"));
+	CHECK(t_rec_game_crc() == was);
+	RI(0x00553030) = 0;
+	menu_value(M_CAPTAINS, v, sizeof v, &restart);
+	CHECK(!strcmp(v, "Off") && !restart);
+	t_rec_off();
+}
+
+TEST(captain_switched_on_later_hooks_the_game_then)
+{
+	t_rec_forget();
+	if (!t_map_game()) return;
+	if (!known_build()) { t_unmap_game(); return; }
+	o_sf_battle_end = t_still_end; o_save_read = t_still_load;   // (the two hooked at every start)
+	t_write("lords2hd.ini", "[Game]\r\nCaptains=0\r\n", 22);
+	o_side_men = NULL;                          // (a fresh copy of the game: nothing of it hooked)
+	rec_install();
+	CHECK(!g_evOn && !g_capOn);
+	for (int i = 0; i < 9; i++) CHECK(*(BYTE *)t_recSites[i] == 0x55);   // off: the game's code untouched
+	g_capSet = TRUE; cap_switch();
+	CHECK(g_evOn && g_capOn);
+	for (int i = 0; i < 9; i++) CHECK(*(BYTE *)t_recSites[i] == 0xE9);
+	g_capSet = FALSE; cap_switch();
+	CHECK(g_evOn && !g_capOn);
+	g_capSet = TRUE; cap_switch();               // (not hooked a second time)
+	CHECK(g_capOn);
+	CHECK_EQ(*(BYTE *)0x004224e7, 0xE9);        // the names on the battle screens too
+	g_capSet = FALSE; cap_switch();
+	t_rec_off();
+	o_side_men = NULL;
+	t_unmap_game();
 }

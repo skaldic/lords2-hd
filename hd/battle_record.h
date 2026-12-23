@@ -411,14 +411,11 @@ static int __cdecl h_rec_new(void)
 	return r;
 }
 
-// [Debug] BattleRecord=1 or [Game] Captains=1: every site checked first, then hooked; both off or one of the sites
-// unexpected (or one of the two hooks made elsewhere not in), none of them and neither listener.
-static void rec_install(void)
+// The sites of the army events hooked, once: every one checked first, then hooked. FALSE: not in, one of them
+// unexpected or one of the two hooks made elsewhere missing (they stay inert while neither listener is on).
+static BOOL ev_hook(void)
 {
-	g_evOn = g_recOn = g_capOn = FALSE;
-	BOOL record = GetPrivateProfileIntA("Debug", "BattleRecord", 0, g_iniPath) != 0;
-	BOOL captains = cap_read_settings();
-	if (!record && !captains) return;
+	if (g_evOn) return TRUE;
 	static const BYTE kSaved[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi
 	static const BYTE kSub04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,4
 	static const BYTE kSub08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
@@ -439,19 +436,31 @@ static void rec_install(void)
 	const int n = sizeof site / sizeof *site;
 	if (!o_sf_battle_end || !o_save_read) {
 		logf_("army events off: the battle's result or the load isn't hooked");
-		return;
+		return FALSE;
 	}
 	for (int i = 0; i < n; i++)
 		if (memcmp((const void *)(DWORD_PTR)site[i].at, site[i].code, 6)) {
 			logf_("army events off: unexpected code at %08lx", site[i].at);
-			return;
+			return FALSE;
 		}
 	for (int i = 0; i < n; i++)
 		if (!hook_code((BYTE *)(DWORD_PTR)site[i].at, site[i].code, 6, site[i].hook, site[i].orig)) {
 			logf_("army events off: no hook at %08lx", site[i].at);
-			return;
+			return FALSE;
 		}
 	g_evOn = TRUE;
+	return TRUE;
+}
+
+// [Debug] BattleRecord=1 or [Game] Captains=1 at the start: the sites hooked; both off, none of them. (F10 can turn
+// captains on later: cap_switch, which hooks them then.)
+static void rec_install(void)
+{
+	g_evOn = g_recOn = g_capOn = FALSE;
+	BOOL record = GetPrivateProfileIntA("Debug", "BattleRecord", 0, g_iniPath) != 0;
+	BOOL captains = cap_read_settings();
+	if (!record && !captains) return;
+	if (!ev_hook()) return;
 	g_recOn = record;
 	g_capOn = captains;
 	if (captains) logf_("captains on (single player campaigns only)");

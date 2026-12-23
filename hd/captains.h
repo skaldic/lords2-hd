@@ -26,7 +26,7 @@ enum { CAP_CASTLE_TAKER = 1, CAP_CASTELLAN, CAP_BOLD, CAP_HORSE_BREAKER, CAP_STU
 
 typedef struct { int mark, maimed, xp2, wins, bg, face, name, trait[4]; } captain_t;   // xp2: half points
 
-static BOOL g_capOn;                 // the switch is on and every hook went in (battle_record.h)
+// g_capOn (lords2hd.c): the switch is on and every hook went in (battle_record.h)
 static int g_capDebugXp;             // [Debug] CaptainXP: the experience a new captain of yours starts with
 static int g_capDebugTrait[4];       // [Debug] CaptainTraits: the traits (1..9) a new captain of yours starts with
 static int g_capQuestion;            // the last of "Autocalc battle?", "Surrender castle?", "Retreat from field?" opened
@@ -621,5 +621,5 @@ static BOOL cap_read_settings(void)
 	GetPrivateProfileStringA("Debug", "CaptainTraits", "", list, sizeof list, g_iniPath);
 	int t[4] = { 0 }, n = sscanf(list, "%d , %d , %d , %d", &t[0], &t[1], &t[2], &t[3]);
 	for (int i = 0; i < n && i < 4; i++) g_capDebugTrait[i] = t[i] >= 1 && t[i] <= CAP_TRAITS ? t[i] : 0;
-	return GetPrivateProfileIntA("Game", "Captains", 0, g_iniPath) != 0;
+	return g_capSet = GetPrivateProfileIntA("Game", "Captains", 0, g_iniPath) != 0;
 }

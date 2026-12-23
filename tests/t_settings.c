@@ -263,6 +263,7 @@ static void t_shipped_settings(void)
 	g_showScreens = g_hdScreens; g_showTiles = g_hdTiles;
 	g_wantWideSet = g_wantWide; g_battleZoomSet = g_battleZoom;
 	*(int *)0x0053f24c = 1;                     // the game's own tutorial option: on, as it ships
+	cap_read_settings(); g_capOn = FALSE;       // (rec_install, at start-up: army captains off)
 	g_unitSel = 1;                              // the unit rows show archers, as at start-up
 	g_garSel = 0;                               // the garrison rows show the wooden palisade, as at start-up
 	for (int k = 0; k < 5; k++) g_garMen[k] = (int)kCastleCap[k];
@@ -298,7 +299,7 @@ static int t_panel(int i)
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
-	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;
+	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
 	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
@@ -312,6 +313,7 @@ static int t_read_back(int i)
 	install_game_fixes();
 	t_ini18();
 	switch (i) {
+	case M_CAPTAINS: return cap_read_settings();   // (rec_install, after the others)
 	case M_SCREENS: return g_hdScreens; case M_TILES: return g_hdTiles; case M_WIDE: return g_wantWide;
 	case M_ZOOM: return g_battleZoom;   case M_RENDERER: return g_gpuWanted;
 	case M_MOREFIG: return GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;   // (its hooks need the game's code)

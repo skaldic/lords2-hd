@@ -226,6 +226,9 @@ static BOOL army_panel_at(int x, int y);
 // army captains ([Game] Captains; captains.h the rules, captain_panel.h the screen)
 static volatile int g_capUi;            // the army whose captain's panel is up, or 0: the game waits, its input is the panel's
 static BOOL cap_gate(void);             // captains are on, in a single player campaign
+static BOOL g_capSet;                    // [Game] Captains as F10 has it (g_capOn, captains.h: in effect)
+static BOOL g_capOn;
+static void cap_switch(void);           // F10's change, at once
 static BOOL cap_ui_click(int x, int y); // a left click on the captain's name on the army scroll or the army's window
 static void cap_window_draw(void);      // his portrait and name in the army's own window
 static BOOL cap_ui_key(UINT msg, WPARAM wp);
@@ -6617,7 +6620,7 @@ enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WA
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
 	M_JEN_ARMY, M_JEN_ICONS, M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT_LAST = M_JEN_STAT + UNIT_STATS - 1, M_JEN_UNIT_C, M_JEN_COST,
-	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_MODS, M_COUNT };   // (M_QSAVE, M_BSAVE: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY; M_MODS: System, the mods that are on, mods.h)
+	M_JEN_COST_LAST = M_JEN_COST + UNIT_COSTS - 1, M_QSAVE, M_BSAVE, M_CAPTAINS, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_MODS, M_COUNT };   // (M_QSAVE, M_BSAVE, M_CAPTAINS: on Experimental, TAB_DEBUG; M_CO_*: TAB_COUNTY; M_MODS: System, the mods that are on, mods.h)
 	// (M_BF_*: in the order of BF_*; from M_BF_PATH on: [Game] keys, but the unit rows' [Units] ones; M_ABAR to M_AREPORT
 	// and M_BSKEYS to M_MOREFIG: the battle settings with rows of their own (menu18_*); M_JEN_DESIGN + kind;
 	// M_JEN_UNIT / M_JEN_UNIT_C: the unit the rows after them show, M_JEN_STAT + US_*, M_JEN_COST + UC_* - UNIT_STATS)
@@ -6675,7 +6678,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, M_CAPTAINS, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
 	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
 };
@@ -6897,6 +6900,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
 	case M_QSAVE: snprintf(v, n, "%s%s", g_saveKeys ? "On (F6 save, F7 load)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
 	case M_BSAVE: snprintf(v, n, "%s%s", g_saveBattle ? "On (battle)" : "Off", g_saveOk ? "" : " (unavailable)"); break;
+	case M_CAPTAINS: snprintf(v, n, "%s", *(const int *)0x00553030 ? "Off in multiplayer" : !g_capSet ? "Off" : g_capOn ? "On" : "On (unavailable)"); break;
 	}
 }
 // An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
@@ -6932,7 +6936,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Norman keep", "Stone castle", "Royal castle",   // (these five: kCastleKind)
 	"Uncapped game speed", "Black Death", "Population average", "Uncapped resources", "Resource multiplier", "Army size",
 	"Scaled army icons", "Stats of", "Melee strength", "Ranged defence", "Auto-calc strength", "Ranged strength", "Attack range",
-	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles",
+	"Attack speed", "Costs of", "Wood cost", "Iron cost", "Sell price", "Buy price", "Quicksave keys", "Save before battles", "Army captains",
 	"Overlay", "Info on hover", "Ledger and keys", "Mods" };
 static volatile LONG g_wzLevel;   // (the wheel zoom's, below)
 static int wz_top(void);
@@ -6996,6 +7000,10 @@ static void resound_sample(void)
 	case M_RESOUND: g_resounded = !g_resounded; ini_set("Display", "Resounded", g_resounded); resound_sample(); break;
 	case M_QSAVE: g_saveKeys = !g_saveKeys; ini_set("Game", "QuickSaveKeys", g_saveKeys); break;
 	case M_BSAVE: g_saveBattle = !g_saveBattle; ini_set("Game", "BattleSave", g_saveBattle); break;
+	case M_CAPTAINS: // (not in a multiplayer game: captains are single player only)
+		if (*(const int *)0x00553030) break;
+		g_capSet = !g_capSet; ini_set("Game", "Captains", g_capSet); cap_switch();
+		break;
 	case M_RUNASADMIN: g_runAsAdminSet = !g_runAsAdminSet; ini_set("Display", "RunAsAdmin", g_runAsAdminSet); break;
 	case M_RENDERER:
 		g_gpuWantedSet = !g_gpuWantedSet;

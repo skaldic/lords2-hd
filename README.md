@@ -537,6 +537,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
+| Experimental | Army captains | Off, On | Off | `Captains` |
 | Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
 | Alerts | Message history | On (H), Off | Off | `AlertHistory` |
 | Alerts | Enemy army warning | On, Off | Off | `AlertEnemy` |
