@@ -26499,8 +26499,18 @@ typedef struct {                                     // = lobby.c's LvLobby
 	int n;
 	MlPlayer pl[8];
 	char refused[200], resume[160];
+	DWORD exediff;                                   // bit i: pl[i]'s Lords2.exe is not the host's file (an older dplayx leaves it 0)
 } MlLobby;
-_Static_assert(sizeof(MlPlayer) == 80 && sizeof(MlLobby) == 4 + 20 + 12 + 4 + 8 * 80 + 360, "lobby.c's layout");
+_Static_assert(sizeof(MlPlayer) == 80 && sizeof(MlLobby) == 4 + 20 + 12 + 4 + 8 * 80 + 360 + 4, "lobby.c's layout");
+// A player whose Lords2.exe is not the host's (2026-12-21): the same header, other bytes (a mod pack's copy). Its
+// counties come out other than on the host's PC, so the game goes out of sync; the box and the start banner say so.
+// p is one of L's players, or a copy of one (found by its dpid).
+static BOOL ml_exediff(const MlLobby *L, const MlPlayer *p)
+{
+	if (p >= L->pl && p < L->pl + 8) return L->exediff >> (p - L->pl) & 1;
+	for (int i = 0; i < L->n && i < 8; i++) if (p->dpid && L->pl[i].dpid == p->dpid) return L->exediff >> i & 1;
+	return FALSE;
+}
 typedef int (WINAPI *LobbyGetFn)(MlLobby *);
 typedef void (WINAPI *VersionSetFn)(const char *, DWORD);
 #define ML_BANNER_MS 15000      // the fallback banner, from the game's start
@@ -26574,6 +26584,7 @@ static void ml_box_lines(const MlLobby *L, const MlPlayer *p, char ln[3][24], in
 		if (fixes & ~p->can) snprintf(ln[2], 24, "lacks a fix"), bad[2] = 1;
 		else snprintf(ln[2], 24, "same build");
 	}
+	if (ml_exediff(L, p)) snprintf(ln[2], 24, "other exe"), bad[2] = 1;   // (worse than any rule: it goes out of sync; "other Lords2.exe" is too wide for the box)
 }
 
 // The fallback banner: when the game plays the original rules (or fewer fixes) or Classic battle controls instead of
@@ -26582,6 +26593,13 @@ static int ml_fallback_text(const MlLobby *L, char *out, size_t cap)
 {
 	out[0] = 0;
 	if (!L->open) return 0;
+	for (int i = 0; i < L->n && i < 8; i++) if (L->exediff >> i & 1) {   // first: this game will go out of sync
+		char nm[40];
+		ml_name(L, &L->pl[i], nm, sizeof nm);
+		if (L->pl[i].you) snprintf(out, cap, "Your Lords2.exe is not the same file as the host's: this game will go out of sync. Copy the host's Lords2.exe into your game folder.");
+		else snprintf(out, cap, "%s's Lords2.exe is not the same file as the host's: this game will go out of sync. Every player needs the same Lords2.exe.", nm);
+		return 1;
+	}
 	if (!L->host && !L->host_aware) {
 		snprintf(out, cap, "This game plays the original rules and Classic battle controls: the host runs an older Lords2 HD or another dplayx.dll.");
 		return 1;

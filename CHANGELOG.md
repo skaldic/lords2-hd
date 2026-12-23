@@ -1,0 +1,200 @@
+# Lords of the Realm II HD: version history
+
+What each version added, newest first. The [README](README.md) describes the patch as it is now;
+every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
+
+## New in 1.10.1
+
+- **Battles:** one click ends the result scroll, and the battle report is written on the same, taller
+  scroll. Filled moat squares turn to **mud** right up to the water, in every season, and soldiers take
+  twice as long to cross them (single player; F9 → Movement, `MoatMud`). New mace icon and smoother
+  digits on the battle cards; no more spring flowers on rocks; the wrong water tile where three arms of
+  a moat meet is fixed.
+- **Sieges:** the computer's siege towers and ram wait until the moat is filled wide enough, and its men
+  fill along their way (single player, `EngineWait`, on by default).
+- **Hold position** (H) holds through a fight: a held unit no longer runs off when its opponent falls.
+- **Music:** each song starts from its beginning (sometimes it carried on from where the last one was).
+- **County map:** the middle zoom is sharp; County looks' Light no longer colours the whole county, and a
+  county looks ruined only when a third of its fields are wrecked. The number on a siege's tent shows
+  in the wide map's left columns too.
+- **Enemy army reports** (F10 → Alerts, off by default; single player): right-click another lord's army
+  in one of your counties to see what your peasants counted, more the longer it stays.
+- **Version:** the main menu and F10's title show the patch's version.
+- **Multiplayer:** when the games go out of sync, the joining player's log lists the values that differed,
+  so reports can say what drifted. 1.10.0 and 1.10.1 players can play together, with the original rules.
+
+## New in 1.10.0
+
+- **Campaign alerts** (F10 → Alerts, all off by default): "Go there" on a county's letter, a history of
+  this session's letters and warnings (H), a warning when another lord's army reaches your borders, a
+  warning for counties whose food lasts a season or less, and the computer's moves wait while such a
+  warning is unread.
+- **County map views** (F10 → County map, all off by default): your counties tinted by happiness, food,
+  people or garrison; their figures when you point at one; a ledger of your counties (L). A **middle
+  zoom**: the wheel stops half way before zooming right out.
+- **Hold position:** H holds the selected groups (H again lets them go): they fight only an enemy right
+  beside them, and their archers don't step back.
+- **Seasons on the battlefield:** spring, summer and autumn details on the field (with `Seasons` on, the
+  default).
+- **Retreat, Surrender and Autocalc in the middle of a battle** (off by default; a battle rule): they
+  keep what the battle did so far, and Surrender hands the castle over.
+- **Quicksave** (F6, F7 twice to load) and **a save at each battle's start**, both off by default.
+- **Difficulty explained:** on the new game's screen, the Difficulty list says what each level changes.
+  The **result scroll** stays 6 seconds after its video, unless you click.
+- **Enemy sieges need:** a too-weak computer army now gathers with others instead of standing still.
+- **Mods:** a `mods\` folder overrides the game's files and the HD art, in a load order; campaign maps
+  from `.l2map` files fill the empty map slots. **Jen With a B's Mod Manager** is rewritten into the
+  patch. See [Mods](README.md#mods).
+- **Look:** the county map's tiles rebuilt with their real neighbours (no more seam lines on the coast);
+  the side panel in HD with new art; new Town Center art for every season, with the peasants in front of
+  the buildings; **County looks** (F10 → Experimental, off by default): ruined counties look it, happy
+  ones have richer crops, your pillaged unhappy counties burn.
+- **New advisor lines** by Von Djangos: "Victory!", mutinous troops and starving troops.
+- **Fixes:** stuck armies no longer stop halfway into a square (by ldnunes); after loading a save the
+  computer's armies, mobs, merchants and carts move again at once; a won battle plays its fanfare;
+  Escape before the main menu skips the videos instead of quitting; the Town Center's selection box no
+  longer leaves lines on the map; with Mandatory ASLR forced on, the game starts unpatched instead of
+  crashing; and more screen and sound fixes.
+- **1.9.0 and 1.10.0 players can play together**, with the original rules; see [Multiplayer](README.md#multiplayer).
+
+### Known issues in 1.10.0
+
+- The seasonal Town Center has no pavilion at the bottom right.
+- The rebuilt county map tiles cover the campaign map; tiles only used on other maps keep 1.9.0's look.
+- The battlefield still judders a little while it scrolls.
+
+## New in 1.9.0
+
+- **Experimental: a 2.5D battlefield** (off by default: F10 → Experimental). Work in progress, for field
+  battles (sieges later), from the next battle. **2.5D battlefield** shapes the ground from the map
+  (hills, valleys, woods on high ground) and lights it by the sun; it needs Battle zoom-out.
+  **High ground** (single player): arrows and bolts shot up at higher ground do less damage, and on
+  Legendary shots down do more, and Legendary's computer holds hills with its archers on top. Still
+  rough; see [Known issues](#known-issues-in-190).
+- **Enemy sieges need** (F9 → Battles): a computer lord besieges a castle only with 2x or 3x the men
+  inside it. Any army, the original, is the default.
+- **Garrison sizes** (F9 → Castles; single player): each kind of castle can hold its own number of men,
+  from 100 to 2000, and computer lords plan for the same sizes. Original is the default.
+- **Soldiers in big battles** (F9 → Battle screen; off by default, a prototype): more soldiers on the
+  field in large battles, each standing for fewer men.
+- **Group lanes** (F9 → Movement; on by default; single player): an ordered group marches in lanes
+  side by side, in single file only where the ground narrows.
+- **Numbers can be typed**: the number beside a quantity's arrows is a box; type the number and press
+  Enter. Shift, Ctrl or both on an arrow count 10, 100 or 1000 clicks. By ldnunes.
+- **Run as administrator** (F10 → System, on by default): turned off, Steam's copy of the game restarts
+  as your own account instead of as administrator. By ldnunes.
+- **Fixes:** a double click on a man in a Modern battle, or on an army bar card, now counts as a double
+  click; Modern right clicks count even when the game runs slowly; the moat on a winter siege's minimap
+  stays wintry; the zoomed-out county map stays zoomed out under menus, windows, Game Help and between
+  turns; with an army selected, a click on File, HD or the side panel no longer sends the army off.
+- **1.8.0 and 1.9.0 players can play together**; see [Multiplayer](README.md#multiplayer).
+
+### Known issues in 1.9.0
+
+- The battlefield judders a little while it scrolls, row by row. It's the game's own drawing; a new
+  battlefield renderer planned for the next release replaces it.
+
+## New in 1.8.0
+
+[Watch 1.8.0's new features (77 s)](https://github.com/skaldic/lords2-hd/releases/download/v1.8.0/lords2hd-1.8.0.mp4)
+
+- **Modern battle controls** (off by default: F9 → Battle screen → Battle controls → Modern): the left
+  button selects whole groups and the right button orders them, with attack-move, stop, hold, hold
+  fire, skirmish, waypoints, line-ups and control groups on Ctrl+1-9. Classic, the game's own controls,
+  stays the default. See [Modern battle controls](README.md#modern-battle-controls) for every button and key,
+  and [Multiplayer](README.md#multiplayer) for how it works there.
+- **The battle screen**: the army bar (a card for each of your groups), a gauge of both armies' men
+  left, a report of each side's losses after the battle, and keys for the battle's speed (Numpad + and
+  -, 0.5x to 3x; single player).
+- **Battle movement** (single player): blocked units find their way with a new search (A*), groups
+  march at the pace of their slowest unit and gather again after a bridge or gate, catapults stop near
+  a taken firing spot, and units queueing at a bridge or gate stand still. Mop-Up skips enemies closed
+  in by their own men and waits less when a way is blocked. Optional: Mop-Up can keep your archers
+  shooting (off by default).
+- **Battle settings on a scroll of their own**: F9. Each of the new battle features has its own switch.
+- **A darker Town Center**: the seasonal Town Center has a darker castle and darker peasants, on by
+  default (F10 → Display → Darker Town Center; `DarkTownCenter=0`: the art as its artists made it).
+  Adjusted from the art by AllYourBases and CaptainRoberts (see [NOTICE.md](NOTICE.md)).
+- **Seasonal battlefields**: with Battle zoom-out on, the open field, the castles and the battle minimap
+  follow the season (spring green, autumn gold, or winter snow with patches of bare ground) with `Seasons`
+  on, the default. A custom battle keeps the last campaign's season, or summer if none was played since
+  the game started. Optional: softer troop shadows, tinted for the season (`SoftShadows=1`; off by default).
+- The HD county map's roads are as bright as the original's, and the blue lord's shield in battles is blue
+  (`BlueShield=0`: grey, as in the original).
+- **Drawing on the graphics card**: a new picture that comes late waits for one repeat of the last one
+  at most. Before, on screens above 60 Hz, only a few new pictures a second could reach the screen.
+- **Drawing on the processor with FSR**: zoomed-in battles run faster, because FSR now skips the parts
+  of the battlefield that HD art covers.
+- **Slow ground in battles** (`PathCountersFix`, single player): the game's own route search now counts
+  slow ground in the bottom third of the field too. It doesn't matter with the new A* search on, which
+  is the default. The open-lords2 project found the bug.
+- **Custom maps**: the county minimap no longer shows another map's shading over a custom map. A custom
+  map's minimap is the game's own, enlarged.
+- **The game's own Full screen option** (on its Options scroll): turning it off now puts the game in a
+  window. Before, the window could stay black, at every later start too. The option now switches the
+  patch's own `Fullscreen` setting. By ldnunes.
+- **Updates add new settings to your `lords2hd.ini`** and change nothing else in it, and the zip no
+  longer has an ini that would replace yours.
+- **1.7.0 and 1.8.0 players can play together**, in Classic with the original rules; see
+  [Multiplayer](README.md#multiplayer).
+
+## New in 1.7.0
+
+[Watch 1.7.0's new features (79 s)](https://github.com/skaldic/lords2-hd/releases/download/v1.7.0/lords2hd-1.7.0.mp4)
+
+- **Jen With a B's Mods**: Jen With a B's Lords II Mod Manager, built into the patch with Jen's
+  consent, so one `ddraw.dll` does it all. Open it with F11 or Mods on the menu bar. It has fixes (the
+  food ration exploit, multiplayer messages that closed by themselves, Esc twice in 4:3) and mods for
+  fields, pillaging, castle doors and garrisons, siege maps, game speed, the Black Death, population,
+  resources, army size and each unit's stats and costs. Every mod starts at the original game's value;
+  see [Settings](README.md#settings).
+- **Internet games**: host or join a game listed on the mod's lobby server, with no address and no
+  port forward. The host decides the campaign fixes; see [Multiplayer](README.md#multiplayer). 1.6.0 and
+  1.7.0 players can't play together.
+- **Enemy tactics**: on Hard and Legendary every computer lord's army fights (in a campaign, lords 3
+  to 5 used to stand still), and a lord that marched on you on the campaign map attacks in the battle.
+- Games installed with the CD's folder layout no longer get a black F10 scroll, and the county map
+  stays zoomed out while a letter is up.
+
+## New in 1.6.0
+
+[Watch 1.6.0's new features (67 s)](https://github.com/skaldic/lords2-hd/releases/download/v1.6.0/lords2hd-1.6.0.mp4)
+
+- **Enemy tactics: Hard and Legendary** (now F9 → Battles). The computer stops switching between attack
+  and defence every few seconds, keeps its archers behind its soldiers, charges together and storms a
+  bridge you hold instead of pouring onto it. Legendary adds picked targets, regrouping and unit
+  counters (pikemen against knights, swordsmen against pikemen). Normal, the game's own, stays the
+  default; see [Game fixes](README.md#game-fixes).
+- **The Town Center follows the season**: spring green, autumn gold and winter snow, with new idle
+  peasants, community art by AllYourBases and CaptainRoberts. F10 → Display → Seasonal Town
+  Center; Off shows the original.
+- **The mouse wheel zooms**: on the county map it shows the map twice as wide and tall (one notch
+  stops half way), and in a
+  zoomed-out battle it zooms in round the cursor, up to the normal size (or 4x).
+- **Battles:** a formation next to stakes, a wall, the gate or the moat holds its line; archers don't
+  chase after a fight, and behind stakes they stay put; only knights and macemen go a long way round in
+  Mop-Up; a box selection brings its units together again.
+- Cleaner shorelines and grass edges on the battlefield.
+- The arrow keys scroll the map and the battlefield, and A scrolls left in battles; the Town Center
+  window no longer leaves a strip of map beside it.
+
+## New in 1.5.0 (and 1.5.1)
+
+- **1.5.1:** zoomed-out battles no longer freeze on their first picture, and the Town Center window
+  stays still when you move peasants.
+
+- **Battles: improved pathfinding, cohesion and engagement.** Units no longer step back and forth when a friend is in the way, an army
+  sent round a forest keeps together instead of trailing in single file, idle soldiers fight the
+  enemy beside them, and archers step back from a charge and slip out of melee once a soldier takes
+  over. Mop-Up keeps going until the field is clear. Both sides get the same rules, and each change
+  has its own switch on F10's new **Battles** tab.
+- **The videos are sharper:** the intro, the credits and the castle, battle and siege videos play
+  with every frame upscaled.
+- **New widened paintings:** the armoury's side passages lit by its torches, the castle builder's
+  brick wall, and seamless sides on the custom game, battle setup, greatest nobles and results
+  screens. The town keeps the original's grain in its grass and dirt.
+- **Minimap outlines** (now F9 → Battle screen): troops on the battle minimap get a thin dark ring, so they
+  stand out, the black player's especially.
+- Zoomed-out battles no longer freeze while scrolling over a forest, and clicks work across the whole
+  battlefield.
+- Widescreen is on by default, and 4:3 no longer crashes at a yes/no question.

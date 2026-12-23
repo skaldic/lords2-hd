@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.0: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.1: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.0-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.1-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -41,6 +41,8 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
+- 1.10.0 and 1.10.1 players can play together, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.1.
 - 1.9.0 and 1.10.0 players can play together, but then everyone plays the original rules with Classic
   battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.0. Hold position,
   Retreat in the middle of a battle and the alerts' pause stay off in multiplayer.
@@ -74,6 +76,18 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.1
+- Battles: one click ends the result scroll, the report is on the same taller scroll; filled moats
+  turn to mud that soldiers cross at half speed (MoatMud, F9 Movement; single player); new mace icon,
+  smoother card digits, no flowers on rocks, the wrong moat tile where three arms meet fixed
+- Sieges: the computer's towers and ram wait until the moat is filled wide enough (EngineWait)
+- Hold position holds through a fight; each song starts from its beginning
+- County map: sharp middle zoom; County looks' Light no longer colours the whole county, and a county
+  looks ruined only with a third of its fields wrecked; the siege tent's number shows in the left columns
+- Enemy army reports (F10, Alerts; off by default): right-click another lord's army in your county
+- The main menu and F10's title show the patch's version
+- Multiplayer: an out-of-sync game's log names the values that differed
 
 NEW IN 1.10.0
 - Campaign alerts (F10, Alerts; all off by default): "Go there" on a county's letter, a history of the

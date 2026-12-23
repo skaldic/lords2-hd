@@ -21,6 +21,7 @@
  *             (ru_recompute / ru_lock), so each joiner knows what the host knows. An older joiner never gets one.
  * The rules mask stays opaque here; ddraw names the bits (it passes which ones are campaign fixes, for the session
  * list's words). */
+#include <stddef.h>   /* offsetof */
 #define T_ROSTER 17
 #define LV_LEN 16                  /* version text bytes, zero padded (not always zero ended) */
 #define LV_INFO (RU_INFO + 36)     /* T_INFO with our part: 136 bytes ("L2LI", version[16], 4 words) */
@@ -30,6 +31,8 @@
 #define LV_REJ_FULL 3
 enum { LV_SAME = 0, LV_OTHER = 1, LV_NOINFO = 2, LV_UNKNOWN = 3 };   /* a player's kind, as the host sees it */
 #define LV_HOSTROW 0x100           /* in a roster row's kind: the host's own player */
+#define LV_EXEDIFF 0x200           /* in a roster row's kind: its Lords2.exe is not the host's file (rules.c ru_exe_differs;
+                                      an older joiner keeps kind & 0xff, so it never sees this) */
 
 typedef struct { DPID dpid; DWORD lord, kind, can; char ver[LV_LEN]; } LvEntry;   /* 32 bytes on the wire */
 static char lv_ver[LV_LEN];       /* ours, from ddraw (LF_NetVersionSet); empty: ddraw did not say */
@@ -38,6 +41,7 @@ static struct { int have; char ver[LV_LEN]; DWORD want, rules, flags, fixmask; }
 static struct { int have; DWORD rules, want, flags; int n; LvEntry e[MAXPL]; } lv_ros;     /* joiner: the last T_ROSTER */
 static char lv_refused[200];      /* why the last join was refused, for ddraw (empty: none) */
 static volatile DWORD lv_refused_t;   /* when (GetTickCount, never 0; 0 = never) */
+static DWORD lv_exe_last;      /* joiner: the roster rows flagged LV_EXEDIFF last time (a bit each) */
 
 static DWORD lv_features(void);   /* resume.c */
 
@@ -160,6 +164,7 @@ static int lv_rows(LvEntry *e)
         } else {
             Conn *c = &G.conns[G.pl[i].conn];
             r->kind = !c->ru_has ? LV_NOINFO : memcmp(c->ru_id, ru_id, RU_ID) ? LV_OTHER : LV_SAME;
+            if (ru_exe_differs(c)) r->kind |= LV_EXEDIFF;
             r->can = c->ru_has ? c->ru_can : 0;
             memcpy(r->ver, c->lv_ver, LV_LEN);
         }
@@ -199,6 +204,17 @@ static void lv_on_roster(const BYTE *f, DWORD n)
     lv_ros.n = (int)k;
     memcpy(lv_ros.e, f + 20, k * sizeof(LvEntry));
     lv_ros.have = 1;
+    {   /* the host says a player's Lords2.exe is not its own: log it when that changes */
+        DWORD i, mask = 0;
+        for (i = 0; i < k; i++) if (lv_ros.e[i].kind & LV_EXEDIFF) mask |= 1u << i;
+        if (mask != lv_exe_last) {
+            for (i = 0; i < k; i++) if (mask >> i & 1)
+                SLOG("lobby: the host says player %08lx%s has another Lords2.exe than the host's (ours: crc %08lx) - the game will go out of sync",
+                     (unsigned long)lv_ros.e[i].dpid, lv_ros.e[i].dpid == G.myid ? " (this PC)" : "", (unsigned long)ru_exe());
+            if (!mask) SLOG("lobby: every player has the host's Lords2.exe again");
+            lv_exe_last = mask;
+        }
+    }
 }
 
 /* host: a refusal with our reason (an older joiner reads the code only) */
@@ -262,6 +278,7 @@ static void lv_reset(void)   /* cs held: a new session */
 {
     memset(&lv_host, 0, sizeof lv_host);
     memset(&lv_ros, 0, sizeof lv_ros);
+    lv_exe_last = 0;
 }
 
 /* ---- for the HD ddraw ---- */
@@ -279,18 +296,23 @@ typedef struct {
     LvPlayer pl[LV_SHOW];
     char refused[200];          /* why the last join was refused, while that is under 30 s old ("" otherwise) */
     char resume[160];           /* resume.c: what happened to the last resumed save ("" none) */
+    DWORD exediff;              /* bit i: pl[i]'s Lords2.exe is not the host's file (LV_EXEDIFF; 2026-12-21: an older ddraw's
+                                 * LvLobby stops before this word, and gets the rest as before) */
 } LvLobby;
+#define LV_LOBBY_OLD offsetof(LvLobby, exediff)
 
 static void sv_describe(char *s, int cap);   /* resume.c */
 
 /* The lobby as this PC knows it, for ddraw. Returns 1 when a session is open. */
-__declspec(dllexport) int WINAPI LF_NetLobbyGet(LvLobby *o)
+__declspec(dllexport) int WINAPI LF_NetLobbyGet(LvLobby *dst)
 {
     int i, k;
-    DWORD t;
-    if (!o || o->size < sizeof(LvLobby)) return 0;
+    DWORD t, cap;
+    LvLobby full, *o = &full;   /* filled whole, then as much as the caller's struct holds goes back */
+    if (!dst || dst->size < LV_LOBBY_OLD) return 0;
+    cap = dst->size >= sizeof(LvLobby) ? sizeof(LvLobby) : LV_LOBBY_OLD;
     memset(o, 0, sizeof *o);
-    o->size = sizeof *o;
+    o->size = cap;
     EnterCriticalSection(&cs);
     t = lv_refused_t;
     if (t && GetTickCount() - t < 30000) lstrcpynA(o->refused, lv_refused, sizeof o->refused);
@@ -322,6 +344,7 @@ __declspec(dllexport) int WINAPI LF_NetLobbyGet(LvLobby *o)
             LvPlayer *p = &o->pl[o->n++];
             Player *q = pl_find(e[i].dpid);
             p->dpid = e[i].dpid; p->lord = e[i].lord; p->kind = e[i].kind & 0xff; p->can = e[i].can;
+            if (e[i].kind & LV_EXEDIFF) o->exediff |= 1u << (o->n - 1);
             memcpy(p->ver, e[i].ver, LV_LEN); p->ver[LV_LEN] = 0;
             p->you = e[i].dpid == G.myid;
             /* the host's player: the roster says; with no roster (an older host), the first id a host gives, or the player
@@ -337,6 +360,7 @@ __declspec(dllexport) int WINAPI LF_NetLobbyGet(LvLobby *o)
         for (k = 0; k < MAXPL; k++) if (D.peer[k].id == o->pl[i].dpid) { o->pl[i].rtt_ms = (D.peer[k].last_rtt_us + 999) / 1000; break; }
     LeaveCriticalSection(&dgcs);
     if (o->open) sv_describe(o->resume, sizeof o->resume);
+    memcpy(dst, o, cap);
     return o->open;
 }
 
