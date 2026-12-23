@@ -178,6 +178,7 @@ static BOOL g_showScreens;     // (the F8 panel's HD art switch, defined with it
 static BOOL g_tutorialOnce = TRUE; // [Display] TutorialOnce: each tutorial scroll once (h_tutorial)
 static int g_frameLimit; // [Display] FrameLimit: game frames a second (0 = no limit)
 static int g_crests;         // [Display] Crests: coats of arms, 0 off, 1 everyone's, 2 only one's own (crest.h)
+static void crest_settings(void);
 static BOOL g_blueShield;   // [Display] BlueShield: the blue lord's battle shield is blue (shield_loaded)
 static BOOL g_wasdOn;    // [Display] WASD: the keys scroll the map (wasd_edges)
 static BOOL g_arrowsOn = TRUE; // [Display] ArrowKeys: the arrow keys scroll the map too (wasd_bit)
@@ -354,6 +355,7 @@ static void read_settings(void)
 	g_miniPop = GetPrivateProfileIntA("Display", "MinimapPop", 0, g_iniPath) != 0;
 	g_blueShield = GetPrivateProfileIntA("Display", "BlueShield", 1, g_iniPath) != 0;
 	g_crests = max(0, min(2, (int)GetPrivateProfileIntA("Display", "Crests", 1, g_iniPath)));
+	crest_settings();
 	g_abBar = GetPrivateProfileIntA("Display", "ArmyBar", 1, g_iniPath) != 0;
 	g_abGauge = GetPrivateProfileIntA("Display", "StrengthGauge", 1, g_iniPath) != 0;
 	g_abReport = GetPrivateProfileIntA("Display", "BattleReport", 1, g_iniPath) != 0;
@@ -3878,6 +3880,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	const BYTE *cIdx = off ? data + off + 4 : NULL;   // a shield with its lord's coat of arms: its own 2x picture
 	const DWORD *crest = !off || g_gpCol >= 0 ? NULL : crest_frame(setName, data, index, &cIdx, *(const WORD *)(cIdx - 4), *(const WORD *)(cIdx - 2),
 		(const DWORD *)(cIdx + *(const WORD *)(cIdx - 4) * *(const WORD *)(cIdx - 2)));
+	crest_unstamp(crest, setName, index, off ? x + g_back->org : 0, y, off ? *(const WORD *)(cIdx - 4) : 0, off ? *(const WORD *)(cIdx - 2) : 0);
 	// Off the map a sprite may be drawn under another screen's palette than its art was made with
 	// (map portraits in the Armoury's scroll): then it stays as the game drew it. A new screen is
 	// drawn while it is still faded out (the screen's palette all black), so the palette the game is
@@ -5940,7 +5943,7 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 19
+#define MENU_TABS 20
 static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
@@ -6655,7 +6658,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6692,6 +6695,7 @@ static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice qui
 static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
 static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
 #define TAB_COUNTY 18  // F10's County map: the overlay, the hover box and the ledger (co_*), after Alerts in the list
+#define TAB_CREST 19   // F10's Coats of arms (crest.h), the last
 static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
 static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
 #define PANEL_HD 0
@@ -6700,7 +6704,7 @@ static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs
 static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
 static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords II HD  " L2HD_VERSION; }   // (short: the whole name and a version fill the scroll)
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map" };
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map", "Coats of arms" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
@@ -6718,9 +6722,10 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_UNIT, M_JEN_STAT, M_JEN_STAT + 1, M_JEN_STAT + 2, M_JEN_STAT + 3, M_JEN_STAT + 4, M_JEN_STAT + 5, -1 },
 	{ M_JEN_UNIT_C, M_JEN_COST, M_JEN_COST + 1, M_JEN_COST + 2, M_JEN_COST + 3, -1 },
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
-	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST, M_QSAVE, M_BSAVE, -1 },
+	{ M_DBG_25D, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
 	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
+	{ M_CREST_PICK, M_CREST_DIR, M_CREST, -1 },
 };
 // What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
 static const char *menu_desc(int i, int line)
@@ -6804,7 +6809,7 @@ static BOOL menu_tab_shown(int tab) // the open panel's
 {
 	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
 	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
-		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS || tab == TAB_COUNTY;
+		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS || tab == TAB_COUNTY || tab == TAB_CREST;
 }
 static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
 // Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
@@ -6926,7 +6931,9 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
 	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
 	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
-	case M_CREST: snprintf(v, n, "%s%s", g_crests == 2 ? "Mine only" : g_crests ? "On" : "Off", g_crests && !g_hdTiles ? " (needs the AI art: map)" : g_crests && !g_crestOwn.hash ? " (yours: put crest.png in the game folder)" : ""); break;
+	case M_CREST: snprintf(v, n, "%s%s", g_crests == 2 ? "Mine only" : g_crests ? "On" : "Off", g_crests && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
+	case M_CREST_PICK: crest_pick_text(v, n); break;
+	case M_CREST_DIR: snprintf(v, n, "click"); break;
 	case M_CLOOKS: snprintf(v, n, "%s%s", kClName[g_countyLooks >= 0 && g_countyLooks <= 2 ? g_countyLooks : 0], g_countyLooks && g_clNoWide ? " (needs widescreen: Wide=1)" : g_countyLooks && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
 	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
@@ -7002,7 +7009,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks", "Coats of arms",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7104,6 +7111,8 @@ static void menu_change(int i)
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
+	case M_CREST_PICK: crest_next(); crest_tick(TRUE); g_layerGen++; break;
+	case M_CREST_DIR: crest_open_folder(); break;
 	case M_CREST: g_crests = (g_crests + 1) % 3; ini_set("Display", "Crests", g_crests); g_layerGen++; break;   // (each shield from its next drawing; the others' and ours in a multiplayer game: crest_tick)
 	case M_CLOOKS: g_countyLooks = (g_countyLooks + 1) % 3; ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
@@ -7441,7 +7450,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
 		SetTextColor(dc, RGB(80, 56, 30));
 	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || menu_link_shown()) {
+	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || g_menuTab == TAB_CREST || menu_link_shown()) {
 		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
 		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
 		DrawTextA(dc, menu_link_shown() ? kModsLink
@@ -7450,6 +7459,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
 			: g_menuTab == TAB_DEBUG ? "2.5D: next battle; County looks: at once. Saves: single player"
+			: g_menuTab == TAB_CREST ? "PNG pictures in the crests folder; in multiplayer, choose before the game starts"
 			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 		SetTextColor(dc, RGB(80, 56, 30));
@@ -16038,6 +16048,12 @@ static void menu_scroll_draw(void)
 		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
 		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
 		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
+	}
+	if (g_menuTab == TAB_CREST) { // under its 3 rows (the last ends at y0 + 117)
+		ctext("Put PNG pictures in the folder: each click takes the next", x0, y0 + 134, MS_W, small, ink);
+		ctext("They show on your lord's shields and on your banner", x0, y0 + 148, MS_W, small, ink);
+		ctext("Multiplayer: the others see yours; choose before the start", x0, y0 + 176, MS_W, small, ink);
+		ctext("Mine only: you see your own, not the other players'", x0, y0 + 190, MS_W, small, ink);
 	}
 	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
 		ctext("Seasons, darker look: from the next town visit or battle", x0, y0 + 200, MS_W, small, ink);
@@ -26586,7 +26602,8 @@ static void mp_rules_sync(void)
 		else if (game) logf_("multiplayer F11 mods: the game's own values");
 	}
 	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
-	crest_tick();     // (coats of arms: crest.png, and the other players')
+	crest_tick(FALSE);   // (coats of arms: ours, and the other players')
+	if (g_crestNews) { g_crestNews = FALSE; if (g_menuOpen && g_menuTab == TAB_CREST) menu_redraw(); }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -361,12 +361,17 @@ read from mods yet.
 
 ### Your own coat of arms
 
-Put a picture of it in the game's folder as `crest.png`. Any PNG works, best with a clear background round
-the shield; the ones Korvus's [coat of arms page](https://lord-editor.200.work/crest/) saves fit as they
-are. It shows on your lord's shields and on your banner among the greatest nobles, inside a rim of your
-lord's colour; troops, flags and counties keep theirs. In a multiplayer game the other players see it, and
-you see theirs; have it in place before the game starts. F10 → Experimental → **Coats of arms**: On,
-Mine only, or Off. It needs the AI art (F10 → Display → AI art: map, units).
+1. Get a PNG picture of one: Korvus's [coat of arms page](https://lord-editor.200.work/crest/) makes them, and
+   its files fit as they are. Any other PNG works too, best with a clear background round the shield.
+2. In the game press F10, open **Coats of arms** and click **Open the crests folder** (it is `crests` in the
+   game's folder). Put the picture there, under any name.
+3. The first one is used at once. With more than one, each click on **Your coat of arms** takes the next;
+   None is the game's own shield.
+
+It shows on your lord's shields and on your banner among the greatest nobles, inside a rim of your lord's
+colour; troops, flags and counties keep theirs. In a multiplayer game the other players see it, and you see
+theirs, without anyone copying files: choose it before the game starts. **Show coats of arms** can hide the
+other players' (Mine only) or all of them. It needs the AI art (F10 → Display → AI art: map, units).
 
 ## Fixes for common Windows 10/11 problems
 
@@ -544,7 +549,6 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
-| Experimental | Coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
 | Experimental | Save before battles | Off, On (battle) | Off | `BattleSave` |
 | Alerts | Go there on letters | On (G), Off | Off | `AlertGoTo` |
@@ -557,6 +561,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
+| Coats of arms | Your coat of arms | None, or a picture in the `crests` folder | None | `Crest` in `[Display]` |
+| Coats of arms | Open the crests folder | (opens it in Windows) | click | |
+| Coats of arms | Show coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |
 
 </details>
 
