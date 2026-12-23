@@ -17438,6 +17438,13 @@ static void install_wide(void)
 		if (o_decode_lbm) redirect(DECODE_LBM, sizeof kDecodePrologue, h_decode_lbm);
 	}
 	hook_code((BYTE *)0x004050c0, kRedrawPrologue, sizeof kRedrawPrologue, h_redraw_map, &o_redraw_map);
+	// Off the map's diamond the game draws tiles 0-6 (plain land) only on a full redraw (FUN_00405ae9, FUN_00405c2f:
+	// CMP tile,7; JL past it), but h_redraw_map clears the spare columns before every one: such squares stayed black
+	// there. Compared with 0 instead, none is passed over. (The dword from the CMP's 7 to the JL's distance.)
+	static const struct { DWORD addr; LONG from; } kPlainLand[] = {
+		{ 0x00405b98, 0x0a8c0f07 }, { 0x00405cc1, 0x058c0f07 }, { 0x00405d84, 0x0a8c0f07 }, { 0x00405e6f, 0x058c0f07 } };
+	for (int i = 0; i < 4; i++)
+		if (!patch_dword(kPlainLand[i].addr, kPlainLand[i].from, kPlainLand[i].from & ~0xff)) logf_("map: plain land off the map is not always drawn (0x%08lx)", (unsigned long)kPlainLand[i].addr);
 	static const BYTE kPickPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 }; // push ebp; mov ebp,esp; sub esp,28h
 	hook_code((BYTE *)0x00429ba4, kPickPrologue, sizeof kPickPrologue, h_pick_cell, &o_pick_cell);
 	hook_code((BYTE *)0x0040464c, kBlockPrologue, sizeof kBlockPrologue, h_clip_x, &o_clip_x);
