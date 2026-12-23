@@ -3,6 +3,22 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.2
+
+- **Multiplayer mods, the host decides:** the host's F11 settings for the Black Death, uncapped resources,
+  resource multiplier, field reclaim, weather, pillaging, unit stats and unit costs now count for every
+  player, and so does the mud in filled moats. They are fixed when the game starts. Every player needs
+  1.10.2; otherwise everyone plays the original rules. Game speed, population average, army size and
+  icons, and the Buildings tab stay single player only.
+- **F11 in a multiplayer game** shows the host's values ("Host: 10x") or "Single player only", and a
+  click there no longer changes a setting that does nothing.
+- **Another Lords2.exe:** the lobby and a banner warn when a player's `Lords2.exe` is not the same file
+  as the host's, which puts the game out of sync.
+- **Maps from the map editor:** a long map name no longer runs over the map list's scroll bar.
+- **County map:** no more black squares in the land outside the counties, at the left of the wide map.
+- **Multiplayer logs:** the summary in the host's `session.txt` counts the sync checks again (it said 0
+  when the host left first).
+
 ## New in 1.10.1
 
 - **Battles:** one click ends the result scroll, and the battle report is written on the same, taller

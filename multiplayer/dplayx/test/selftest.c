@@ -82,6 +82,8 @@
  *       list name, a refusal with its reason (L2RJ), shown in words on a joiner
  *   T46 (rules.c, lobby.c) a joiner whose Lords2.exe CRC differs from the host's is marked in the lobby and its roster
  *       row, the rules unchanged; no CRC (an older dplayx) is not marked; an older ddraw's shorter LvLobby still works
+ *   T47 (rules.c) the host's settings (LF_NetCfgSet) go with the rules to every joiner and freeze with them; a joiner's
+ *       ddraw is called (LF_NetCfgHook) with them in hand before the game gets the start message; a bad length is none
  *   T37 (v12 settings) a lotr2net.ini beside the DLL at load moves into lords2hd.ini [Multiplayer]: keys lords2hd.ini
  *       lacks are copied, its own (ghost=1) win, other sections stay, the old file becomes lotr2net.ini.old
  */
@@ -651,6 +653,54 @@ static DWORD WINAPI fake_host43(LPVOID p)
     closesocket(s);
     return 0;
 }
+
+/* T47: the next T_RULES on a raw joiner's conn with the settings after it: their size (-1 none came), copied to out */
+static int next_cfg(SOCKET s, BYTE *out, DWORD *rules, DWORD *locked)
+{
+    BYTE b[300];
+    int k, ty;
+    for (k = 0; k < 30; k++) {
+        memset(b, 0, sizeof b);
+        ty = readframe(s, b, sizeof b);
+        if (!ty) break;
+        if (ty == 16) { *rules = *(DWORD *)b; *locked = *(DWORD *)(b + 4); memcpy(out, b + 16, 200); return (int)*(DWORD *)(b + 12); }
+    }
+    return -1;
+}
+/* T47 joiner side: a host that sends rules and settings and the game's start message right behind them, in one go; then
+ * rules whose settings' length is wrong */
+static DWORD WINAPI fake_host47(LPVOID p)
+{
+    SOCKET l = (SOCKET)p, s = accept(l, NULL, NULL);
+    BYTE in[300], f[105], d[120];
+    DWORD to = 3000, n = 0;
+    int ty, k;
+    if (s == INVALID_SOCKET) return 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&to, sizeof to);
+    recv(s, (char *)in, 21, 0);
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 101; f[4] = 2; *(DWORD *)(f + 9) = 4;   /* T_INFO, "L2RU" */
+    strcpy((char *)f + 33, "fake47");
+    memcpy(f + 97, "L2RU", 4); *(DWORD *)(f + 101) = 1;
+    send(s, (char *)f, 105, 0);
+    for (k = 0; k < 10; k++) { ty = readframe(s, in, sizeof in); if (!ty || ty == 4) break; }   /* T_CAPS, T_CREATEPL */
+    *(DWORD *)d = 5; d[4] = 5; *(DWORD *)(d + 5) = 0x1002;
+    send(s, (char *)d, 9, 0);
+    memset(d, 0, sizeof d);
+    *(DWORD *)d = 1 + 16 + 5; d[4] = 16; *(DWORD *)(d + 5) = 0x11; *(DWORD *)(d + 9) = 0; *(DWORD *)(d + 17) = 6;   /* says 6, has 5: none */
+    n = 4 + 1 + 16 + 5;
+    *(DWORD *)(d + n) = 1 + 16 + 5; d[n + 4] = 16; *(DWORD *)(d + n + 5) = 0x11; *(DWORD *)(d + n + 9) = 1; *(DWORD *)(d + n + 17) = 5;
+    memcpy(d + n + 21, "cfg47", 5); n += 26;
+    *(DWORD *)(d + n) = 1 + 8 + 12; d[n + 4] = 8; *(DWORD *)(d + n + 5) = 0x1001; d[n + 13] = 0x04; n += 25;   /* T_DATA: the start */
+    Sleep(500);
+    send(s, (char *)d, (int)n, 0);
+    Sleep(3000);
+    closesocket(s);
+    return 0;
+}
+static DWORD(WINAPI *g47_get)(void *, DWORD);
+static int g47_calls; static char g47_seen[16];
+static void WINAPI hook47(void) { g47_calls++; memset(g47_seen, 0, sizeof g47_seen); g47_get(g47_seen, 15); }
 
 /* T38: a host that announces its own player 0x1001 and answers the DLL's pings with a session clock it controls:
  * 5 s at g38_t0, running since */
@@ -2315,6 +2365,77 @@ int main(int argc, char **argv)
                     "A's roster rows marked %d (>=1), lobby rules %02lx, older LvLobby %d (1), exe crc %08lx",
                     a1, b1, c1, flagged, roster, want, oldok, (unsigned long)mine);
             result("T46 a joiner with another Lords2.exe is marked", a1 == 0x03 && b1 == 0x03 && c1 == 0x03 && flagged == 1 && roster >= 1 && oldok, buf);
+        }
+    }
+    {   /* T47 (rules.c; 2026-12-23): the host's settings */
+        typedef void (WINAPI *RSET)(const char *, DWORD, DWORD);
+        typedef void (WINAPI *CSET)(const void *, DWORD);
+        typedef void (WINAPI *CHOOK)(void (WINAPI *)(void));
+        HMODULE m = GetModuleHandleA("dplayx.dll");
+        RSET rset = (RSET)GetProcAddress(m, "LF_NetRulesSet");
+        CSET cset = (CSET)GetProcAddress(m, "LF_NetCfgSet");
+        CHOOK chook = (CHOOK)GetProcAddress(m, "LF_NetCfgHook");
+        g47_get = (DWORD(WINAPI *)(void *, DWORD))GetProcAddress(m, "LF_NetCfgGet");
+        if (!rset || !cset || !chook || !g47_get) result("T47 the host's settings", 0, "not exported");
+        else {
+            NAME_ nm = {sizeof nm, 0, "host47", NULL}, nj = {sizeof nj, 0, "j47", NULL};
+            DWORD me = 0, ru = 0, lk = 0, lk3 = 0, k, none, jn, before = 0, jseen = 0;
+            int len = 0, n1, n2, n3, ok1, ok2, ok3, frozen, order = 0;
+            BYTE ib[200], c[300], st[12] = {0x04};
+            char h[16] = "";
+            SOCKET ja = INVALID_SOCKET, l;
+            struct sockaddr_in a;
+            HANDLE th;
+            char *oldhost = getenv("LOTR2NET_HOST"), keephost[160] = "";
+            if (oldhost) snprintf(keephost, sizeof keephost, "LOTR2NET_HOST=%s", oldhost);
+            ((CLOSE)dp->vt[4])(dp);
+            chook(hook47);
+            cset("one", 3); rset("L2HD test 1", 0x1f, 0x11);
+            none = g47_get(h, 15);                                     /* no session: none */
+            hr = ((OPEN)dp->vt[24])(dp, &sd, 2);
+            ((CPL)dp->vt[6])(dp, &me, &nm, NULL, NULL, 0, 0);
+            hello_len(proto, ib, sizeof ib, &len, &ja);
+            send_caps(ja, "L2HD test 1", 0x1f);
+            make_player(ja, "a47");
+            n1 = next_cfg(ja, c, &ru, &lk); ok1 = n1 == 3 && !memcmp(c, "one", 3) && ru == 0x11 && !lk;
+            cset("two2", 4);                                           /* changed in the lobby */
+            n2 = next_cfg(ja, c, &ru, &lk); ok2 = n2 == 4 && !memcmp(c, "two2", 4) && !lk;
+            g47_calls = 0;
+            ((SEND)dp->vt[26])(dp, me, 0, 0, st, sizeof st);           /* the start */
+            n3 = next_cfg(ja, c, &ru, &lk3); ok3 = n3 == 4 && !memcmp(c, "two2", 4) && lk3 == 1 && g47_calls == 1 && !strcmp(g47_seen, "two2");
+            cset("three", 5);                                          /* too late: the host itself keeps the frozen ones too */
+            memset(h, 0, sizeof h);
+            frozen = g47_get(h, 15) == 4 && !strcmp(h, "two2");
+            closesocket(ja);
+            ((CLOSE)dp->vt[4])(dp);
+            Sleep(500);
+            l = socket(AF_INET, SOCK_STREAM, 0);
+            memset(&a, 0, sizeof a);
+            a.sin_family = AF_INET; a.sin_addr.s_addr = inet_addr("127.0.0.1"); a.sin_port = htons(47705);
+            bind(l, (struct sockaddr *)&a, sizeof a);
+            listen(l, 1);
+            th = CreateThread(NULL, 0, fake_host47, (LPVOID)l, 0, NULL);
+            _putenv("LOTR2NET_HOST=127.0.0.1:47705");
+            ((OPEN)dp->vt[24])(dp, &sd, 1);
+            ((CPL)dp->vt[6])(dp, &me, &nj, NULL, NULL, 0, 0);
+            jn = g47_get(h, 15);                                       /* nothing from the host yet */
+            Sleep(1500);                                               /* rules, settings and the start are all queued by now */
+            g47_calls = 0; memset(g47_seen, 0, sizeof g47_seen);
+            for (k = 0; k < 50 && !order; k++) {
+                DWORD from, to, size = sizeof c;
+                before = g47_calls;
+                if (((RECV)dp->vt[25])(dp, &from, &to, 1, c, &size) == 0 && from == 0x1001 && c[0] == 0x04) {
+                    order = 1; jseen = g47_calls >= 1 && !strcmp(g47_seen, "cfg47");   /* in hand as the start is handed over */
+                } else Sleep(20);
+            }
+            ((CLOSE)dp->vt[4])(dp);
+            WaitForSingleObject(th, 10000);
+            closesocket(l);
+            if (keephost[0]) _putenv(keephost); else _putenv("LOTR2NET_HOST=");
+            chook(NULL); cset(NULL, 0); rset(NULL, 0, 0);
+            sprintf(buf, "no session %lu (0); lobby %d, changed %d, start %d (sizes %d %d %d, 1 1 1), frozen for the host %d; joiner: before %lu (0), start message %d, settings in hand %lu '%s' (calls before it %lu)",
+                    none, ok1, ok2, ok3, n1, n2, n3, frozen, jn, order, jseen, g47_seen, before);
+            result("T47 the host's settings", hr == 0 && !none && ok1 && ok2 && ok3 && frozen && !jn && order && jseen, buf);
         }
     }
     if (rl_raw_list(NULL, 0) < 0) printf("SKIP T42: no lords2-relay on 127.0.0.1:%d\n", RELAY_PORT);

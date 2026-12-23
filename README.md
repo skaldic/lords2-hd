@@ -629,8 +629,10 @@ fields; Off also stops computer lords raising the people of a threatened county 
 as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
-by the original sizes. The mods (all but the Fixes tab) work in single player games only: in a
-multiplayer game everyone plays the original rules. In `lords2hd.ini` the door and reclaim numbers can be anything
+by the original sizes. In a multiplayer game the host decides: the host's weather, pillaging, field reclaim,
+Black Death, uncapped resources, resource multiplier, unit stats and unit costs are everyone's, fixed when the
+game starts, if every player has the same version of the patch. Game speed, population average, army size and
+icons and the Buildings tab work in single player games only. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
 
 Uncapped game speed lets the game speed go past 10 (set back to 10 when turned off); every speed past 10 is the same, as fast as the PC runs the game. The Black Death can be milder

@@ -922,6 +922,7 @@ static int ghost_go(void)   /* do_close on the host of a locked game: 1 = became
     int k, n = 0;
     for (k = 0; k < MAXPL; k++) if (G.pl[k].used && G.pl[k].conn >= 0) n++;
     if (!n) return 0;
+    lf_snapshot("the host's game left; this PC keeps relaying for the other players (ghost hub)");   /* before sy_reset clears the counts */
     for (k = 0; k < MAXPL; k++) if (G.pl[k].used && G.pl[k].conn < 0) {   /* our own player, if the game did not destroy it */
         DPID id = G.pl[k].id;
         G.pl[k].used = 0;
@@ -1522,7 +1523,6 @@ static void do_close(int may_ghost)
     EnterCriticalSection(&cs);
     if (G.ghost) { LeaveCriticalSection(&cs); return; }   /* v10: hub for the last game; nothing of this game is left */
     if (G.open && G.host && G.locked && ghost_ok && ghost_go()) {
-        lf_snapshot("the host's game left; this PC keeps relaying for the other players (ghost hub)");
         for (i = 0; i < MAXCONN; i++) if (G.conns[i].used) {   /* R12-2: hold each link until DESTROY + T_HOST have left */
             InterlockedIncrement(&G.conns[i].o->refs);
             os[no++] = G.conns[i].o;
@@ -2751,6 +2751,7 @@ static DPHR WINAPI dp2_Send(Obj *t, DPID from, DPID to, DWORD flags, BYTE *buf, 
     else if (jsend(T_DATA, m, 8 + size)) r = DPERR_NOCONNECTION;
     LeaveCriticalSection(&cs);
     free(m);
+    ru_notify();   /* rules.c: the host's settings as they froze, before its own game starts */
     return r;
 }
 
@@ -2761,6 +2762,11 @@ static DPHR WINAPI dp2_Receive(Obj *t, DPID *from, DPID *to, DWORD flags, BYTE *
     if (!from || !to || !size) return DPERR_INVALIDPARAMS;
     sy_flush_title();   /* game thread, cs not held (sync.c) */
     EnterCriticalSection(&cs);
+    while (ru_gen != ru_seen) {   /* rules.c: the host's settings are in the game before a message that came after them */
+        LeaveCriticalSection(&cs);
+        ru_notify();
+        EnterCriticalSection(&cs);
+    }
     if (!G.open) r = DPERR_INVALIDOBJECT;
     else if ((m = G.qh) != NULL) {
         if (!buf || *size < m->len) { *size = m->len; r = DPERR_BUFFERTOOSMALL; logf_("Receive: buffer too small, need %lu", m->len); }
