@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------------------------
-// Coats of arms: a player's own crest on his lord's shields. crest.png in the game's folder (any PNG; made for the
-// ones Korvus's coat of arms page saves) goes on the shields that show arms: the title's and the setup's big ones, the
+// Coats of arms: a player's own crest on his lord's shields. A PNG from the crests folder in the game's folder (made for
+// the ones Korvus's coat of arms page saves), chosen on F10's Coats of arms tab, goes on the shields that show arms: the title's and the setup's big ones, the
 // skirmish's, a battle's, and the banners of the nobles' hall. The 13 x 16 chips on the county map are plain colour in
 // the game too and stay.
 // Only our 2x pictures change, as they are stamped (stamp_sprite): the game's files and buffers are not touched, and
@@ -64,14 +64,14 @@ static BOOL crest_from_pixels(const DWORD *src, int sw, int sh, CREST *c)
 	return TRUE;
 }
 
-// crest.png read with Windows' own decoder, on a thread of its own (COM is set up and let go there).
-typedef struct { char path[MAX_PATH]; DWORD *px; UINT w, h; const char *why; } crest_job;
+// The picture read with Windows' own decoder, on a thread of its own (COM is set up and let go there).
+typedef struct { char path[2 * MAX_PATH]; DWORD *px; UINT w, h; const char *why; } crest_job;
 static DWORD WINAPI crest_decode(LPVOID arg)
 {
 	crest_job *j = arg;
 	j->why = "Windows can't read it as a picture";
-	WCHAR wp[MAX_PATH];
-	if (!MultiByteToWideChar(CP_ACP, 0, j->path, -1, wp, MAX_PATH)) return 0;
+	WCHAR wp[2 * MAX_PATH];
+	if (!MultiByteToWideChar(CP_ACP, 0, j->path, -1, wp, 2 * MAX_PATH)) return 0;
 	if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) return 0;
 	IWICImagingFactory *wic = NULL; IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *fr = NULL; IWICFormatConverter *cv = NULL;
 	GUID fmt;
@@ -344,31 +344,151 @@ static void crest_overlay(const BYTE *frame, int pitch, int from, int end, int s
 	LeaveCriticalSection(&g_lock);
 }
 
+// A shield drawn without a crest where one was stamped before (None chosen, or switched off): the old one is let go, as
+// the game's pixels under both are the same and our own picture of the shield may not be stamped there at all.
+static void crest_unstamp(const DWORD *crest, const char *name, int index, int x, int y, int w, int h)
+{
+	static BOOL any;
+	int shield;
+	BOOL grey;
+	if (crest) { any = TRUE; return; }
+	if (!any || !g_sprValid || !crest_which(name, index, &shield, &grey)) return;
+	for (int r = max(0, y); r < min(GAME_H, y + h); r++)
+		for (int c = max(0, x); c < min(MAX_W, x + w); c++) g_sprValid[r * MAX_W + c] = 0;
+	rows_dirty(g_sprDirty, y, y + h);
+}
+
+// ---- the crests folder ----
+// [Display] Crest: the chosen file's name; "none": the game's own shield; empty: nothing chosen yet, so the first picture
+// that turns up in the folder is taken (and its name written down: a later one doesn't push it out).
+#define CREST_FILES 200
+static char g_crestPick[MAX_PATH];
+static int g_crestCount;       // pictures in the folder, as last looked
+static BOOL g_crestBad;        // the chosen file is there, but is no picture we can use
+static BOOL g_crestMissing;    // and it is not there
+static BOOL g_crestNews;       // something the panel shows changed
+
+static void crest_dir(char *out, int n) { snprintf(out, n, "%s\\crests", g_gameDir); }
+static BOOL crest_name_ok(const char *f)   // a plain name of a PNG (a '?': letters this Windows can't name in its own code page)
+{
+	int len = lstrlenA(f);
+	return len > 4 && len < 200 && f[0] != ' ' && !strpbrk(f, "\\/:*?\"<>|") && !lstrcmpiA(f + len - 4, ".png");
+}
+static int crest_cmp(const void *a, const void *b) { return lstrcmpiA((const char *)a, (const char *)b); }
+static int crest_list(char (*out)[MAX_PATH])   // in the order of their names
+{
+	char pat[MAX_PATH + 16];
+	int n = 0;
+	crest_dir(pat, MAX_PATH);
+	lstrcatA(pat, "\\*.png");
+	WIN32_FIND_DATAA fd;
+	HANDLE h = FindFirstFileA(pat, &fd);
+	if (h == INVALID_HANDLE_VALUE) return 0;
+	do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && crest_name_ok(fd.cFileName)) lstrcpynA(out[n++], fd.cFileName, MAX_PATH);
+	while (n < CREST_FILES && FindNextFileA(h, &fd));
+	FindClose(h);
+	qsort(out, n, sizeof *out, crest_cmp);
+	return n;
+}
+static void crest_settings(void)
+{
+	GetPrivateProfileStringA("Display", "Crest", "", g_crestPick, sizeof g_crestPick, g_iniPath);
+	if (lstrcmpiA(g_crestPick, "none") && !crest_name_ok(g_crestPick)) g_crestPick[0] = 0;
+}
+static void crest_pick(const char *name)
+{
+	lstrcpynA(g_crestPick, name, sizeof g_crestPick);
+	WritePrivateProfileStringA("Display", "Crest", g_crestPick, g_iniPath);
+}
+// The panel's row: the next picture, after the last one none, then the first again. An empty folder leaves it as it is.
+static void crest_next(void)
+{
+	static char f[CREST_FILES][MAX_PATH];
+	int n = crest_list(f), k = 0;
+	if (!n) return;
+	while (k < n && lstrcmpiA(f[k], g_crestPick)) k++;
+	crest_pick(k >= n ? f[0] : k + 1 < n ? f[k + 1] : "none");
+}
+// What the row says: the name without .png, in letters the game's lettering has.
+static void crest_pick_text(char *v, int n)
+{
+	if (!g_crestPick[0] || !lstrcmpiA(g_crestPick, "none")) {
+		snprintf(v, n, "%s", g_crestCount ? "None (the game's shield)" : "None (no pictures in the folder)");
+		return;
+	}
+	char b[24];
+	int len = lstrlenA(g_crestPick) - 4;
+	lstrcpynA(b, g_crestPick, min(len + 1, (int)sizeof b));
+	if (len >= (int)sizeof b) memcpy(b + sizeof b - 3, "..", 3);
+	for (char *p = b; *p; p++) if (*p < 32 || *p > 126) *p = '-';
+	snprintf(v, n, "%s%s", b, g_crestMissing ? " (not found)" : g_crestBad ? " (no usable PNG)" : "");
+}
+// Opens the folder in Explorer (made if it isn't there); on a thread of its own: Explorer may take its time.
+static DWORD WINAPI crest_open_thread(LPVOID arg)
+{
+	(void)arg;
+	char dir[MAX_PATH];
+	crest_dir(dir, sizeof dir);
+	HMODULE sh = LoadLibraryA("shell32.dll");
+	HINSTANCE (WINAPI *run)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT) = sh ? (void *)GetProcAddress(sh, "ShellExecuteA") : NULL;
+	if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 0;
+	INT_PTR r = run ? (INT_PTR)run(NULL, "open", dir, NULL, NULL, SW_SHOWNORMAL) : 0;
+	if (r <= 32) logf_("coat of arms: %s did not open (%d)", dir, (int)r);
+	CoUninitialize();
+	return 0;
+}
+static void crest_open_folder(void)
+{
+	char dir[MAX_PATH];
+	crest_dir(dir, sizeof dir);
+	if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) logf_("coat of arms: %s can't be made (error %lu)", dir, GetLastError());
+	logf_("coat of arms: opening %s", dir);
+	if (g_remote) return;   // (a hidden test copy shows nothing on the desktop)
+	HANDLE t = CreateThread(NULL, 0, crest_open_thread, NULL, 0, NULL);
+	if (t) CloseHandle(t);
+}
+// Our own picture read again when another is chosen or its file changes. TRUE: the shield is another now.
+static BOOL crest_own_tick(void)
+{
+	static char f[CREST_FILES][MAX_PATH], was[MAX_PATH];
+	static FILETIME when;
+	static DWORD size;
+	int n = crest_list(f);
+	if (n != g_crestCount) { g_crestCount = n; g_crestNews = TRUE; }
+	if (!g_crestPick[0] && n) { crest_pick(f[0]); g_crestNews = TRUE; }
+	WIN32_FILE_ATTRIBUTE_DATA a;
+	char path[2 * MAX_PATH] = "";
+	BOOL named = g_crestPick[0] && lstrcmpiA(g_crestPick, "none");
+	if (named) { crest_dir(path, MAX_PATH); lstrcatA(path, "\\"); lstrcatA(path, g_crestPick); }
+	if (!named || !GetFileAttributesExA(path, GetFileExInfoStandard, &a) || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) memset(&a, 0, sizeof a);
+	if (!lstrcmpiA(was, g_crestPick) && a.nFileSizeLow == size && !CompareFileTime(&a.ftLastWriteTime, &when)) return FALSE;
+	lstrcpynA(was, g_crestPick, sizeof was);
+	size = a.nFileSizeLow; when = a.ftLastWriteTime;
+	DWORD had = g_crestOwn.hash;
+	g_crestOwn.hash = 0;
+	g_crestMissing = named && !when.dwLowDateTime && !when.dwHighDateTime;
+	if (named && !g_crestMissing) {
+		if (a.nFileSizeHigh || size > CREST_MAX_FILE) logf_("coat of arms: %s is not used: over 16 MB", path);
+		else crest_read(path, &g_crestOwn);
+	}
+	g_crestBad = named && !g_crestMissing && !g_crestOwn.hash;
+	g_crestNews = TRUE;
+	return g_crestOwn.hash != had;
+}
+
 // ---- kept up to date (the game's thread, about twice a second) ----
 typedef void (WINAPI *CrestSetFn)(const void *, DWORD);
 typedef DWORD (WINAPI *CrestGetFn)(DWORD lord, void *out, DWORD cap);
-static void crest_tick(void)
+static void crest_tick(BOOL nowAlready)   // nowAlready: the player just chose one
 {
 	static DWORD last;
-	static FILETIME when;
-	static DWORD size;
 	static BOOL looked;
 	static CrestSetFn set;
 	static CrestGetFn get;
 	DWORD now = GetTickCount();
-	if (last && now - last < 500) return;
+	if (!nowAlready && last && now - last < 500) return;
 	last = now ? now : 1;
-	BOOL changed = FALSE;
-	char path[MAX_PATH];
-	snprintf(path, sizeof path, "%s\\crest.png", g_gameDir);
-	WIN32_FILE_ATTRIBUTE_DATA a;
-	if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a) || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) memset(&a, 0, sizeof a);
-	if (a.nFileSizeLow != size || CompareFileTime(&a.ftLastWriteTime, &when)) {
-		size = a.nFileSizeLow; when = a.ftLastWriteTime;
-		if (!size) { changed = g_crestOwn.hash != 0; g_crestOwn.hash = 0; }
-		else if (a.nFileSizeHigh || size > CREST_MAX_FILE) { logf_("coat of arms: %s is not used: over 16 MB", path); g_crestOwn.hash = 0; changed = TRUE; }
-		else { crest_read(path, &g_crestOwn); changed = TRUE; }
-	}
+	BOOL changed = crest_own_tick();
 	if (!looked) {
 		looked = TRUE;
 		HMODULE dp = GetModuleHandleA("dplayx.dll");

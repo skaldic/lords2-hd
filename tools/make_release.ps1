@@ -43,6 +43,7 @@ Put the MP3s of the composer's 2020 remastered soundtrack here, with their relea
 (for example "07. Scroll 1 (1996, Remastered).mp3"). At the next start the patch converts them
 to WAV and the game plays them instead of its own tracks. Delete the files to go back.
 '@ -Encoding ascii
+Copy-Item "$root\hd\crests" $stage -Recurse   # (coats of arms: the folder players put theirs in)
 Remove-Item $zip -ErrorAction SilentlyContinue
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $z = [IO.Compression.ZipFile]::OpenRead($zip)

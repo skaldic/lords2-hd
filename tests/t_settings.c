@@ -249,6 +249,20 @@ static void t_fix_sites(void)
 	*GAME_SPEED = 50;
 	g_chaseHookFailed = FALSE; g_dmapOn = FALSE;
 }
+#include "t_crest_png.h"
+/* A coat of arms in the test's crests folder: a small PNG (kind 0), or no picture at all (1). */
+static void t_crest_file(const char *name, int kind)
+{
+	static const BYTE kPng[] = { T_CREST_PNG };
+	char p[MAX_PATH];
+	snprintf(p, sizeof p, "%s\\crests", g_gameDir);
+	CreateDirectoryA(p, NULL);
+	snprintf(p, sizeof p, "%s\\crests\\%s", g_gameDir, name);
+	FILE *f = fopen(p, "wb");
+	if (!f) return;
+	if (kind) fputs("no picture", f); else fwrite(kPng, 1, sizeof kPng, f);
+	fclose(f);
+}
 static void t_shipped_settings(void)
 {
 	char p[MAX_PATH];
@@ -326,6 +340,7 @@ TEST(f10_changes_are_saved_and_read_back)
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
 		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
+		if (i == M_CREST_PICK || i == M_CREST_DIR) continue;   // (a file's name, and a folder to open: t_crest.c)
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
 			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
@@ -392,12 +407,13 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : (it >= M_CO_VIEW && it <= M_CO_KEYS) || it == M_CREST ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : (it >= M_CO_VIEW && it <= M_CO_KEYS) || it == M_CREST || it == M_CREST_PICK ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
-		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND || it == M_MODS); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
+		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND || it == M_MODS || it == M_CREST_DIR); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)
 		char before[64], after[64];
 		GetPrivateProfileStringA(sec, key, "?", before, sizeof before, g_iniPath);
+		if (it == M_CREST_PICK) t_crest_file("one.png", 0);   // (an empty folder has nothing to choose)
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
 		GetPrivateProfileStringA(sec, key, "?", after, sizeof after, g_iniPath);
 		if (!strcmp(before, after)) printf("    README: changing %s didn't write [%s] %s\n", cell[1], sec, key);
@@ -538,7 +554,7 @@ TEST(f9_battle_panel_has_the_battle_tabs)
 	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
 	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
 	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY);
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY || k == TAB_CREST);
 	CHECK(menu_key(VK_F9)); CHECK(g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // back where it was left
 	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                     // its own key closes it
 	CHECK(menu_key(VK_F10)); CHECK(!g_menuBattle);
@@ -641,7 +657,7 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY);   // F10: the patch's 4 tabs, Experimental, Alerts and County map (the battle ones: F9)
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY || k == TAB_CREST);   // F10: the patch's 4 tabs, Experimental, Alerts and County map (the battle ones: F9)
 	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
 	CHECK(g_menuOpen && g_menuMods);
 	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes

@@ -147,3 +147,70 @@ TEST(crest_on_a_battles_panel_only_while_its_shield_is_there)
 	CHECK_EQ(out[800 * 400 + 240], 0);
 	t_crest_off();
 }
+
+static const char *t_crest_row(void) { static char v[96]; BOOL rs; menu_value(M_CREST_PICK, v, sizeof v, &rs); return v; }
+static const char *t_crest_ini(void) { static char v[96]; GetPrivateProfileStringA("Display", "Crest", "?", v, sizeof v, g_iniPath); return v; }
+
+TEST(crest_folder_first_picture_is_taken_and_the_row_steps_through)
+{
+	t_shipped_settings(); t_crest_off();
+	CHECK(!strcmp(t_crest_ini(), ""));
+	crest_own_tick();
+	menu_change(M_CREST_PICK);                                         // an empty folder: nothing to choose, nothing written
+	CHECK(!strcmp(t_crest_ini(), ""));
+	CHECK(!strcmp(t_crest_row(), "None (no pictures in the folder)"));
+	t_crest_file("b wolf.png", 0); t_crest_file("notes.txt", 1);
+	CHECK(crest_own_tick() && g_crestOwn.hash);                        // the first one that turns up is used, and kept
+	CHECK(!strcmp(t_crest_ini(), "b wolf.png"));
+	t_crest_file("A lion.PNG", 0);
+	crest_own_tick();
+	CHECK(!strcmp(t_crest_row(), "b wolf"));
+	menu_change(M_CREST_PICK);
+	CHECK(!strcmp(t_crest_ini(), "none") && !g_crestOwn.hash);
+	CHECK(!strcmp(t_crest_row(), "None (the game's shield)"));
+	crest_own_tick(); CHECK(!strcmp(t_crest_ini(), "none"));           // none is a choice: no picture is taken instead
+	menu_change(M_CREST_PICK); CHECK(!strcmp(t_crest_ini(), "A lion.PNG") && g_crestOwn.hash);
+	menu_change(M_CREST_PICK); CHECK(!strcmp(t_crest_ini(), "b wolf.png"));
+	g_crestPick[0] = 0; crest_settings();
+	CHECK(!strcmp(g_crestPick, "b wolf.png"));                         // read back at the next start
+	t_crest_off(); g_crestPick[0] = 0; crest_own_tick();
+}
+
+TEST(crest_folder_missing_and_bad_files_say_so)
+{
+	char p[MAX_PATH];
+	t_shipped_settings(); t_crest_off();
+	t_crest_file("good.png", 0); t_crest_file("zz.png", 1);
+	crest_own_tick(); REQUIRE(g_crestOwn.hash);
+	menu_change(M_CREST_PICK);
+	CHECK(!strcmp(t_crest_row(), "zz (no usable PNG)") && !g_crestOwn.hash);
+	Sleep(20); t_crest_file("zz.png", 0);                              // a good one in its place: seen at the next look
+	CHECK(crest_own_tick() && !strcmp(t_crest_row(), "zz"));
+	snprintf(p, sizeof p, "%s\\crests\\zz.png", g_gameDir); DeleteFileA(p);
+	CHECK(crest_own_tick() && !g_crestOwn.hash);
+	CHECK(!strcmp(t_crest_row(), "zz (not found)"));
+	CHECK(!crest_name_ok("..\\a.png") && !crest_name_ok("c:a.png") && !crest_name_ok("a.jpg") && !crest_name_ok(".png") && !crest_name_ok("?.png"));
+	WritePrivateProfileStringA("Display", "Crest", "..\\..\\a.png", g_iniPath);
+	crest_settings(); CHECK(!g_crestPick[0]);                          // never a path out of the folder
+	strcpy(g_crestPick, "a very long name for a coat of \x81rms.png"); g_crestMissing = FALSE;
+	CHECK(strlen(t_crest_row()) < 24 && strstr(t_crest_row(), ".."));
+	strcpy(g_crestPick, "\x81rms.png"); CHECK(!strcmp(t_crest_row(), "-rms"));
+	t_crest_off(); g_crestPick[0] = 0; crest_own_tick();
+}
+
+TEST(crest_taken_off_leaves_no_old_stamp)
+{
+	BYTE *was = g_sprValid;
+	REQUIRE((g_sprValid = malloc(MAX_W * GAME_H)) != NULL);
+	memset(g_sprValid, 1, MAX_W * GAME_H);
+	DWORD px = 0;
+	crest_unstamp(&px, "panels2.pl8", 205, 10, 20, 30, 40);
+	CHECK_EQ(g_sprValid[20 * MAX_W + 10], 1);                          // a crest: stamped as usual
+	crest_unstamp(NULL, "icons.pl8", 205, 10, 20, 30, 40);
+	CHECK_EQ(g_sprValid[20 * MAX_W + 10], 1);                          // no shield: left alone
+	crest_unstamp(NULL, "panels2.pl8", 205, 10, 20, 30, 40);
+	CHECK(!g_sprValid[20 * MAX_W + 10] && !g_sprValid[59 * MAX_W + 39] && g_sprValid[60 * MAX_W + 39] && g_sprValid[59 * MAX_W + 40]);
+	crest_unstamp(NULL, "panels2.pl8", 205, -5, GAME_H - 5, 30, 40);   // over the edges
+	CHECK(!g_sprValid[(GAME_H - 1) * MAX_W]);
+	free(g_sprValid); g_sprValid = was;
+}
