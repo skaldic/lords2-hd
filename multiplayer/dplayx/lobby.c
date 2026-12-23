@@ -26,6 +26,8 @@
 #define LV_LEN 16                  /* version text bytes, zero padded (not always zero ended) */
 #define LV_INFO (RU_INFO + 36)     /* T_INFO with our part: 136 bytes ("L2LI", version[16], 4 words) */
 #define LV_FEAT_RESUME 1           /* this player checks a resumed save by its hash (resume.c) */
+#define LV_FEAT_CREST 2            /* this player takes other players' coats of arms (crest.c) */
+#define LV_ROS_CREST 4             /* a roster's flags: the host passes coats of arms on (crest.c) */
 #define LV_REJ_VERSION 1           /* another PROTO: version, exe or multiplayer settings */
 #define LV_REJ_STARTED 2
 #define LV_REJ_FULL 3
@@ -44,6 +46,8 @@ static volatile DWORD lv_refused_t;   /* when (GetTickCount, never 0; 0 = never)
 static DWORD lv_exe_last;      /* joiner: the roster rows flagged LV_EXEDIFF last time (a bit each) */
 
 static DWORD lv_features(void);   /* resume.c */
+static void cr_pump(void);        /* crest.c */
+static void cr_tell_host(void);
 
 /* The versions of the builds that sent only their id (ddraw's CRC: "Lords2 HD <crc>") before T_CAPS carried a
  * version: the released ddraw.dll files. */
@@ -66,7 +70,7 @@ static int lv_caps_tail(BYTE *b)
 {
     memcpy(b, "L2LV", 4);
     memcpy(b + 4, lv_ver, LV_LEN);
-    *(DWORD *)(b + 4 + LV_LEN) = lv_features();
+    *(DWORD *)(b + 4 + LV_LEN) = lv_features() | LV_FEAT_CREST;
     return 8 + LV_LEN;
 }
 
@@ -184,11 +188,12 @@ static void lv_roster_send(void)
     *(DWORD *)b = 1;   /* roster version */
     *(DWORD *)(b + 4) = (DWORD)ru_rules;
     *(DWORD *)(b + 8) = ru_set ? ru_want : 0;
-    *(DWORD *)(b + 12) = (ru_frozen ? 1u : 0) | (ru_have ? 2u : 0);
+    *(DWORD *)(b + 12) = (ru_frozen ? 1u : 0) | (ru_have ? 2u : 0) | LV_ROS_CREST;
     *(DWORD *)(b + 16) = (DWORD)n;
     memcpy(b + 20, e, n * sizeof(LvEntry));
     for (i = 0; i < MAXCONN; i++) if (G.conns[i].used && G.conns[i].lv_has && G.conns[i].haveplayer)
         osend(G.conns[i].o, T_ROSTER, b, 20 + n * sizeof(LvEntry));
+    cr_pump();   /* crest.c: a new player gets the others' coats of arms */
 }
 
 /* joiner, cs held: the host's T_ROSTER */
@@ -204,6 +209,7 @@ static void lv_on_roster(const BYTE *f, DWORD n)
     lv_ros.n = (int)k;
     memcpy(lv_ros.e, f + 20, k * sizeof(LvEntry));
     lv_ros.have = 1;
+    cr_tell_host();   /* crest.c */
     {   /* the host says a player's Lords2.exe is not its own: log it when that changes */
         DWORD i, mask = 0;
         for (i = 0; i < k; i++) if (lv_ros.e[i].kind & LV_EXEDIFF) mask |= 1u << i;

@@ -287,7 +287,7 @@ static int t_panel(int i)
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
-	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks; case M_CREST: return g_crests;
 	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;     case M_AL_REPORT: return g_armyReports;
 	case M_AL_FOOD: return g_alFood;     case M_AL_TIPFIX: return g_alTipFix; case M_AL_PAUSE: return g_alPause;
 	case M_CO_VIEW: return g_coView;      case M_CO_HOVER: return g_coHover;    case M_CO_KEYS: return g_coKeys;
@@ -324,7 +324,7 @@ TEST(f10_changes_are_saved_and_read_back)
 	t_shipped_settings();
 	for (int i = 0; i < M_COUNT; i++) {
 		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
 			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;

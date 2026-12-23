@@ -119,6 +119,7 @@ static void t_reset(void)
 #include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_mods.c"           /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_smallfixes.c"
+#include "t_crest.c"
 
 __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *gameHi)
 {

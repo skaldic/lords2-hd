@@ -84,6 +84,8 @@
  *       row, the rules unchanged; no CRC (an older dplayx) is not marked; an older ddraw's shorter LvLobby still works
  *   T47 (rules.c) the host's settings (LF_NetCfgSet) go with the rules to every joiner and freeze with them; a joiner's
  *       ddraw is called (LF_NetCfgHook) with them in hand before the game gets the start message; a bad length is none
+ *   T48 (crest.c) coats of arms: the host's and a joiner's whole and intact to a player who takes them, none to an older
+ *       one, a picture out of order or damaged to nobody, nothing once the game started
  *   T37 (v12 settings) a lotr2net.ini beside the DLL at load moves into lords2hd.ini [Multiplayer]: keys lords2hd.ini
  *       lacks are copied, its own (ghost=1) win, other sections stay, the old file becomes lotr2net.ini.old
  */
@@ -698,6 +700,59 @@ static DWORD WINAPI fake_host47(LPVOID p)
     closesocket(s);
     return 0;
 }
+/* T48: a coat of arms as crest.c sends it (seed: its pixels) */
+#define CR48 (120 * 136 * 4)
+static DWORD crest48(BYTE *px, DWORD seed)
+{
+    DWORD h = 0x811c9dc5u, i;
+    for (i = 0; i < CR48; i++) { px[i] = (BYTE)(i * 7 + seed * 31 + (i >> 9)); h = (h ^ px[i]) * 0x01000193u; }
+    return h ? h : 1;
+}
+static void send_crest48(SOCKET s, const BYTE *px, DWORD hash, int skip)   /* skip: a piece left out (-1 none) */
+{
+    static BYTE f[5 + 16 + 16384];
+    DWORD off, k;
+    int n = 0;
+    for (off = 0; off < CR48; off += k, n++) {
+        k = CR48 - off < 16384 ? CR48 - off : 16384;
+        *(DWORD *)f = 1 + 16 + k; f[4] = 19;
+        *(DWORD *)(f + 5) = 0; *(DWORD *)(f + 9) = hash; *(DWORD *)(f + 13) = off; *(DWORD *)(f + 17) = CR48;
+        memcpy(f + 21, px + off, k);
+        if (n != skip) send(s, (char *)f, (int)(21 + k), 0);
+    }
+}
+/* the next whole one on a raw joiner's conn: its hash (0 none within ms), checked against its pixels (1: wrong), whose in *id */
+static DWORD next_crest48(SOCKET s, DWORD *id, DWORD ms)
+{
+    static BYTE b[16 + 16384], px[CR48];
+    DWORD t0 = GetTickCount(), got = 0, hash = 0, to = 300, i, h = 0x811c9dc5u;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&to, sizeof to);
+    while (GetTickCount() - t0 < ms) {
+        DWORD k;
+        if (readframe(s, b, sizeof b) != 19 || *(DWORD *)(b + 12) != CR48) continue;
+        if (!*(DWORD *)(b + 8)) { got = 0; hash = *(DWORD *)(b + 4); *id = *(DWORD *)b; }
+        if (*(DWORD *)(b + 8) != got || *(DWORD *)(b + 4) != hash || *(DWORD *)b != *id) return 1;
+        k = CR48 - got < 16384 ? CR48 - got : 16384;
+        memcpy(px + got, b + 16, k);
+        if ((got += k) < CR48) continue;
+        for (i = 0; i < CR48; i++) h = (h ^ px[i]) * 0x01000193u;
+        return (h ? h : 1) == hash ? hash : 1;
+    }
+    return 0;
+}
+static void send_caps_feat(SOCKET s, const char *id, DWORD can, DWORD feat)   /* T_CAPS with lobby.c's features */
+{
+    BYTE f[61];
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 57; f[4] = 15;
+    strcpy((char *)f + 5, id);
+    *(DWORD *)(f + 29) = can;
+    memcpy(f + 33, "L2LV", 4);
+    strcpy((char *)f + 37, "1.2.3");
+    *(DWORD *)(f + 53) = feat;
+    send(s, (char *)f, 61, 0);
+}
+
 static DWORD(WINAPI *g47_get)(void *, DWORD);
 static int g47_calls; static char g47_seen[16];
 static void WINAPI hook47(void) { g47_calls++; memset(g47_seen, 0, sizeof g47_seen); g47_get(g47_seen, 15); }
@@ -2365,6 +2420,57 @@ int main(int argc, char **argv)
                     "A's roster rows marked %d (>=1), lobby rules %02lx, older LvLobby %d (1), exe crc %08lx",
                     a1, b1, c1, flagged, roster, want, oldok, (unsigned long)mine);
             result("T46 a joiner with another Lords2.exe is marked", a1 == 0x03 && b1 == 0x03 && c1 == 0x03 && flagged == 1 && roster >= 1 && oldok, buf);
+        }
+    }
+    {   /* T48 (crest.c; 2026-12-23): coats of arms */
+        typedef void (WINAPI *RSET)(const char *, DWORD, DWORD);
+        typedef void (WINAPI *CRSET)(const void *, DWORD);
+        HMODULE m = GetModuleHandleA("dplayx.dll");
+        RSET rset = (RSET)GetProcAddress(m, "LF_NetRulesSet");
+        CRSET crset = (CRSET)GetProcAddress(m, "LF_NetCrestSet");
+        if (!rset || !crset || !GetProcAddress(m, "LF_NetCrestGet")) result("T48 coats of arms", 0, "not exported");
+        else {
+            static BYTE hp[CR48], ap[CR48], xp[CR48];
+            NAME_ nm = {sizeof nm, 0, "host48", NULL};
+            DWORD me = 0, a, h1 = crest48(hp, 1), h2 = crest48(ap, 2), h3 = crest48(xp, 3), id = 0, c1, c2, c3, cOld, bad1, bad2, late;
+            int len = 0, okh, okr;
+            BYTE ib[200], st[12] = {0x04};
+            SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
+            ((CLOSE)dp->vt[4])(dp);
+            rset("L2HD test 1", 0x1f, 0x11);
+            crset(hp, CR48);
+            hr = ((OPEN)dp->vt[24])(dp, &sd, 2);
+            ((CPL)dp->vt[6])(dp, &me, &nm, NULL, NULL, 0, 0);
+            hello_len(proto, ib, sizeof ib, &len, &ja);
+            send_caps_feat(ja, "L2HD test 1", 0x1f, 2);
+            a = make_player(ja, "a48");
+            c1 = next_crest48(ja, &id, 3000); okh = c1 == h1 && id == me;      /* the host's */
+            hello_len(proto, ib, sizeof ib, &len, &jb);
+            send_caps_feat(jb, "L2HD test 1", 0x1f, 0);                        /* one that doesn't take them */
+            make_player(jb, "b48");
+            send_crest48(ja, ap, h2, -1);
+            Sleep(300);
+            hello_len(proto, ib, sizeof ib, &len, &jc);
+            send_caps_feat(jc, "L2HD test 1", 0x1f, 2);                        /* a later one gets both */
+            make_player(jc, "c48");
+            c2 = next_crest48(jc, &id, 3000);
+            okr = (c2 == h1 && id == me) || (c2 == h2 && id == a);
+            c3 = next_crest48(jc, &id, 3000);
+            okr = okr && c3 != c2 && ((c3 == h1 && id == me) || (c3 == h2 && id == a));
+            cOld = next_crest48(jb, &id, 1000);
+            send_crest48(ja, xp, h3, 1); bad1 = next_crest48(jc, &id, 1000);   /* a piece missing */
+            send_crest48(ja, xp, h3 ^ 1, -1); bad2 = next_crest48(jc, &id, 1000);   /* not what its hash says */
+            ((SEND)dp->vt[26])(dp, me, 0, 0, st, sizeof st);                   /* the start */
+            Sleep(200);
+            crset(xp, CR48); send_crest48(ja, xp, h3, -1);
+            late = next_crest48(jc, &id, 1000);
+            crset(NULL, 0); rset(NULL, 0, 0);
+            closesocket(ja); closesocket(jb); closesocket(jc);
+            ((CLOSE)dp->vt[4])(dp);
+            Sleep(500);
+            sprintf(buf, "host's to a joiner %d, both to a later one %d, to an older one %lx (0), piece missing %lx (0), damaged %lx (0), after the start %lx (0)",
+                    okh, okr, cOld, bad1, bad2, late);
+            result("T48 coats of arms", hr == 0 && okh && okr && !cOld && !bad1 && !bad2 && !late, buf);
         }
     }
     {   /* T47 (rules.c; 2026-12-23): the host's settings */

@@ -14,3 +14,5 @@ LF_NetRulesWhy @16
 LF_NetCfgSet @17
 LF_NetCfgGet @18
 LF_NetCfgHook @19
+LF_NetCrestSet @20
+LF_NetCrestGet @21
