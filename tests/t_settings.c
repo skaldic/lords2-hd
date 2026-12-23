@@ -390,7 +390,7 @@ TEST(f10_readme_table_matches_the_panel)
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
 		if (cell[4][0] == '`') { lstrcpynA(key, cell[4] + 1, sizeof key); char *e = strchr(key, '`'); if (e) *e = 0; }
-		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : it >= M_CO_VIEW && it <= M_CO_KEYS ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
+		const char *sec = menu_unit_row(it) ? "Units" : it >= M_DBG_25D && it <= M_CLOOKS ? "Experimental" : (it >= M_CO_VIEW && it <= M_CO_KEYS) || it == M_CREST ? "Display" : it >= M_BF_PATH ? "Game" : "Display";
 		if (!strncmp(key, "<Unit>", 6)) { char k2[64]; snprintf(k2, sizeof k2, "%s%s", kUnitKey[g_unitSel], key + 6); lstrcpynA(key, k2, sizeof key); }
 		if (!strncmp(key, "<Castle>", 8)) { char k2[64]; lstrcpynA(k2, kGarKey[g_garSel], sizeof k2); lstrcpynA(key, k2, sizeof key); }
 		if (!key[0]) { CHECK(it == M_JEN_UNIT || it == M_JEN_UNIT_C || it == M_GKIND || it == M_MODS); t_shipped_settings(); continue; }   // (the unit and castle rows' choice: not saved)

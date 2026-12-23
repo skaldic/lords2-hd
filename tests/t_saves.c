@@ -225,11 +225,12 @@ TEST(saves_rows_are_on_f10s_experimental_tab)
 	CHECK_EQ(MENU_TABS, 19);
 	CHECK_EQ(menu_tabs_shown(), 7);
 	CHECK(menu_tab_shown(TAB_DEBUG));
-	CHECK_EQ(menu_tab_count(TAB_DEBUG), 5);
+	CHECK_EQ(menu_tab_count(TAB_DEBUG), 6);
 	CHECK_EQ(kMenuTabItems[TAB_DEBUG][0], M_DBG_25D);
 	CHECK_EQ(kMenuTabItems[TAB_DEBUG][2], M_CLOOKS);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][3], M_QSAVE);
-	CHECK_EQ(kMenuTabItems[TAB_DEBUG][4], M_BSAVE);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][3], M_CREST);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][4], M_QSAVE);
+	CHECK_EQ(kMenuTabItems[TAB_DEBUG][5], M_BSAVE);
 	CHECK(!strcmp(kMenuLabel[M_QSAVE], "Quicksave keys"));
 	CHECK(!strcmp(kMenuLabel[M_BSAVE], "Save before battles"));
 	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
