@@ -85,7 +85,7 @@
  *   T47 (rules.c) the host's settings (LF_NetCfgSet) go with the rules to every joiner and freeze with them; a joiner's
  *       ddraw is called (LF_NetCfgHook) with them in hand before the game gets the start message; a bad length is none
  *   T48 (crest.c) coats of arms: the host's and a joiner's whole and intact to a player who takes them, none to an older
- *       one, a picture out of order or damaged to nobody, nothing once the game started
+ *       one, a picture out of order, damaged or out of bounds to nobody (nor does a joiner fall to a bad host's), nothing once the game started
  *   T37 (v12 settings) a lotr2net.ini beside the DLL at load moves into lords2hd.ini [Multiplayer]: keys lords2hd.ini
  *       lacks are copied, its own (ghost=1) win, other sections stay, the old file becomes lotr2net.ini.old
  */
@@ -720,6 +720,59 @@ static void send_crest48(SOCKET s, const BYTE *px, DWORD hash, int skip)   /* sk
         memcpy(f + 21, px + off, k);
         if (n != skip) send(s, (char *)f, (int)(21 + k), 0);
     }
+}
+/* one T_CREST frame, every field the sender's choice (id: whose, from a host) */
+static void crest48_raw(SOCKET s, DWORD id, DWORD hash, DWORD off, DWORD total, DWORD k)
+{
+    static BYTE f[5 + 16 + 40000];
+    *(DWORD *)f = 1 + 16 + k; f[4] = 19;
+    *(DWORD *)(f + 5) = id; *(DWORD *)(f + 9) = hash; *(DWORD *)(f + 13) = off; *(DWORD *)(f + 17) = total;
+    memset(f + 21, 0x5a, k);
+    send(s, (char *)f, (int)(21 + k), 0);
+}
+static void crest48_bad(SOCKET s, DWORD id)   /* lengths and offsets that would write outside the picture */
+{
+    static const BYTE hdr[] = {4, 0, 0, 0, 19, 1, 2, 3};   /* shorter than its own header */
+    crest48_raw(s, id, 7, 0, CR48, 16384);
+    crest48_raw(s, id, 7, CR48 - 8, CR48, 16384);          /* past the end */
+    crest48_raw(s, id, 7, 0xfffffff0u, CR48, 64);          /* the offset wraps */
+    crest48_raw(s, id, 7, CR48, CR48, 16);
+    crest48_raw(s, id, 7, 0, 0xffffffffu, 16384);          /* another total */
+    crest48_raw(s, id, 7, 0, CR48 * 2, 16384);
+    crest48_raw(s, id, 7, 0, CR48, 20000);                 /* a piece too long */
+    crest48_raw(s, id, 7, 0, CR48, 0);
+    crest48_raw(s, id, 0, 0, CR48, 16384);                 /* hash 0 */
+    crest48_raw(s, id, 7, 0, CR48, 16384); crest48_raw(s, id, 7, 16384, CR48, 16000); crest48_raw(s, id, 7, 32384, CR48, 16384);
+    crest48_raw(s, id, 7, 48768, CR48, 16384); crest48_raw(s, id, 7, 65152, CR48, 16384);   /* the last one over the end */
+    send(s, (const char *)hdr, sizeof hdr, 0);
+}
+/* T48 joiner side: a host whose T_CREST frames are bad (for its own player, for nobody, for the joiner itself), then
+ * its start message: the joiner must still be there to read it */
+static DWORD WINAPI fake_host48(LPVOID p)
+{
+    SOCKET l = (SOCKET)p, s = accept(l, NULL, NULL);
+    BYTE in[300], f[105], d[64];
+    DWORD to = 3000;
+    int ty, k;
+    if (s == INVALID_SOCKET) return 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&to, sizeof to);
+    recv(s, (char *)in, 21, 0);
+    memset(f, 0, sizeof f);
+    *(DWORD *)f = 101; f[4] = 2; *(DWORD *)(f + 9) = 4;   /* T_INFO, "L2RU" */
+    strcpy((char *)f + 33, "fake48");
+    memcpy(f + 97, "L2RU", 4); *(DWORD *)(f + 101) = 1;
+    send(s, (char *)f, 105, 0);
+    for (k = 0; k < 10; k++) { ty = readframe(s, in, sizeof in); if (!ty || ty == 4) break; }
+    *(DWORD *)d = 5; d[4] = 5; *(DWORD *)(d + 5) = 0x1002;
+    send(s, (char *)d, 9, 0);
+    Sleep(300);
+    crest48_bad(s, 0x1001); crest48_bad(s, 0x1002); crest48_bad(s, 0); crest48_bad(s, 0xdeadbeef);
+    memset(d, 0, sizeof d);
+    *(DWORD *)d = 1 + 8 + 12; d[4] = 8; *(DWORD *)(d + 5) = 0x1001; d[13] = 0x04;   /* T_DATA: the start */
+    send(s, (char *)d, 25, 0);
+    Sleep(2500);
+    closesocket(s);
+    return 0;
 }
 /* the next whole one on a raw joiner's conn: its hash (0 none within ms), checked against its pixels (1: wrong), whose in *id */
 static DWORD next_crest48(SOCKET s, DWORD *id, DWORD ms)
@@ -2432,10 +2485,16 @@ int main(int argc, char **argv)
         else {
             static BYTE hp[CR48], ap[CR48], xp[CR48];
             NAME_ nm = {sizeof nm, 0, "host48", NULL};
-            DWORD me = 0, a, h1 = crest48(hp, 1), h2 = crest48(ap, 2), h3 = crest48(xp, 3), id = 0, c1, c2, c3, cOld, bad1, bad2, late;
-            int len = 0, okh, okr;
+            DWORD me = 0, a, h1 = crest48(hp, 1), h2 = crest48(ap, 2), h3 = crest48(xp, 3), id = 0, c1, c2, c3, cOld, bad1, bad2, bad3, late, k;
+            int len = 0, okh, okr, good, jn = 0;
+            NAME_ nj = {sizeof nj, 0, "j48", NULL};
+            struct sockaddr_in ad;
+            SOCKET l;
+            HANDLE th;
+            char *oldhost = getenv("LOTR2NET_HOST"), keephost[160] = "";
             BYTE ib[200], st[12] = {0x04};
             SOCKET ja = INVALID_SOCKET, jb = INVALID_SOCKET, jc = INVALID_SOCKET;
+            if (oldhost) snprintf(keephost, sizeof keephost, "LOTR2NET_HOST=%s", oldhost);
             ((CLOSE)dp->vt[4])(dp);
             rset("L2HD test 1", 0x1f, 0x11);
             crset(hp, CR48);
@@ -2460,6 +2519,8 @@ int main(int argc, char **argv)
             cOld = next_crest48(jb, &id, 1000);
             send_crest48(ja, xp, h3, 1); bad1 = next_crest48(jc, &id, 1000);   /* a piece missing */
             send_crest48(ja, xp, h3 ^ 1, -1); bad2 = next_crest48(jc, &id, 1000);   /* not what its hash says */
+            crest48_bad(ja, 0); bad3 = next_crest48(jc, &id, 1000);            /* lengths and offsets outside it */
+            send_crest48(ja, xp, h3, -1); good = next_crest48(jc, &id, 3000) == h3 && id == a;   /* a good one after all that */
             ((SEND)dp->vt[26])(dp, me, 0, 0, st, sizeof st);                   /* the start */
             Sleep(200);
             crset(xp, CR48); send_crest48(ja, xp, h3, -1);
@@ -2468,9 +2529,27 @@ int main(int argc, char **argv)
             closesocket(ja); closesocket(jb); closesocket(jc);
             ((CLOSE)dp->vt[4])(dp);
             Sleep(500);
-            sprintf(buf, "host's to a joiner %d, both to a later one %d, to an older one %lx (0), piece missing %lx (0), damaged %lx (0), after the start %lx (0)",
-                    okh, okr, cOld, bad1, bad2, late);
-            result("T48 coats of arms", hr == 0 && okh && okr && !cOld && !bad1 && !bad2 && !late, buf);
+            l = socket(AF_INET, SOCK_STREAM, 0);
+            memset(&ad, 0, sizeof ad);
+            ad.sin_family = AF_INET; ad.sin_addr.s_addr = inet_addr("127.0.0.1"); ad.sin_port = htons(47706);
+            bind(l, (struct sockaddr *)&ad, sizeof ad);
+            listen(l, 1);
+            th = CreateThread(NULL, 0, fake_host48, (LPVOID)l, 0, NULL);
+            _putenv("LOTR2NET_HOST=127.0.0.1:47706");
+            ((OPEN)dp->vt[24])(dp, &sd, 1);
+            ((CPL)dp->vt[6])(dp, &me, &nj, NULL, NULL, 0, 0);
+            for (k = 0; k < 150 && !jn; k++) {
+                static BYTE c[300];
+                DWORD from, to, size = sizeof c;
+                if (((RECV)dp->vt[25])(dp, &from, &to, 1, c, &size) == 0 && from == 0x1001 && c[0] == 0x04) jn = 1; else Sleep(20);
+            }
+            ((CLOSE)dp->vt[4])(dp);
+            WaitForSingleObject(th, 10000);
+            closesocket(l);
+            if (keephost[0]) _putenv(keephost); else _putenv("LOTR2NET_HOST=");
+            sprintf(buf, "host's to a joiner %d, both to a later one %d, to an older one %lx (0), piece missing %lx (0), damaged %lx (0), out of bounds %lx (0), a good one after them %d, after the start %lx (0); a joiner outlives a bad host's %d",
+                    okh, okr, cOld, bad1, bad2, bad3, good, late, jn);
+            result("T48 coats of arms", hr == 0 && okh && okr && !cOld && !bad1 && !bad2 && !bad3 && good && !late && jn, buf);
         }
     }
     {   /* T47 (rules.c; 2026-12-23): the host's settings */

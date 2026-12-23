@@ -9,8 +9,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   Korvus's [coat of arms page](https://lord-editor.200.work/crest/) saves fit as they are). It shows on
   your lord's shields and on your banner among the greatest nobles, inside a rim of your lord's colour.
   Troops, flags and counties keep their colours.
-- **Multiplayer:** the players see each other's. A player with an older version sees the game's own
-  shields, and can play along. F10 → Experimental, `Crests`: On, Mine only, Off.
+- **Multiplayer:** the players see each other's. A player with an older version can still join: they see
+  the game's own shields, and everyone plays the original rules, as with any mix of versions. F10 → Experimental, `Crests`: On, Mine only, Off.
 
 ## New in 1.10.2
 
