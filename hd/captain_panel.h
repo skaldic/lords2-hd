@@ -259,8 +259,7 @@ static void cp_draw(const cp_show_t *show_)
 	// who he was
 	cp_box(x0 + 24, y0 + 68, 560, 122);
 	cp_picture(c.bg, x0 + 34, y0 + 78, 80, 102);
-	snprintf(s, sizeof s, "%s.", kCapBackground[c.bg & 7]);
-	text(s, x0 + 128, y0 + 74, title, ink);
+	text(kCapBackground[c.bg & 7], x0 + 128, y0 + 74, title, ink);
 	wsprintfA(s, "Background rank %d", rank);
 	text(s, x0 + 128, y0 + 104, body, ink);
 	char line[3][64];
@@ -286,7 +285,7 @@ static void cp_draw(const cp_show_t *show_)
 	}
 	ctext("Not yet in effect", x0 + 440, y0 + 174, 130, small, ink);
 	// traits
-	cp_box(x0 + 24, y0 + 198, 274, 214);
+	cp_box(x0 + 24, y0 + 198, 274, 217);
 	ctext("Traits (all men)", x0 + 24, y0 + 204, 274, body, ink);
 	int ty = y0 + 224;
 	for (int i = 0; i < 4; i++) {
@@ -305,9 +304,9 @@ static void cp_draw(const cp_show_t *show_)
 		if (three) text(third, x0 + 76, y + 41, small, ink);
 		ty += three ? 55 : 44;
 	}
-	if (ty <= y0 + 400) ctext("Not yet in effect", x0 + 24, y0 + 400, 274, small, ink);
+	if (ty <= y0 + 400) ctext("Not yet in effect", x0 + 24, y0 + 398, 274, small, ink);
 	// effects
-	cp_box(x0 + 306, y0 + 198, 278, 214);
+	cp_box(x0 + 306, y0 + 198, 278, 217);
 	ctext("Effects (not yet in effect)", x0 + 306, y0 + 204, 278, body, ink);
 	cp_lines_t own, other, all;
 	cp_effects(&c, &own, &other, &all);
@@ -337,7 +336,7 @@ static void cp_draw(const cp_show_t *show_)
 		for (int i = 0; i < count[g]; i++) text(show[g][i], x0 + 348, gy + head + i * step, small, ink);
 		gy += head + count[g] * step + gap;
 	}
-	ctext("Click the traits for the list. Right-click to close", x0, y0 + 419, CP_W, small, ink);
+	ctext("Click the traits for the list. Right-click to close", x0, y0 + 417, CP_W, small, ink);
 }
 
 // The place on the army scroll where the captain's name is.

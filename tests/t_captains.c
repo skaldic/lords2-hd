@@ -544,6 +544,11 @@ TEST(captain_hook_on_the_battle_screens_is_where_the_game_has_it)
 		o_side_men = NULL;                      // (a fresh copy of the game: nothing of it hooked)
 		cap_screens_install();
 		CHECK_EQ(*(BYTE *)0x004224e7, 0xE9);
+		for (int i = 0; i < 2; i++) {           // both screens' scroll: a CALL still, now to ours
+			DWORD at = i ? 0x00423022 : 0x00422d58;
+			CHECK_EQ(*(BYTE *)at, 0xE8);
+			CHECK_EQ(at + 5 + *(DWORD *)(at + 1), (DWORD)(DWORD_PTR)h_battle_scroll);
+		}
 		g_capOn = FALSE;
 		o_side_men = NULL;
 	}
@@ -734,4 +739,66 @@ TEST(captain_none_in_multiplayer_whatever_the_host_rules)
 	CHECK(!memcmp(had, cap_army(a) + CAP_AT, 7) && cap_gate());   // back in single player
 	g_rulesGet = NULL; g_ml.open = g_ml.host = g_ml.started = FALSE; g_capSet = FALSE;
 	t_rec_off();
+}
+
+/* The battle screens' scroll is a tile longer only when a captain shows on it. */
+static int t_capTall;
+static void __cdecl t_cap_frame(int x, int y, int w, int h) { t_capTall = x == 0x20 && y == 0x30 && w == 0x1a ? h : -1; }
+TEST(captain_battle_scroll_is_longer_only_for_captains)
+{
+	if (!t_map_game()) return;
+	if (known_build()) {
+		BYTE *f = (BYTE *)0x004093e0; DWORD old;
+		VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old);
+		f[0] = 0xE9; *(LONG *)(f + 1) = (LONG)((DWORD_PTR)t_cap_frame - ((DWORD_PTR)f + 5));
+		g_capOn = TRUE;
+		RI(0x00553030) = RI(0x0057a0f0) = 0;
+		memset(&g_capBattle, 0, sizeof g_capBattle);
+		g_capBattle.side[0].slot = 5; g_capBattle.side[0].has = TRUE; g_capBattle.side[1].slot = 6;
+		*(BYTE *)0x004eac50 = 0x12; RI(0x00568210) = 6; RI(0x00568218) = 5; RI(0x00553c70) = RI(0x00553d20) = 0;
+		h_battle_scroll(0x20, 0x30, 0x1a, 0x19); CHECK_EQ(t_capTall, 0x1a);
+		*(BYTE *)0x004eac50 = 0x13;                 // the report: its own two armies
+		h_battle_scroll(0x20, 0x30, 0x1a, 0x19); CHECK_EQ(t_capTall, 0x19);
+		RI(0x00553c70) = 5;
+		h_battle_scroll(0x20, 0x30, 0x1a, 0x19); CHECK_EQ(t_capTall, 0x1a);
+		RI(0x00553030) = 1;                         // multiplayer: the game's own
+		h_battle_scroll(0x20, 0x30, 0x1a, 0x19); CHECK_EQ(t_capTall, 0x19);
+		RI(0x00553030) = 0; g_capOn = FALSE;
+		h_battle_scroll(0x20, 0x30, 0x1a, 0x19); CHECK_EQ(t_capTall, 0x19);
+		memset(&g_capBattle, 0, sizeof g_capBattle);
+	}
+	t_unmap_game();
+}
+
+/* Every line of a trait or join box within its column (a Castellan's ran over the frame), measured with the game's own
+ * lettering; and the list of traits covers the army's window it opens on. */
+TEST(captain_box_lines_fit_their_column_and_the_list_covers_the_window)
+{
+	int kind = g_csKind; BYTE screen = *(BYTE *)0x004eac50;
+	g_csKind = CS_LIST; *(BYTE *)0x004eac50 = 4;
+	cs_size(); cs_place();
+	CHECK(g_cpY >= 0 && g_cpY <= 64 && g_cpY + g_csH >= 464 && g_cpY + g_csH <= GAME_H);
+	g_csKind = CS_ASK; g_csAsk.kind = CAP_ASK_TRAIT; cs_size();
+	CHECK(14 + 2 * CS_COLUMN + 12 + 14 <= g_csW);
+	g_csKind = kind; *(BYTE *)0x004eac50 = screen; memset(&g_csAsk, 0, sizeof g_csAsk);
+	char path[MAX_PATH], *slash;
+	if (!GetEnvironmentVariableA("L2HD_GAME_EXE", path, sizeof path) || !(slash = strrchr(path, '\\'))) return;
+	strcpy(slash + 1, "Fntl2_9.pl8");
+	if (!t_map_game()) return;
+	FILE *f = known_build() ? fopen(path, "rb") : NULL;
+	if (f) {
+		static BYTE font[65536];
+		CHECK(fread(font, 1, sizeof font, f) > 8 + 16 * 100);
+		fclose(f);
+		int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
+		CHECK_EQ(width("Own castle: takes 10% less hand", font), 223);
+		for (int t = 1; t <= CAP_TRAITS + 1; t++) {
+			char q[64];
+			snprintf(q, sizeof q, CS_QUOTED, kCsQuirk[t]);
+			CHECK(width(q, font) <= CS_COLUMN - 12);
+			for (int k = 0; k < 3; k++) if (kCsEffect[t][k]) CHECK(width(kCsEffect[t][k], font) <= CS_COLUMN - 12);
+			for (int k = 0; k < 2 && t <= CAP_TRAITS; k++) if (kCsWhy[t][k]) CHECK(width(kCsWhy[t][k], font) <= CS_COLUMN - 12);
+		}
+	}
+	t_unmap_game();
 }
