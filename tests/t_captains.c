@@ -653,3 +653,27 @@ TEST(captain_switched_on_later_hooks_the_game_then)
 	o_side_men = NULL;
 	t_unmap_game();
 }
+
+/* A note's line is measured in the font it is drawn in (it ran past the scroll's edge) and never cut short. */
+static void *t_capFont;
+static int __cdecl t_cap_width(const char *s, void *font) { t_capFont = font; return 8 * lstrlenA(s); }
+TEST(captain_note_wraps_in_its_own_font_and_keeps_every_word)
+{
+	int (__cdecl *was)(const char *, void *) = g_cpWidth;
+	g_cpWidth = t_cap_width;
+	static const char *const text[] = { "The Dragons have perished for want of food.", "Aldous the Horsebreaker has fallen, and The Yellow Dragons with their captain.", "Short.", "" };
+	static const int lines[] = { 2, 3, 1, 0 };
+	for (int t = 0; t < 4; t++) {
+		const char *out[6]; char buf[6][64], all[128] = "";
+		int n = cp_wrap_font(text[t], 8 * 30, CS_BODY, out, buf, 0, 5);
+		CHECK_EQ(n, lines[t]);
+		for (int i = 0; i < n; i++) {
+			CHECK(lstrlenA(out[i]) <= 30);
+			if (i) strcat(all, " ");
+			strcat(all, out[i]);
+		}
+		CHECK(!strcmp(all, text[t]));
+	}
+	CHECK(t_capFont == CS_BODY);
+	g_cpWidth = was;
+}

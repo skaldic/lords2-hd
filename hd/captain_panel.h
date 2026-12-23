@@ -194,26 +194,32 @@ static void cp_ratings(const captain_t *c, int out[3])
 
 /* ---- the panel ---- */
 
-// s in the small lettering, broken in two at a space where it is wider than maxw. Adds to out[] from n; the new n.
+static int (__cdecl *g_cpWidth)(const char *, void *) = (void *)0x004014f0;   // a text's width in a font (the tests give their own)
+// s in the font it is drawn in, broken at spaces where it is wider than maxw. Adds to out[] from n, up to most; the new n.
+static int cp_wrap_font(const char *s, int maxw, void *font, const char **out, char buf[][64], int n, int most)
+{
+	while (*s && n < most) {
+		lstrcpynA(buf[n], s, 64);
+		int len = lstrlenA(buf[n]);
+		BOOL whole = !s[len];
+		if (n + 1 < most && (!whole || g_cpWidth(buf[n], font) > maxw))
+			for (int i = len - 1; i > 0; i--) {   // the longest start of it that fits, cut at a space
+				if (buf[n][i] != ' ') continue;
+				buf[n][i] = 0;
+				if (g_cpWidth(buf[n], font) <= maxw) { len = i; whole = FALSE; break; }
+				buf[n][i] = ' ';
+			}
+		out[n] = buf[n];
+		n++;
+		if (whole || !s[len]) break;
+		s += len;
+		while (*s == ' ') s++;
+	}
+	return n;
+}
 static int cp_wrap(const char *s, int maxw, const char **out, char buf[][64], int n, int most)
 {
-	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
-	void *small = (void *)0x005c9a90;
-	if (!*s || n >= most) return n;
-	lstrcpynA(buf[n], s, 64);
-	out[n] = buf[n];
-	if (width(buf[n], small) <= maxw || n + 1 >= most) return n + 1;
-	for (int i = lstrlenA(buf[n]) - 1; i > 0; i--) {
-		if (buf[n][i] != ' ') continue;
-		buf[n][i] = 0;
-		if (width(buf[n], small) <= maxw) {
-			lstrcpynA(buf[n + 1], s + i + 1, 64);
-			out[n + 1] = buf[n + 1];
-			return n + 2;
-		}
-		buf[n][i] = ' ';
-	}
-	return n + 1;
+	return cp_wrap_font(s, maxw, (void *)0x005c9a90, out, buf, n, most);
 }
 
 // What the profile shows: a captain and the army he is with (from a battle screen, as it was: the army may be gone).

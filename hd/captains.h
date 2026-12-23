@@ -375,8 +375,7 @@ static void cap_on_remove(int slot, unsigned long from, const char *army)
 		snprintf(q.line[0], 96, "%s have perished for want of food.", army);
 		snprintf(q.line[1], 96, "%s is lost with them.", name);
 	} else if (from == 0x004ad301) {
-		snprintf(q.line[0], 96, "%s has no men left to lead,", name);
-		snprintf(q.line[1], 96, "and is gone from your service.");
+		snprintf(q.line[0], 96, "%s has no men left to lead, and is gone from your service.", name);
 	} else if (from == 0x0043888d) {
 		snprintf(q.line[0], 96, "%s are disbanded.", army);
 		snprintf(q.line[1], 96, "%s goes home after %d %s won.", name, c.wins, c.wins == 1 ? "battle" : "battles");
@@ -597,8 +596,7 @@ static void cap_on_result_done(void)
 	cap_ask_t q = { CAP_ASK_NOTE };
 	cap_short_name(&c, name, sizeof name);
 	q.face = c.bg;
-	snprintf(q.line[0], 96, "%s was carried from the walls", name);
-	snprintf(q.line[1], 96, "sorely hurt.");
+	snprintf(q.line[0], 96, "%s was carried from the walls sorely hurt.", name);
 	cap_push(&q);
 }
 

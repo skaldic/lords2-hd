@@ -225,7 +225,7 @@ static void cs_draw_note(int x0, int y0)
 	int n = 0;
 	for (int i = 0; i < 3; i++) {
 		if (!g_csAsk.line[i][0]) continue;
-		n = cp_wrap(g_csAsk.line[i], g_csW - 130, wrapped, wbuf, n, 5);
+		n = cp_wrap_font(g_csAsk.line[i], g_csW - 130, CS_BODY, wrapped, wbuf, n, 5);
 	}
 	for (int i = 0; i < n; i++) CS_TEXT(wrapped[i], x0 + 96, y0 + 34 + i * 18, CS_BODY, CS_INK);
 	cs_centre("Click to close", x0, y0 + g_csH - 26, g_csW, CS_SMALL, CS_INK);
