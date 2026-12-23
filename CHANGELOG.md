@@ -28,7 +28,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   click there no longer changes a setting that does nothing.
 - **Another Lords2.exe:** the lobby and a banner warn when a player's `Lords2.exe` is not the same file
   as the host's, which puts the game out of sync.
-- **Town Center:** the peasants are redrawn for every season.
+- **Town Center:** its art is repainted in finer detail for every season, peasants and
+  workers included.
 - **Maps from the map editor:** a long map name no longer runs over the map list's scroll bar.
 - **County map:** no more black squares in the land outside the counties, at the left of the wide map.
 - **Multiplayer logs:** the summary in the host's `session.txt` counts the sync checks again (it said 0

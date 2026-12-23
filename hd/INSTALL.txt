@@ -86,7 +86,8 @@ NEW IN 1.10.2
   gains levels and traits from the battles won (titles only: battles don't change)
 - Multiplayer: the host's F11 mods and the mud in filled moats count for every player (all need 1.10.2);
   a warning when a player's Lords2.exe is not the same file as the host's
-- Town Center: redrawn peasants. Maps: long names fit the list; no black squares outside the counties
+- Town Center: art in finer detail for every season. Maps: long names fit the list; no black squares
+  outside the counties
 
 NEW IN 1.10.1
 - Battles: one click ends the result scroll, the report is on the same taller scroll; filled moats

@@ -66,7 +66,7 @@ game's folder, replacing the old files, and your settings stay.
   gains levels and traits from the battles won. They are titles only: battles don't change.
 - **Multiplayer:** the host's F11 mods and the mud in filled moats now count for every player; a warning
   when a player's `Lords2.exe` differs. Every player needs 1.10.2, or everyone plays the original rules.
-- **Town Center:** redrawn peasants. **Maps:** long names fit the list; no black squares outside the counties.
+- **Town Center:** art in finer detail for every season. **Maps:** long names fit the list; no black squares outside the counties.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
