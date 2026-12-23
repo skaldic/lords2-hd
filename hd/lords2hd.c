@@ -13568,7 +13568,8 @@ static BYTE g_alArmyAt[151];      // each army's county when it was last found n
 static BYTE g_repCty[151];        // (army reports) the county of yours each other lord's army stands in (0: none) ...
 static int g_repSince[151];       // ... and the season it was first found there
 typedef void (__cdecl *army_info_t)(void);
-static army_info_t o_army_info;   // FUN_0041b19d
+static army_info_t o_army_info;   // FUN_0041b19d (alerts_install in widescreen, or captains: army_info_install)
+static BOOL g_repHooked;            // widescreen: the reports may be drawn there
 static BOOL g_alSeeded;           // the armies' places taken once since the reset (no warnings for what was there then)
 static int g_alYS = -1, g_alFoodYS = -1, g_alFoodWait, g_alMe;
 static RECT g_alLabel;            // the "go there" label on the letter (game coordinates) and the letter it is on
@@ -13998,6 +13999,7 @@ static void __cdecl h_army_info(void)
 	o_army_info();
 	cap_window_draw();   // ([Game] Captains: yours only; the reports below are about the others')
 	int army = *(int *)0x0052afbc, stage;
+	if (!g_repHooked) return;   // (4:3: only the captains asked for this hook)
 	rep_scan();   // (one that came in since the last look)
 	if ((stage = rep_stage(army)) < 0) return;
 	rep_draw(army, stage);
@@ -14169,7 +14171,7 @@ static void alerts_value(int i, char *v, int n)
 	BOOL on = i == M_AL_GOTO ? g_alGoTo : i == M_AL_HIST ? g_alHist : i == M_AL_ENEMY ? g_alEnemy : i == M_AL_REPORT ? g_armyReports : i == M_AL_FOOD ? g_alFood
 		: i == M_AL_TIPFIX ? g_alTipFix : g_alPause;
 	snprintf(v, n, "%s", !on ? "Off" : i == M_AL_GOTO ? "On (G)" : i == M_AL_HIST ? "On (H)" : i == M_AL_FOOD ? "On (1 season left)"
-		: i == M_AL_REPORT ? o_army_info ? "On (right-click it)" : "On (unavailable)"
+		: i == M_AL_REPORT ? g_repHooked ? "On (right-click it)" : "On (unavailable)"
 		: i == M_AL_PAUSE ? "On (single player)" : i == M_AL_TIPFIX && !g_alTipHooked ? "On (unavailable)" : "On");
 }
 static void alerts_change(int i)
@@ -14213,13 +14215,17 @@ static void __cdecl h_enter_county(int army, unsigned county)
 	o_enter_county(army, county);
 }
 static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, void *orig);
+static BOOL army_info_install(void)
+{
+	static const BYTE kInfoPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20 };   // push ebp; mov ebp,esp; sub esp,20h
+	return o_army_info || hook_code((BYTE *)0x0041b19d, kInfoPrologue, sizeof kInfoPrologue, h_army_info, &o_army_info);
+}
 static void alerts_install(void)
 {
 	static const BYTE kTipPrologue[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };    // push ebp; mov ebp,esp; push ebx; push esi; push edi
 	static const BYTE kEnterPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };  // push ebp; mov ebp,esp; sub esp,4
 	g_alTipHooked = o_tip_update || hook_code((BYTE *)0x00476aa7, kTipPrologue, sizeof kTipPrologue, h_tip_update, &o_tip_update);
-	static const BYTE kInfoPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x20 };   // push ebp; mov ebp,esp; sub esp,20h
-	if (!o_army_info) hook_code((BYTE *)0x0041b19d, kInfoPrologue, sizeof kInfoPrologue, h_army_info, &o_army_info);
+	g_repHooked = army_info_install();
 	if (!o_enter_county) hook_code((BYTE *)0x004abb36, kEnterPrologue, sizeof kEnterPrologue, h_enter_county, &o_enter_county);
 }
 

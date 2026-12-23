@@ -431,10 +431,10 @@ static void cs_draw(void)
 }
 
 // The county map, nothing of the game's over it: the time for a question.
-static BOOL cap_map_free(void)
+static BOOL cap_map_free(void)   // (county_map_on is widescreen's; in 4:3 the map is screen 0 not at the overview's zoom)
 {
 	return cap_gate() && *(int *)0x0052af94 == 3 && *(int *)0x0057c8fc == 0 && *(BYTE *)0x004eac50 == 0
-		&& county_map_on() && !g_menuOpen && !*(int *)0x0053e910;   // (0x53e910: the letter on screen)
+		&& (o_redraw_map ? county_map_on() : MAP_ZOOM_NOW() != 2) && !g_menuOpen && !*(int *)0x0053e910;   // (0x53e910: the letter on screen)
 }
 static BOOL cs_still(const cap_ask_t *q)
 {
@@ -585,7 +585,9 @@ static void __cdecl h_side_men(int a, int b, int x, int y, void *font, int mode)
 static void cap_screens_install(void)   // (after rec_install)
 {
 	static const BYTE kSub10[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };
-	if (!g_capOn || o_side_men) return;
+	if (!g_capOn) return;
+	if (!army_info_install()) logf_("captains: none in the army window (unexpected code at 0041b19d)");   // (4:3: not hooked yet)
+	if (o_side_men) return;
 	if (memcmp((const void *)0x004224e7, kSub10, 6) || !hook_code((BYTE *)0x004224e7, kSub10, 6, h_side_men, &o_side_men))
 		logf_("captains: no names on the battle screens (unexpected code at 004224e7)");
 }

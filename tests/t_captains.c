@@ -491,7 +491,7 @@ TEST(captain_farewells_only_for_yours_who_have_won)
 		c.wins = k[i].wins; cap_encode(cap_army(a) + CAP_AT, &c);
 		cap_on_remove(a, k[i].from, "The Lions");
 		CHECK_EQ(g_capAsks, k[i].said);
-		if (g_capAsks) { CHECK_EQ(g_capAsk[0].kind, CAP_ASK_NOTE); CHECK(g_capAsk[0].line[0][0] && g_capAsk[0].line[1][0]); }
+		if (g_capAsks) { CHECK_EQ(g_capAsk[0].kind, CAP_ASK_NOTE); CHECK(g_capAsk[0].line[0][0] && (k[i].from == 0x004ad301 ? strstr(g_capAsk[0].line[0], ", and is gone from your service.") != NULL : g_capAsk[0].line[1][0] != 0)); }
 		t_rec_off();
 	}
 }
@@ -637,6 +637,8 @@ TEST(captain_switched_on_later_hooks_the_game_then)
 	o_sf_battle_end = t_still_end; o_save_read = t_still_load;   // (the two hooked at every start)
 	t_write("lords2hd.ini", "[Game]\r\nCaptains=0\r\n", 22);
 	o_side_men = NULL;                          // (a fresh copy of the game: nothing of it hooked)
+	army_info_t info = o_army_info; BOOL rep = g_repHooked;
+	o_army_info = NULL; g_repHooked = FALSE;    // (4:3: the campaign alerts never hook the army's window)
 	rec_install();
 	CHECK(!g_evOn && !g_capOn);
 	for (int i = 0; i < 9; i++) CHECK(*(BYTE *)t_recSites[i] == 0x55);   // off: the game's code untouched
@@ -648,6 +650,9 @@ TEST(captain_switched_on_later_hooks_the_game_then)
 	g_capSet = TRUE; cap_switch();               // (not hooked a second time)
 	CHECK(g_capOn);
 	CHECK_EQ(*(BYTE *)0x004224e7, 0xE9);        // the names on the battle screens too
+	CHECK_EQ(*(BYTE *)0x0041b19d, 0xE9);        // and the army's window, in 4:3 as well (it showed no captain)
+	CHECK(o_army_info && !g_repHooked);         // without the alerts' army reports, which are widescreen's
+	o_army_info = info; g_repHooked = rep;
 	g_capSet = FALSE; cap_switch();
 	t_rec_off();
 	o_side_men = NULL;
@@ -676,4 +681,23 @@ TEST(captain_note_wraps_in_its_own_font_and_keeps_every_word)
 	}
 	CHECK(t_capFont == CS_BODY);
 	g_cpWidth = was;
+}
+
+/* In 4:3 (Wide=0) nothing marks the map as widescreen's county_map_on wants it: no captain box ever came. */
+TEST(captain_boxes_come_on_the_map_in_4_3_too)
+{
+	t_cap_start();
+	redraw_map_t was = o_redraw_map; BOOL sticky = g_mapSticky, menu = g_menuOpen;
+	int mode = RI(0x0052af94), dlg = RI(0x0057c8fc), zoom = MAP_ZOOM, letter = RI(0x0053e910); BYTE screen = *(BYTE *)0x004eac50;
+	RI(0x0052af94) = 3; RI(0x0057c8fc) = 0; RI(0x0053e910) = 0; *(BYTE *)0x004eac50 = 0; MAP_ZOOM = 0; g_menuOpen = FALSE; g_mapSticky = FALSE;
+	o_redraw_map = NULL;
+	CHECK(cap_map_free());
+	*(BYTE *)0x004eac50 = 39; CHECK(!cap_map_free());    // a painted screen
+	*(BYTE *)0x004eac50 = 0; MAP_ZOOM = 2; CHECK(!cap_map_free());
+	MAP_ZOOM = 0; RI(0x0053e910) = 1; CHECK(!cap_map_free());
+	RI(0x0053e910) = 0; o_redraw_map = (redraw_map_t)1; CHECK(!cap_map_free());   // widescreen: its own test
+	g_mapSticky = TRUE; CHECK(cap_map_free());
+	o_redraw_map = was; g_mapSticky = sticky; g_menuOpen = menu;
+	RI(0x0052af94) = mode; RI(0x0057c8fc) = dlg; MAP_ZOOM = zoom; RI(0x0053e910) = letter; *(BYTE *)0x004eac50 = screen;
+	t_rec_off();
 }
