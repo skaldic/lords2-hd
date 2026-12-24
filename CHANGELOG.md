@@ -13,6 +13,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   doesn't, every castle keeps its usual map and the other mods still count.
 - **No raiding parties** (F11 → Units → Pillaging): computer lords stop sending bands of 50 peasants to destroy
   your fields; armies passing through still trample them. Pillaging Off now stops the bands too.
+- **Neutral defenders** (F11 → Units, off by default): the peasants who defend a neutral county can fight as
+  spearmen instead, so it is harder to take. Computer lords' armies stay as they are.
 - **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches
   the castle's flag, until one side has no men left.
 

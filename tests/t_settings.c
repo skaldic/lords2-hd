@@ -217,6 +217,7 @@ static void t_fix_sites(void)
 		memcpy((void *)kPillageSites[i].at, kPillageSites[i].game, kPillageSites[i].n);
 		*(DWORD *)kDoorInSites[i] = DOOR_IN; *(DWORD *)kDoorOutSites[i] = DOOR_OUT;
 	}
+	memcpy((void *)NEUTRAL_CALL, "\xE8\x32\x47\x00\x00", 5);
 	memcpy((void *)kRaidSite[0].at, kRaidSite[0].game, 5); memcpy((void *)0x00490c2f, "\xC7\x05\x3C\x3F\x55\x00\x01\x00\x00\x00", 10);
 	memcpy((void *)0x00449c5e, "\x50\xE8\xC8\xF7\x01\x00", 6);
 	for (int i = 0; i < 7; i++) *(DWORD *)kReclaimWorkSites[i] = RECLAIM_WORK;
@@ -313,6 +314,7 @@ static int t_panel(int i)
 	case M_JEN_WORK: return g_jenWork;    case M_JEN_MEN: return g_jenMen;      case M_JEN_GARRISON: return g_jenGarrison;
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
+	case M_JEN_NEUTRAL: return g_jenSpear;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
 	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins;
@@ -1119,5 +1121,29 @@ TEST(flag_victory_goes_off_and_on)
 	install_game_fixes(); CHECK(!g_flagOk); CHECK(g_jcOk[JC_PILLAGE]);
 	menu_change(M_FLAG); CHECK_EQ(*(DWORD *)0x00490c35, 1);
 	menu_value(M_FLAG, v, sizeof v, &rs); CHECK(strstr(v, "unavailable") != NULL);
+	t_shipped_settings(); jen_sync();
+}
+
+/* F11 Units: a neutral county's unarmed defenders as spearmen; nobody else's. */
+static int t_nd[4]; static int __cdecl t_nd_raise(int r, int c, int a, int b) { t_nd[0] = r; t_nd[1] = c; t_nd[2] = a; t_nd[3] = b; return 7; }
+TEST(neutral_defenders_as_spearmen)
+{
+	int *k = (int *)0x0053f6a0, *l = k + 0x80 / 4 * 2; void *was = (void *)gp_raise;
+	*(int *)0x00553030 = 0;
+	t_shipped_settings(); jen_sync();
+	CHECK(!g_jenSpear); CHECK_EQ(NEUTRAL_CALL + 5 + *(DWORD *)(NEUTRAL_CALL + 1), (DWORD)h_raise_defence);
+	gp_raise = t_nd_raise;
+	memset(k, 0, 0x300); k[0] = 120; k[16] = 40; k[20] = 80; k[28] = 240; *(int *)0x0057c04c = 500;
+	CHECK_EQ(h_raise_defence(0, 5, 0, 3), 7); CHECK_EQ(k[0], 120); CHECK_EQ(k[16], 40);         // off: the game's own
+	CHECK(t_nd[0] == 0 && t_nd[1] == 5 && t_nd[2] == 0 && t_nd[3] == 3);
+	menu_change(M_JEN_NEUTRAL); CHECK_EQ(g_liveSpear, 1);
+	h_raise_defence(0, 5, 0, 0);
+	CHECK_EQ(k[0], 0); CHECK_EQ(k[16], 160); CHECK_EQ(k[20], 80); CHECK_EQ(k[28], 240); CHECK_EQ(*(int *)0x0057c04c, 620);
+	l[0] = 90; l[16] = 10; h_raise_defence(2, 6, 0, 0); CHECK_EQ(l[0], 90); CHECK_EQ(l[16], 10); // a lord's county: not
+	*(int *)0x00553030 = 1; jen_sync(); CHECK_EQ(g_liveSpear, 0);                                // multiplayer: only as the host says
+	*(int *)0x00553030 = 0; g_jenMods = FALSE; jen_sync(); CHECK_EQ(g_liveSpear, 0);
+	g_jenMods = TRUE; jen_sync(); CHECK_EQ(g_liveSpear, 1);
+	menu_reset_jen(); jen_sync(); CHECK_EQ(g_liveSpear, 0);
+	memset(k, 0, 0x300); *(void **)&gp_raise = was;
 	t_shipped_settings(); jen_sync();
 }

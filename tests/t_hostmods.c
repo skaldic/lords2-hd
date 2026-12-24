@@ -24,10 +24,10 @@ TEST(host_mods_are_everyones_in_multiplayer)
 	g_jenResMul = 3; g_jenUncap = 1; g_jenPlague = 1; g_unitSet[1][US_RANGE] = 20; g_unitSet[1][UC_SELL] = 30; g_jenDoorIn = 10000; g_jenArmy = 2000;
 	*live = 77;                                                // left by an earlier game on this PC
 	jen_sync(); CHECK_EQ(g_liveResMul, 3);
-	t_hm.resMul = 10; t_hm.uncap = 1; t_hm.plague = 2; t_hm.work = 400; t_hm.men = 800; t_hm.fieldOff = t_hm.pillageOff = 1;
+	t_hm.spear = 1; t_hm.resMul = 10; t_hm.uncap = 1; t_hm.plague = 2; t_hm.work = 400; t_hm.men = 800; t_hm.fieldOff = t_hm.pillageOff = 1;
 	t_hm.unit[1][US_RSTR] = 150; t_hm.unit[1][UC_SELL] = 8; t_hm.unit[1][UC_BUY] = 40;
 	MP_SESSION = 1; mp_cfg_changed();
-	CHECK_EQ(g_liveResMul, 10); CHECK_EQ(g_liveUncap, 1); CHECK_EQ(*(BYTE *)0x00448f83, 0x90);
+	CHECK_EQ(g_liveSpear, 1); CHECK_EQ(g_liveResMul, 10); CHECK_EQ(g_liveUncap, 1); CHECK_EQ(*(BYTE *)0x00448f83, 0x90);
 	CHECK_EQ(*(DWORD *)0x0044c187, 400); CHECK_EQ(*(DWORD *)0x0044c15a, 800);
 	CHECK_EQ(*(BYTE *)0x00449c79, 0xE9); CHECK_EQ(*(BYTE *)0x00466814, 0xE9);
 	CHECK(unit_holds(1, US_RSTR, 150)); CHECK(unit_holds(1, US_RANGE, 15));   // the host's, and not this player's own 20

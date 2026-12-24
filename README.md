@@ -538,6 +538,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Units | Pillaging | On (original), No raiding parties, Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
+| Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
@@ -650,7 +651,8 @@ Jen's consent; with the switch Off the game is as without them. Its switches wor
 wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy county destroy its
 fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
 stops those bands too, and computer lords raising the people of a threatened county that has no castle,
-as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
+as in Jen's. Neutral defenders: Spearmen gives the unarmed defenders of an attacked neutral county spears,
+so it is harder to take; lords' armies don't change. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
 by the original sizes. In a multiplayer game the host decides: all of the host's mods on these
