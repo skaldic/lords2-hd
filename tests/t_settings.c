@@ -217,6 +217,8 @@ static void t_fix_sites(void)
 		memcpy((void *)kPillageSites[i].at, kPillageSites[i].game, kPillageSites[i].n);
 		*(DWORD *)kDoorInSites[i] = DOOR_IN; *(DWORD *)kDoorOutSites[i] = DOOR_OUT;
 	}
+	memcpy((void *)NEUTRAL_CALL, "\xE8\x32\x47\x00\x00", 5);
+	memcpy((void *)kRaidSite[0].at, kRaidSite[0].game, 5); memcpy((void *)0x00490c2f, "\xC7\x05\x3C\x3F\x55\x00\x01\x00\x00\x00", 10);
 	memcpy((void *)0x00449c5e, "\x50\xE8\xC8\xF7\x01\x00", 6);
 	for (int i = 0; i < 7; i++) *(DWORD *)kReclaimWorkSites[i] = RECLAIM_WORK;
 	for (int i = 0; i < 10; i++) *(DWORD *)kReclaimMenSites[i] = RECLAIM_MEN;
@@ -312,9 +314,10 @@ static int t_panel(int i)
 	case M_JEN_WORK: return g_jenWork;    case M_JEN_MEN: return g_jenMen;      case M_JEN_GARRISON: return g_jenGarrison;
 	case M_JEN_SPEED: return g_jenSpeed;  case M_JEN_PLAGUE: return g_jenPlague;  case M_JEN_POP: return g_jenPop;
 	case M_JEN_UNCAP: return g_jenUncap;  case M_JEN_RESMUL: return g_jenResMul; case M_JEN_ARMY: return g_jenArmy;
+	case M_JEN_NEUTRAL: return g_jenSpear;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
-	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel];
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins;
 	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}
@@ -341,7 +344,7 @@ TEST(f10_changes_are_saved_and_read_back)
 	for (int i = 0; i < M_COUNT; i++) {
 		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
 		if (i == M_CREST_PICK || i == M_CREST_DIR) continue;   // (a file's name, and a folder to open: t_crest.c)
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST || i == M_JEN_PILLAGE ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
 			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
@@ -708,7 +711,12 @@ TEST(jen_castle_mods_go_in_and_out)
 	menu_change(M_JEN_FIELDS);                  // weather: both jne now jmp to where they went
 	CHECK_EQ(*(BYTE *)0x00449c79, 0xE9); CHECK_EQ(0x00449c79 + 5 + *(DWORD *)0x00449c7a, 0x00449cc7);
 	CHECK_EQ(*(BYTE *)0x00449cd9, 0xE9); CHECK_EQ(0x00449cd9 + 5 + *(DWORD *)0x00449cda, 0x00449d27);
-	menu_change(M_JEN_PILLAGE);                 // pillaging: to the function's end; the AI's call nopped
+	menu_change(M_JEN_PILLAGE);                 // no raiding parties: only their call nopped, armies still destroy fields
+	CHECK_EQ(*(DWORD *)0x0049a865, 0x90909090); CHECK_EQ(*(BYTE *)0x0049a869, 0x90);
+	CHECK_EQ(*(BYTE *)0x00466814, 0x0F); CHECK_EQ(*(BYTE *)0x0049f95f, 0xE8);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "Pillaging", 0, g_iniPath), 2);
+	menu_change(M_JEN_PILLAGE);                 // off: to the function's end; the AI's call nopped, and no parties
+	CHECK_EQ(*(DWORD *)0x0049a865, 0x90909090);
 	CHECK_EQ(*(BYTE *)0x00466814, 0xE9); CHECK_EQ(0x00466814 + 5 + *(DWORD *)0x00466815, 0x0046688e);
 	CHECK_EQ(*(DWORD *)0x0049f95f, 0x90909090); CHECK_EQ(*(BYTE *)0x0049f963, 0x90);
 	menu_change(M_JEN_DOOR_IN);                 // 5000 -> 10000
@@ -1004,7 +1012,7 @@ TEST(jen_castle_design)
 	CHECK_EQ(castle_design_read((const void *)0x00401234, "stnfield.pl8", buf, CD_REC), -1);   // another caller
 	CHECK_EQ(castle_design_read((const void *)0x0047c5e9, "stnfield.pl8", buf, 1000), -1);     // another read
 	*(int *)0x0057a0f0 = 1; CHECK_EQ(t_first(buf), -1); CHECK_EQ(g_cdLastKind, -1); *(int *)0x0057a0f0 = 0;   // a skirmish siege
-	*(int *)0x00553030 = 1; CHECK_EQ(t_first(buf), -1); *(int *)0x00553030 = 0;                                 // multiplayer
+	*(int *)0x00553030 = 1; CHECK_EQ(t_first(buf), -1); *(int *)0x00553030 = 0;                                 // multiplayer, no host's values: t_hostmods.c has them
 	menu_change(M_JEN); CHECK_EQ(t_first(buf), -1); menu_change(M_JEN);                                         // Jen's mods off
 	t_read_back(M_JEN_DESIGN + 4); CHECK_EQ(g_jenDesign[4], 3);   // the ini's name read at start-up
 	*(int *)0x00553528 = 3; CHECK_EQ(t_first(buf), -1); t_second(buf);   // the other kinds keep their own
@@ -1091,4 +1099,51 @@ TEST(f10_restart_marks)
 	g_bfOk[BF_ENGAGE] = FALSE;                  // its hooks never went in: switching it on needs a restart
 	menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_BF_ENGAGE); menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(!rs);   // off: nothing to wait for
+}
+
+/* F9 Castles: a siege goes on after the flag is reached. Single player only. */
+TEST(flag_victory_goes_off_and_on)
+{
+	char v[96]; BOOL rs;
+	*(int *)0x00553030 = 0;
+	t_shipped_settings(); jen_sync();
+	CHECK(g_flagWins); CHECK_EQ(*(DWORD *)0x00490c35, 1);
+	menu_change(M_FLAG);
+	CHECK_EQ(*(DWORD *)0x00490c35, 0); CHECK_EQ(*(DWORD *)0x00490c31, 0x00553f3c);
+	CHECK_EQ(GetPrivateProfileIntA("Game", "FlagVictory", 1, g_iniPath), 0);
+	menu_value(M_FLAG, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(!rs);
+	g_jenMods = FALSE; jen_sync(); CHECK_EQ(*(DWORD *)0x00490c35, 0); g_jenMods = TRUE;   // (not one of Jen's)
+	*(int *)0x00553030 = 1; jen_sync(); CHECK_EQ(*(DWORD *)0x00490c35, 1);                // multiplayer: the game's own
+	menu_value(M_FLAG, v, sizeof v, &rs); CHECK(!strcmp(v, "On (original)"));
+	*(int *)0x00553030 = 0; jen_sync(); CHECK_EQ(*(DWORD *)0x00490c35, 0);
+	menu_change(M_FLAG); CHECK_EQ(*(DWORD *)0x00490c35, 1);
+	t_shipped_settings(); *(BYTE *)0x00490c30 = 0x06;                                     // not the game's code: left alone
+	install_game_fixes(); CHECK(!g_flagOk); CHECK(g_jcOk[JC_PILLAGE]);
+	menu_change(M_FLAG); CHECK_EQ(*(DWORD *)0x00490c35, 1);
+	menu_value(M_FLAG, v, sizeof v, &rs); CHECK(strstr(v, "unavailable") != NULL);
+	t_shipped_settings(); jen_sync();
+}
+
+/* F11 Units: a neutral county's unarmed defenders as spearmen; nobody else's. */
+static int t_nd[4]; static int __cdecl t_nd_raise(int r, int c, int a, int b) { t_nd[0] = r; t_nd[1] = c; t_nd[2] = a; t_nd[3] = b; return 7; }
+TEST(neutral_defenders_as_spearmen)
+{
+	int *k = (int *)0x0053f6a0, *l = k + 0x80 / 4 * 2; void *was = (void *)gp_raise;
+	*(int *)0x00553030 = 0;
+	t_shipped_settings(); jen_sync();
+	CHECK(!g_jenSpear); CHECK_EQ(NEUTRAL_CALL + 5 + *(DWORD *)(NEUTRAL_CALL + 1), (DWORD)h_raise_defence);
+	gp_raise = t_nd_raise;
+	memset(k, 0, 0x300); k[0] = 120; k[16] = 40; k[20] = 80; k[28] = 240; *(int *)0x0057c04c = 500;
+	CHECK_EQ(h_raise_defence(0, 5, 0, 3), 7); CHECK_EQ(k[0], 120); CHECK_EQ(k[16], 40);         // off: the game's own
+	CHECK(t_nd[0] == 0 && t_nd[1] == 5 && t_nd[2] == 0 && t_nd[3] == 3);
+	menu_change(M_JEN_NEUTRAL); CHECK_EQ(g_liveSpear, 1);
+	h_raise_defence(0, 5, 0, 0);
+	CHECK_EQ(k[0], 0); CHECK_EQ(k[16], 160); CHECK_EQ(k[20], 80); CHECK_EQ(k[28], 240); CHECK_EQ(*(int *)0x0057c04c, 620);
+	l[0] = 90; l[16] = 10; h_raise_defence(2, 6, 0, 0); CHECK_EQ(l[0], 90); CHECK_EQ(l[16], 10); // a lord's county: not
+	*(int *)0x00553030 = 1; jen_sync(); CHECK_EQ(g_liveSpear, 0);                                // multiplayer: only as the host says
+	*(int *)0x00553030 = 0; g_jenMods = FALSE; jen_sync(); CHECK_EQ(g_liveSpear, 0);
+	g_jenMods = TRUE; jen_sync(); CHECK_EQ(g_liveSpear, 1);
+	menu_reset_jen(); jen_sync(); CHECK_EQ(g_liveSpear, 0);
+	memset(k, 0, 0x300); *(void **)&gp_raise = was;
+	t_shipped_settings(); jen_sync();
 }

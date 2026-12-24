@@ -105,6 +105,7 @@ static void t_reset(void)
 #include "t_groupspeed.c"
 #include "t_catstop.c"     /* (after t_groupspeed.c: its stand-in mover) */
 #include "t_enginewait.c"
+#include "t_catapults.c"
 #include "t_moatmud.c"
 #include "t_controls.c"
 #include "t_armybar.c"

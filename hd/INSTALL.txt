@@ -133,7 +133,7 @@ NEW IN 1.9.0
   renderer is planned for the next release)
 - Enemy sieges need (F9, Battles): a computer lord besieges a castle only with 2x or 3x its garrison
   (default: Any army, the original)
-- Garrison sizes (F9, Castles; single player): each kind of castle holds its own number of men, 100 to
+- Garrison sizes (F9, Castles; multiplayer: the host's): each kind of castle holds its own number of men, 100 to
   2000, and computer lords plan for the same sizes (default: Original)
 - Soldiers in big battles (F9, Battle screen; off by default, a prototype): more soldiers on the field
   in large battles, each standing for fewer men (MoreFigures)
@@ -185,7 +185,7 @@ NEW IN 1.7.0
 - Jen With a B's Mods (from Lords II Mod Manager by Jen With a B, built into the patch): F11 or Mods
   on the menu bar. Fixes: the food ration exploit, multiplayer messages that closed by themselves,
   Esc twice in 4:3. Mods (all at the original game's values until you change them): fields wrecked
-  by weather, pillaging, castle doors, field reclaim, castle garrisons, the map a siege is fought on,
+  by weather, pillaging and raiding parties, neutral defenders, castle doors, field reclaim, castle garrisons, the map a siege is fought on,
   uncapped game speed, the Black Death, a population target, resources, army size and scaled army
   icons, each unit's stats and costs ([Units]). Switch: JenMods (F10, Quality of life)
 - Multiplayer: internet games on the mod's lobby server; the host decides the campaign fixes

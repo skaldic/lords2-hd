@@ -5,7 +5,7 @@ modern widescreen monitor, shows the game's art and videos at double detail, and
 play. You need your own copy of the game; the patch changes none of its files.
 
 Current version: **1.10.2** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.0](https://github.com/skaldic/lords2-hd/releases/download/v1.10.0/lords2hd-1.10.0.mp4) ·
+[Watch what's new in 1.10.2](https://github.com/skaldic/lords2-hd/releases/download/v1.10.2/lords2hd-1.10.2.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -236,6 +236,7 @@ about a minute when it's the stronger army.
 In sieges too, its soldiers step out of your burning oil and don't walk back in while it burns (they used
 to stand in it until they died).
 Legendary plays like Hard, and also:
+- in sieges, its catapults stop as soon as the wall is in range, instead of walking up under your archers;
 - when it attacks, its knights ride for your archers and its pikemen for your knights, no more than two
   groups on one of yours;
 - shot at from afar, it keeps closing in instead of charging at once;
@@ -518,6 +519,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
 | Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
 | Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
+| Castles | Flag ends the siege | On (original), Off (a siege goes on until one side has no men left; single player) | On | `FlagVictory` |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
@@ -534,9 +536,10 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Buildings | Norman keep | Original, Leeds Castle, Expanded Keep | Original | `KeepDesign` |
 | Buildings | Stone castle | Original, Curtain Wall, The Ell, Portchester | Original | `StoneCastleDesign` |
 | Buildings | Royal castle | Original, Chambers, Island Castle, Goodrich | Original | `RoyalCastleDesign` |
-| Units | Pillaging | On (original), Off | On | `Pillaging` |
+| Units | Pillaging | On (original), No raiding parties, Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
+| Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
@@ -648,14 +651,16 @@ does below the list, and Reset all to default puts every line back as the patch 
 It holds the fixes and mods from Jen With a B's Lords II Mod Manager, rewritten for this patch with
 Jen's consent; with the switch Off the game is as without them. Its switches work at once. Weather
 wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy county destroy its
-fields; Off also stops computer lords raising the people of a threatened county that has no castle,
-as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
+fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
+stops those bands too, and computer lords raising the people of a threatened county that has no castle,
+as in Jen's. Neutral defenders: Spearmen gives the unarmed defenders of an attacked neutral county spears,
+so it is harder to take; lords' armies don't change. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
-by the original sizes. In a multiplayer game the host decides: the host's weather, pillaging, field reclaim,
-Black Death, uncapped resources, resource multiplier, unit stats and unit costs are everyone's, fixed when the
-game starts, if every player has the same version of the patch. Game speed, population average, army size and
-icons and the Buildings tab work in single player games only. In `lords2hd.ini` the door and reclaim numbers can be anything
+by the original sizes. In a multiplayer game the host decides: all of the host's mods on these
+tabs, and the garrison sizes of F9 → Castles, are everyone's, fixed when the game starts, if every player has the
+same version of the patch. With Uncapped game speed on at the host's, each player may set their own speed past 10; the
+game keeps to the slowest player. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
 
 Uncapped game speed lets the game speed go past 10 (set back to 10 when turned off); every speed past 10 is the same, as fast as the PC runs the game. The Black Death can be milder
@@ -674,8 +679,9 @@ in `lords2hd.ini` (a missing key is the original), where any value in the range 
 The five castle kinds on the Buildings tab (Jen's Castle Design): a siege on each kind of castle can be fought on one of the game's own
 skirmish castles instead of its usual map, from the next siege. Each kind offers the ones Jen picked as
 fitting it; only the map changes, the castle's garrison and doors stay its kind's. The maps come from the
-game's STNFIEL2.PL8 (it is off if the file is missing). Single player campaign games only, like the
-other mods.
+game's STNFIEL2.PL8 (it is off if the file is missing). Campaign games only, not skirmishes. In multiplayer the
+host's choice counts when every player has that file as the GOG and Steam versions ship it; otherwise every
+castle keeps its usual map.
 
 ![The Performance tab and the FPS counter](https://github.com/skaldic/lords2-hd/releases/latest/download/performance.jpg)
 
