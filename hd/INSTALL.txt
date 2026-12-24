@@ -82,13 +82,15 @@ storms a bridge you hold together), Legendary (Hard plus picked targets, regroup
 for both sides). See the README on GitHub for the full rules.
 
 NEW IN 1.10.3
-- Experimental (F10, Experimental; off by default): 2.5D battlefield with Tilted view shows battles and sieges
-  from a camera tilted back over the field (needs Renderer=gpu). Work in progress
+- Experimental (F10, Experimental; off by default): 2.5D battlefield with Tilted view shows field battles
+  from a camera tilted back over the field (needs Renderer=gpu); sieges stay as they were. Work in progress
 - Multiplayer: all of the F11 mods and your own garrison sizes follow the host (every player needs 1.10.3)
 - F11, Units: Pillaging has No raiding parties; Neutral defenders can fight as spearmen
 - F9, Castles (single player): Flag ends the siege: Off = a siege goes on after the flag is taken
 - Enemy catapults on Legendary shoot from their full range instead of walking up to the wall
 - Mercenaries can't be hired again after their army joins another
+- Field battles (single player): soldiers jitter less among rocks and after quick orders, and groups cross
+  bridges in better order; the bridge is repainted
 
 NEW IN 1.10.2
 - Your own coat of arms: put a PNG picture in the crests folder, then F10, Coats of arms. It shows on your
@@ -137,7 +139,7 @@ NEW IN 1.10.0
 
 NEW IN 1.9.0
 - Experimental (F10, Experimental; all off by default; work in progress, field battles only, from the
-  next battle): 2.5D battlefield (the ground shaped by the map and lit by the sun; needs BattleZoom)
+  next battle): 2.5D battlefield (the ground shaped by the map; needs BattleZoom)
   and High ground (single player: shots up at higher ground do less damage, on Legendary shots down
   do more and the computer holds hills).
   Known issue: the battlefield judders a little while it scrolls (the game's own drawing; a new
