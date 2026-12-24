@@ -18878,7 +18878,7 @@ static void menu_scroll_draw(void)
 	const char *d0 = "", *d1 = "", *d2 = "";
 	char num[80];
 	if (g_menuTab == TAB_PROFILES) {
-		d0 = g_menuSel == 0 ? "The 1996 rules: every rule and battle change off" : g_menuSel == 1 ? "What the patch installs with"
+		d0 = g_menuSel == 0 ? "As in 1996: all these rules and battle settings off" : g_menuSel == 1 ? "What the patch installs with"
 			: "One of your own: a file in the profiles folder to share";
 		d1 = "Rules and battles only: display and keys stay as they are";
 		d2 = g_mt.mode == MT_NAME ? "Type a name: Enter keeps it, Esc leaves it" : g_profMsg;

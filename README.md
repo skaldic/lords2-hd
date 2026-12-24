@@ -471,8 +471,9 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 
 A profile keeps a whole set of rules under a name, to switch between them in one click (F10, **Profiles**).
 
-- **Original game** and **Recommended** are always there: the rules of 1996 with every rule and battle change off,
-  and what the patch installs with.
+- **Original game** and **Recommended** are always there: all of these rules and battle settings off, as in 1996, and what the
+  patch installs with. The bug fixes that only `lords2hd.ini` switches (wheat, stuck armies and the others under
+  Game fixes) are in no profile and stay as you have them.
 - **Save as new** saves what is set now and lets you name it. **Load**, **Save over it**, **Rename** and **Delete**
   work on the chosen one (Enter loads, F2 renames, Del deletes).
 - A profile holds Game rules, Unit stats, Castles, and the Battles settings that change how battles play: enemy
