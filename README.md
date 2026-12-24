@@ -583,7 +583,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 <summary><b>More about some settings</b></summary>
 
 The Experimental tab holds work in progress; the battle ones work from the next battle, in field battles only (sieges later). The 2.5D
-battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
+battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
+shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
 (the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
 neglected fields (on Medium the whole county darker and greyer too); struggling ones have dusty, weedy fields, and happy ones richer

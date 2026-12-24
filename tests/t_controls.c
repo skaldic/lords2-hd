@@ -1421,6 +1421,38 @@ TEST(controls_modern_marks_in_the_hd_layer)
 	t_bc_end();
 }
 
+/* Two rings that cross: cleared, every pixel is what it was before them (they were put back first drawn first, and a trace of the first one stayed). */
+TEST(bc_rings_that_cross_leave_no_trace)
+{
+	enum { X0 = 150, X1 = 260, Y0 = 80, Y1 = 130 };
+	static BYTE fb[640 * 480]; static PALETTEENTRY pe[256];
+	static DWORD was[Y1 - Y0][X1 - X0][4];
+	DWORD *l0 = g_sprLayer, *lay = calloc((size_t)4 * MAX_W * GAME_H, sizeof(DWORD)); BYTE *s0 = g_sprShadow, *v0 = g_sprValid, *ms = calloc(MAX_W * GAME_H, 1), *mv = calloc(MAX_W * GAME_H, 1);
+	REQUIRE(lay && ms && mv);
+	g_sprLayer = lay; g_sprShadow = ms; g_sprValid = mv;
+	memset(fb, 7, sizeof fb); memset(pe, 0, sizeof pe); pe[7].peGreen = 90;
+	DWORD *q[4]; BYTE *sh, *va; int both = 0, bad = 0;
+	for (int y = Y0; y < Y1; y++) for (int x = X0; x < X1; x++) {
+		CHECK(bc_mk_at(FALSE, x, y, q, &sh, &va));
+		for (int b = 0; b < 4; b++) *q[b] = was[y - Y0][x - X0][b] = (DWORD)(x * 977 + y * 131 + b);
+		*sh = 7; *va = 1;
+	}
+	g_bcMkN = 0; g_bcMkBt = FALSE;
+	bc_ring(FALSE, fb, 640, 0, 0, 200, 100, 34, 14, FALSE, 0xf0d050, 0, 24, 478, 480, pe);
+	int first = g_bcMkN;
+	bc_ring(FALSE, fb, 640, 0, 0, 212, 103, 34, 14, FALSE, 0xd04030, 0, 24, 478, 480, pe);
+	for (int i = first; i < g_bcMkN; i++) for (int k = 0; k < first; k++) both += g_bcMkFx[i] == g_bcMkFx[k] && g_bcMkFy[i] == g_bcMkFy[k];
+	CHECK(both > 0);
+	bc_marks_clear();
+	for (int y = Y0; y < Y1; y++) for (int x = X0; x < X1; x++) {
+		bc_mk_at(FALSE, x, y, q, &sh, &va);
+		for (int b = 0; b < 4; b++) bad += *q[b] != was[y - Y0][x - X0][b];
+	}
+	CHECK_EQ(bad, 0);
+	g_sprLayer = l0; g_sprShadow = s0; g_sprValid = v0;
+	free(lay); free(ms); free(mv);
+}
+
 TEST(controls_modern_right_drag_lines_the_groups_up)
 {
 	t_bc_battle(TRUE);
