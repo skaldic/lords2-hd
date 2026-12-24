@@ -4,7 +4,7 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.2** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+Current version: **1.10.3** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
 [Watch what's new in 1.10.2](https://github.com/skaldic/lords2-hd/releases/download/v1.10.2/lords2hd-1.10.2.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
@@ -32,7 +32,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.2-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.3-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,7 +46,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.2.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.3.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -58,15 +58,16 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.2
+## New in 1.10.3
 
-- **Your own coat of arms** on your lord's shields and banner: put a PNG in the `crests` folder and pick it in
-  F10 → Coats of arms. In multiplayer the players see each other's ([how](#your-own-coat-of-arms)).
-- **Army captains** (F10 → Experimental, off by default; single player): each army has a named captain who
-  gains levels and traits from the battles won. They are titles only: battles don't change.
-- **Multiplayer:** the host's F11 mods and the mud in filled moats now count for every player; a warning
-  when a player's `Lords2.exe` differs. Every player needs 1.10.2, or everyone plays the original rules.
-- **Town Center:** art in finer detail for every season. **Maps:** long names fit the list; no black squares outside the counties.
+- **Experimental: a tilted battlefield** (F10 → Experimental → 2.5D battlefield and Tilted view; off by default):
+  battles and sieges seen from a camera tilted back over the field. Work in progress.
+- **Multiplayer:** all of the F11 mods and your own garrison sizes now follow the host. Every player needs 1.10.3,
+  or everyone plays the original rules.
+- **New choices:** no raiding parties and neutral defenders as spearmen (F11 → Units), and sieges that go on after
+  the flag is taken (F9 → Castles).
+- **Enemy catapults** on Legendary shoot from their full range instead of walking up to the wall.
+- **Fixed:** a band of mercenaries could be hired again after its army joined another.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -284,9 +285,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
-- **1.10.1 and 1.10.2 players can play together**, but then everyone plays the original rules with
-  Classic battle controls and no mods, and only the 1.10.2 players see coats of arms. For the fixes,
-  Modern and mods, every player needs 1.10.2.
+- **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - **1.10.0 and 1.10.1 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.1.
 - **1.9.0 and 1.10.0 players can play together**, but then everyone plays the original rules with
@@ -558,6 +558,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
+| Experimental | Tilted view | Off, On | Off | `Battle25DTilt` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
@@ -582,9 +583,10 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 <details>
 <summary><b>More about some settings</b></summary>
 
-The Experimental tab holds work in progress; the battle ones work from the next battle, in field battles only (sieges later). The 2.5D
+The Experimental tab holds work in progress; the battle ones work from the next battle. The 2.5D
 battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
-shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
+shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. Tilted view, with it, shows the battlefield
+and its castle from a camera tilted back over the field; it needs drawing on the graphics card. High ground (field battles, single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
 (the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
 neglected fields (on Medium the whole county darker and greyer too); struggling ones have dusty, weedy fields, and happy ones richer

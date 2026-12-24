@@ -304,7 +304,7 @@ static int t_panel(int i)
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
-	case M_DBG_25D: return g_b25dSet;     case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks; case M_CREST: return g_crests;
+	case M_DBG_25D: return g_b25dSet;     case M_DBG_TILT: return g_tiltSet;   case M_DBG_HG: return g_hgSet;   case M_CLOOKS: return g_countyLooks; case M_CREST: return g_crests;
 	case M_AL_GOTO: return g_alGoTo;     case M_AL_HIST: return g_alHist;     case M_AL_ENEMY: return g_alEnemy;     case M_AL_REPORT: return g_armyReports;
 	case M_AL_FOOD: return g_alFood;     case M_AL_TIPFIX: return g_alTipFix; case M_AL_PAUSE: return g_alPause;
 	case M_CO_VIEW: return g_coView;      case M_CO_HOVER: return g_coHover;    case M_CO_KEYS: return g_coKeys;

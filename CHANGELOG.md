@@ -5,6 +5,9 @@ every release, with its installer and notes, is on the [releases page](https://g
 
 ## New in 1.10.3
 
+- **Experimental: a tilted battlefield** (F10 → Experimental, off by default; from the next battle): with 2.5D battlefield
+  and Tilted view on, field battles and sieges are seen from a camera tilted back over the field. It needs drawing on
+  the graphics card and Battle zoom-out. Work in progress. The sunlight and shadows the 2.5D battlefield had since 1.9.0 are out.
 - **All of the F11 mods in multiplayer, the host decides:** game speed, population average, army size, army
   icons, castle doors, castle garrisons and castle designs now count for every player too, as do your own
   garrison sizes (F9 → Castles). They are fixed when the game starts. Every player needs 1.10.3; otherwise
