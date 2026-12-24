@@ -61,7 +61,7 @@ game's folder, replacing the old files, and your settings stay.
 ## New in 1.10.3
 
 - **Experimental: a tilted battlefield** (F10 → Experimental → 2.5D battlefield and Tilted view; off by default):
-  battles and sieges seen from a camera tilted back over the field. Work in progress.
+  field battles seen from a camera tilted back over the field; sieges stay as they are. Work in progress.
 - **Multiplayer:** all of the F11 mods and your own garrison sizes now follow the host. Every player needs 1.10.3,
   or everyone plays the original rules.
 - **New choices:** no raiding parties and neutral defenders as spearmen (F11 → Units), and sieges that go on after
@@ -585,8 +585,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 
 The Experimental tab holds work in progress; the battle ones work from the next battle, but after a game started
 with the 2.5D battlefield off, turning it on needs a restart (the rows say so). The 2.5D battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
-shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. Tilted view, with it, shows the battlefield
-and its castle from a camera tilted back over the field; it needs drawing on the graphics card. High ground (field battles, single player): arrows and bolts shot up at higher ground do less
+shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. Tilted view, with it, shows field battles
+from a camera tilted back over the field (sieges stay as they are); it needs drawing on the graphics card. High ground (field battles, single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
 (the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
 neglected fields (on Medium the whole county darker and greyer too); struggling ones have dusty, weedy fields, and happy ones richer

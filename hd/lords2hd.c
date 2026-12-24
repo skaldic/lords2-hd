@@ -9434,13 +9434,23 @@ static void bl_build(int season)
 done:
 	free(col); free(wat); free(lum); free(hgt); free(dst); free(tmp); free(lit); free(ext); free(wd); free(rk); free(fn); free(msk); free(brg); free(mot); free(flat);
 }
+// The 2.5D switches as they count for this battle. Field battles only: a castle is painted straight from above, so the
+// tilt squashed it (its round towers were ovals), and it has the game's own heights.
+static int g_b25dSiege = -1;   // whether the battle they were taken for is a siege
+static void b25d_take(void)
+{
+	g_b25dSiege = IN_SIEGE;
+	g_battleLight = g_b25dSet && !b25d_waits() && !IN_SIEGE;
+	g_tilt = g_battleLight && g_tiltSet && tl_ready();
+	g_highGround = g_hgHooked && g_battleLight && g_hgSet;
+}
 // On the game thread, each battlefield draw: a new field (or season) gets its map.
 static void bl_check(void)
 {
-	if (IN_SIEGE) {   // only the tilted view has ground for a siege: no sun, and no high ground rule (the castles have the game's own)
-		g_highGround = g_hgValid = FALSE;
-		if (!g_tilt) { g_battleLight = FALSE; return; }
-	}
+	// (a battle opens paused, and battle_reset only comes with its first step: a siege after a field battle, or the
+	// other way round, is told apart here, for its first pictures)
+	if (g_b25dSiege != IN_SIEGE) b25d_take();
+	if (IN_SIEGE) { g_highGround = g_hgValid = FALSE; return; }
 	if (!g_battleLight || !battle_zoom_on()) return;
 	const BYTE *cells = (const BYTE *)0x005440e0;
 	int season = g_blSeason >= 1 && g_blSeason <= 4 ? g_blSeason : *(const int *)0x0057c934;
@@ -28110,7 +28120,7 @@ static void battle_reset(void)
 	memset(g_ewBestAt, 0, sizeof g_ewBestAt); memset(g_ewGiven, 0, sizeof g_ewGiven);
 	g_aiListed = FALSE; g_aiStatsDone = FALSE;
 	// F10, Experimental: the 2.5D ground, its tilt and high ground switched between battles only
-	g_battleLight = g_b25dSet && !b25d_waits() && (!IN_SIEGE || g_tiltSet); g_tilt = g_battleLight && g_tiltSet && tl_ready(); g_highGround = g_hgHooked && g_battleLight && g_hgSet && !IN_SIEGE;   // (a siege: bl_check)
+	b25d_take();
 	g_csNew = TRUE;
 	g_scDraw = g_scCan && (g_scKey > 0 || g_b25dSet);
 	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);

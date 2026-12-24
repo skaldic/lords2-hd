@@ -528,3 +528,22 @@ TEST(scene_marks_drawn_over_themselves_stay_one)
 	CHECK_EQ(g_scOv[0].px[g_scOv[0].o[1].at], 256 | 33 | 12 << 16);
 	sc_ov_none(0);
 }
+
+TEST(sieges_are_never_tilted_not_even_paused)
+{
+	BOOL b = g_b25dSet, t = g_tiltSet, h = g_hgSet, hh = g_hgHooked, l = g_battleLight, tl = g_tilt, hg = g_highGround, gp = g_gpuWanted, z = g_battleZoomSet;
+	int was = g_b25dSiege, sg = *(int *)0x0053e8fc;
+	g_b25dSet = g_tiltSet = g_hgSet = g_hgHooked = TRUE; g_gpuWanted = FALSE; g_battleZoomSet = FALSE;   // (no zoom: bl_check builds nothing)
+	*(int *)0x0053e8fc = 0; g_b25dSiege = -1;
+	bl_check();
+	CHECK(g_battleLight); CHECK(g_highGround);
+	g_tilt = TRUE;                               // as with a card
+	*(int *)0x0053e8fc = 1;                      // the next battle is a siege: from its first picture on
+	bl_check();
+	CHECK(!g_battleLight); CHECK(!g_tilt); CHECK(!g_highGround);
+	*(int *)0x0053e8fc = 0;                      // and a field battle after it has its 2.5D again
+	bl_check();
+	CHECK(g_battleLight); CHECK(g_highGround);
+	*(int *)0x0053e8fc = sg; g_b25dSiege = was;
+	g_b25dSet = b; g_tiltSet = t; g_hgSet = h; g_hgHooked = hh; g_battleLight = l; g_tilt = tl; g_highGround = hg; g_gpuWanted = gp; g_battleZoomSet = z;
+}
