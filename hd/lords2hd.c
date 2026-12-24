@@ -7501,7 +7501,7 @@ enum { PB_LOAD, PB_NEW, PB_FOLDER, PB_SAVE, PB_RENAME, PB_DELETE, PROF_BUTTONS }
 #define PROF_ROWS 7                                // lines shown at a time
 static RECT g_profBtn[PROF_BUTTONS];
 static int g_profTop, g_profAsk = -1;              // the first line shown; the button that asks for a second click
-static char g_profMsg[64];                         // what the last button did
+static char g_profMsg[80];                         // what the last button did
 static void menu_prof_quiet(void) { g_profAsk = -1; g_profMsg[0] = 0; }
 static void menu_prof_pick(int k)
 {
@@ -18749,7 +18749,7 @@ static void menu_prof_draw(int px, int py, int right)
 	if (g_profTop > 0) MS_CTEXT("...", right - 30, py - 8, 30, MS_SMALL, MS_INK);   // (more of them above, below)
 	if (g_profTop + PROF_ROWS < n) MS_CTEXT("...", right - 30, py + (PROF_ROWS - 1) * MS_ROW, 30, MS_SMALL, MS_INK);
 	int y = py + PROF_ROWS * MS_ROW + 4, x = px + 14;
-	x = ms_button(&g_profBtn[PB_LOAD], "Load", x, y);
+	x = ms_button(&g_profBtn[PB_LOAD], g_profAsk == PB_LOAD ? "Click again: load it" : "Load", x, y);
 	x = ms_button(&g_profBtn[PB_NEW], "Save as new", x, y);
 	ms_button(&g_profBtn[PB_FOLDER], "Open the folder", x, y);
 	if (prof_mine(g_menuSel)) {

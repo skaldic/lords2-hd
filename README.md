@@ -475,7 +475,8 @@ A profile keeps a whole set of rules under a name, to switch between them in one
   patch installs with. The bug fixes that only `lords2hd.ini` switches (wheat, stuck armies and the others under
   Game fixes) are in no profile and stay as you have them.
 - **Save as new** saves what is set now and lets you name it. **Load**, **Save over it**, **Rename** and **Delete**
-  work on the chosen one (Enter loads, F2 renames, Del deletes).
+  work on the chosen one (Enter loads, F2 renames, Del deletes). Loading asks first when what is set now isn't
+  saved. After a start with the battle fixes off, some of them wait for the next start; the window says so.
 - A profile holds Game rules, Unit stats, Castles, and the Battles settings that change how battles play: enemy
   tactics, sieges, the fixes and the Movement page. Your display, sound, keys, battle controls, battle screen, zoom, alerts and the
   Experimental page stay as they are.

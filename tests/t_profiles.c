@@ -145,6 +145,14 @@ TEST(profiles_page_saves_names_and_deletes)
 	menu_key(VK_F2); t_type("zzz"); menu_key(VK_ESCAPE); CHECK(g_menuOpen); CHECK(prof_exists("My gameh"));   // Esc: as it was
 	menu_key(VK_F2); t_type("con"); menu_key(VK_RETURN); CHECK(prof_exists("My gameh")); CHECK(strstr(g_profMsg, "can't be used") != NULL);
 	menu_change(M_JEN_ARMY); BOOL changed; prof_now(&changed); CHECK(changed);
+	{ // changes no profile has: loading asks first, and anything between asks again
+		int army = g_jenArmy, at = g_menuSel;
+		menu_prof_pick(1); menu_key(VK_RETURN); CHECK_EQ(g_jenArmy, army); CHECK_EQ(g_profAsk, PB_LOAD); CHECK(strstr(g_profMsg, "isn't saved") != NULL);
+		menu_prof_pick(at); menu_prof_pick(1); menu_key(VK_RETURN); CHECK_EQ(g_jenArmy, army);
+		menu_key(VK_RETURN); CHECK_EQ(g_jenArmy, 1500); CHECK(!strncmp(g_profMsg, "Loaded", 6) || strstr(g_profMsg, "restart"));
+		menu_prof_pick(at); menu_key(VK_RETURN); CHECK(strstr(g_profMsg, "isn't saved") == NULL);   // (nothing to lose now: at once)
+		g_jenArmy = army;
+	}
 	menu_prof_do(PB_SAVE); prof_now(&changed); CHECK(changed);   // saving over it: asked first
 	menu_prof_do(PB_SAVE); prof_now(&changed); CHECK(!changed);
 	menu_prof_do(PB_DELETE); CHECK(prof_exists("My gameh"));
@@ -157,6 +165,21 @@ TEST(profiles_page_saves_names_and_deletes)
 	int army = g_jenArmy; CHECK(prof_locked()); menu_prof_pick(0); menu_prof_do(PB_LOAD);
 	CHECK_EQ(g_jenArmy, army); CHECK(g_jenMods); CHECK(strstr(g_profMsg, "host") != NULL);
 	*(int *)0x00553030 = 0;
+	t_window_reset(); g_back = back;
+	t_shipped_settings(); t_prof_clear();
+}
+/* Started with the rules off, their part of the patch isn't in: Recommended says that some of it waits for a restart. */
+TEST(profile_loaded_after_a_start_without_the_rules_says_restart)
+{
+	*(int *)0x00553030 = 0;
+	t_shipped_settings(); t_prof_clear();
+	Surface *back = g_back; g_back = NULL;
+	BOOL ok = g_bfOk[BF_ENGAGE]; g_bfOk[BF_ENGAGE] = TRUE;
+	BOOL ew = g_ewOk; g_ewOk = FALSE;                 // (as install_game_fixes leaves it with EngineWait=0)
+	t_window_reset(); menu_show(TAB_PROFILES);
+	menu_prof_pick(0); menu_prof_do(PB_LOAD); CHECK_EQ(prof_waits(), 0); CHECK(!strcmp(g_profMsg, "Loaded: Original game"));   // off: nothing to wait for
+	menu_prof_pick(1); menu_prof_do(PB_LOAD); CHECK(prof_waits() >= 1); CHECK(!strcmp(g_profMsg, "Recommended loaded; some of it after a restart"));
+	g_bfOk[BF_ENGAGE] = ok; g_ewOk = ew;
 	t_window_reset(); g_back = back;
 	t_shipped_settings(); t_prof_clear();
 }

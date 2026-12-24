@@ -268,6 +268,15 @@ static void menu_prof_open(void)
 	const char *now = prof_now(&changed);
 	menu_prof_find(now ? now : kProfBuiltin[1]);
 }
+// How many of a profile's settings that are on wait for the next start (their part of the patch wasn't put in at this one).
+static int prof_waits(void)
+{
+	static const BYTE kRow[] = { M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI, M_LSIEGE, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE,
+		M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH };
+	int n = 0;
+	for (int k = 0; k < (int)ARRAYSIZE(kRow); k++) { char v[96]; BOOL r; menu_value(kRow[k], v, sizeof v, &r); n += r != 0; }
+	return n;
+}
 static void menu_prof_do(int b)
 {
 	char name[PROF_NAME];
@@ -279,7 +288,12 @@ static void menu_prof_do(int b)
 	switch (b) {
 	case PB_LOAD:
 		if (prof_locked()) { snprintf(g_profMsg, sizeof g_profMsg, "Not in this game: the host decides the rules"); return; }
-		snprintf(g_profMsg, sizeof g_profMsg, prof_load(name) ? "Loaded: %s" : "Can't be read: %s", name);
+		{ // settings no profile has: gone once another is loaded, so asked first
+			BOOL changed;
+			if ((!prof_now(&changed) || changed) && !again) { g_profAsk = b; snprintf(g_profMsg, sizeof g_profMsg, "What is set now isn't saved: load again to replace it"); return; }
+		}
+		if (!prof_load(name)) snprintf(g_profMsg, sizeof g_profMsg, "Can't be read: %s", name);
+		else snprintf(g_profMsg, sizeof g_profMsg, prof_waits() ? "%s loaded; some of it after a restart" : "Loaded: %s", name);
 		return;
 	case PB_NEW:   // saved under a free name at once, and that one ready to be typed over
 		if (prof_count() >= PROF_BUILTIN + PROF_FILES) { snprintf(g_profMsg, sizeof g_profMsg, "The list is full: delete one first"); return; }
