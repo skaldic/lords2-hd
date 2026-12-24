@@ -19171,7 +19171,8 @@ static ai_fn_t o_strength;
 #define AI_REGROUP 64
 #define AI_FOCUS 128
 #define AI_SALLY 256
-#define AI_ALL 0x1ff
+#define AI_CATS 512        // Legendary, sieges: the catapults stop at their range (cl_wall)
+#define AI_ALL 0x3ff
 // Legendary's sally (AI_SALLY): after the same wait, a defender attacks unless it's more than AI_SALLY_BAND
 // below the threshold (Hard: AI_DEF_EVEN), so a player who only holds their ground is attacked too.
 #define AI_SALLY_BAND 30
@@ -20860,6 +20861,50 @@ static void cs_check(int me, int p1)
 	g_bcatStops++;
 }
 
+// The computer's catapults keep their distance (BattleAI Legendary, sieges, single player; the user's report). They
+// shoot 20 cells, yet stood 5 to 14 from the wall, under its archers: the game walks them to the map's point before the
+// castle (FUN_0048db84), again each time a wall falls (FUN_004843bc), and to where a fallen wall stood when the group's
+// places are handed out again. Now they aim at the wall nearest that point, and one with it in range stays where it is.
+// When they shoot is the game's: from the same think (31) on, and 4 thinks after a wall fell.
+static BOOL g_clOk;
+static ai_fn_t o_cl_think;
+static BOOL cl_on(void) { return g_clOk && g_aiLevel >= 2 && (g_aiParts & AI_CATS) && fix_on(TRUE) && *(int *)0x0053e8fc; }
+static BOOL cl_top(int x, int y) { return x >= 0 && x < 80 && y >= 0 && y < 80 && BCELL(x, y)[4] >= 1 && BCELL(x, y)[4] <= 3; }
+static BOOL cl_wall(int *wx, int *wy)   // the wall (as FUN_00496566(.., 2) takes them) nearest the map's point for the catapults
+{
+	int v = *(int *)0x0056d6b0, best = 0x7fffffff;
+	if (v < 0 || v > 3) return FALSE;
+	int px = *(int *)(0x0055cd90 + v * 8 + 5 * 0x20), py = *(int *)(0x0055cd94 + v * 8 + 5 * 0x20);
+	for (int y = 0; y < 80; y++) for (int x = 0; x < 80; x++) {
+		BYTE *c = BCELL(x, y);
+		if (c[7] != 4 || c[4] < 1 || c[4] > 2) continue;
+		int d = (x - px) * (x - px) + (y - py) * (y - py);
+		if (d < best) { best = d; *wx = x; *wy = y; }
+	}
+	return best != 0x7fffffff;
+}
+static BOOL cl_cat(int me)   // a live catapult of the computer's
+{
+	int g = FIG_S(me, 0x178);
+	return FIG(me)[0x2c] && FIG(me)[0x12] == 7 && FIG(me)[0x31] != 2 && g >= 1 && g <= 0x50 && !GRP_B(g, 0x01);
+}
+static BOOL cl_reaches(int me)   // (measured as the shooting step does, FUN_00404f4c)
+{
+	int x, y;
+	return cl_wall(&x, &y) && cheb(FIG_S(me, 0x20), FIG_S(me, 0x22), x, y) <= FIG_S(me, 0x170) / 8;
+}
+static void cl_check(int me, int p1)   // on its walk: stops as soon as it reaches
+{
+	if (p1 != 0 || !cl_on() || FIG(me)[0x31] != 10 || !cl_cat(me)) return;
+	if ((FIG_S(me, 0x24) == FIG_S(me, 0x20) && FIG_S(me, 0x26) == FIG_S(me, 0x22)) || !cl_reaches(me)) return;
+	if (g_blog && g_battleLog >= 1) blog("catapult fig %d stops at %d,%d: the wall is in range", me, FIG_S(me, 0x20), FIG_S(me, 0x22));
+	FIG_S(me, 0x24) = FIG_S(me, 0x20); FIG_S(me, 0x26) = FIG_S(me, 0x22);
+}
+static void cl_place(int me, int *x, int *y)   // sent somewhere on the ground (not at a wall): one that reaches stays
+{
+	if (me < 1 || me > 0x50 || !cl_on() || !cl_cat(me) || cl_top(*x, *y) || !cl_reaches(me)) return;
+	*x = FIG_S(me, 0x20); *y = FIG_S(me, 0x22);
+}
 // A filled moat is mud ([Game] MoatMud=1, both sides; in a multiplayer game as the host has it, RU_MUD): soldiers take twice as long over each of its
 // cells. Siege engines don't (they have the way to wait for already). The delay is changed for the mover's call only.
 #define MUD_DELAY(d) (2 * (d) + 1)   // (a step every d + 1 calls: see Group speed)
@@ -20894,7 +20939,7 @@ static void __cdecl h_moat_filled(int off)   // FUN_0047dd86: the moat cell at b
 static int __cdecl h_mover(int p1)
 {
 	int me = FIG_CUR;
-	if (me > 0 && me < 0x51) cs_check(me, p1);
+	if (me > 0 && me < 0x51) { cl_check(me, p1); cs_check(me, p1); }
 	if (me < 1 || me > 0x50 || !FIG(me)[0x2c]) return mover_jit(p1);
 	BOOL march = (g_gsOn || g_cwOn) && p1 != 1 && FIG(me)[0x31] == 3, paced = march && g_gsOn && g_gsEff[me] >= 0, mud = mud_under(me);
 	if (!march && !mud) return mover_jit(p1);
@@ -23328,6 +23373,7 @@ static void __cdecl h_slot(int x, int y, int fig, int group)
 		group >= 1 && group <= 0x50 && g_ewGroup[group] - 1 == GRP_S(group, 0x24) * 80 + GRP_S(group, 0x22)) {
 		x = (g_ewTo[fig] - 1) % 80; y = (g_ewTo[fig] - 1) / 80;
 	}
+	cl_place(fig, &x, &y);
 	// the formation step hands places out again every ~500 steps: a unit still walking its route to
 	// the same place keeps it (planned again from where it had got to, a strung-out group's units went
 	// their own ways, some round the other side of a forest)
@@ -23685,6 +23731,28 @@ static void __cdecl h_ew_tower(void) { if (!ew_step(8)) o_ew_tower(); }
 static void __cdecl h_ew_ram(void) { if (!ew_step(9)) o_ew_ram(); }
 static void __cdecl h_ew_fill(void) { if (!ew_fill()) o_ew_fill(); }       // FUN_0048ce81: to a moat cell, past 16 points to the map's point
 static void __cdecl h_ew_gather(void) { if (!ew_fill()) o_ew_gather(); }   // FUN_0048d013: to the map's point between two goes at the moat
+// The catapults of the current group think (FUN_0048db84), see cl_wall.
+static void __cdecl h_cl_think(void)
+{
+	int g = *(int *)0x00568458, x, y;
+	if (cl_on() && g >= 1 && g <= 0x50 && GRP_B(g, 0x00) && !GRP_B(g, 0x01) && cl_wall(&x, &y)) {
+		BOOL shooting = FALSE, ready = FALSE;
+		for (int i = 1; i < 0x51; i++) {
+			if (FIG_S(i, 0x178) != g || !cl_cat(i)) continue;
+			if (FIG(i)[0x31] == 0x0c) shooting = TRUE;
+			else if (cl_reaches(i)) ready = TRUE;
+		}
+		int think = GRP_S(g, 0x1a);
+		BOOL shoot = ready && GRP_S(g, 0x1c) >= 199 && think > 0x1e && think % 100;
+		// (the places are about to be handed out again, for a wall that has fallen: at the next one instead)
+		// (not after the shot that brought it down: the group's place is then the map's point and the pause runs)
+		BOOL fallen = shooting && GRP_S(g, 0x14) <= 1 && !cl_top(GRP_S(g, 0x22), GRP_S(g, 0x24)) &&
+			GRP_S(g, 0x22) == GRP_S(g, 0x16) && GRP_S(g, 0x24) == GRP_S(g, 0x18);
+		if (shoot || fallen) ew_order(g, x, y);
+		if (shoot) { GRP_S(g, 0x1c) = 0; return; }
+	}
+	o_cl_think();
+}
 static void ew_install(BOOL figLoop)
 {
 	static const BYTE kT[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C }, kF[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,n
@@ -28526,6 +28594,11 @@ static void install_game_fixes(void)
 	if (g_ewOk && !o_slot) {   // (without the group move fix: for the engines' exact cells alone)
 		static const BYTE kSlotEw[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };
 		g_ewOk = hook_code((BYTE *)0x00489b8d, kSlotEw, sizeof kSlotEw, h_slot, &o_slot);
+	}
+	{
+		static const BYTE kCat[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };   // push ebp; mov ebp,esp; sub esp,8
+		g_clOk = figLoop && o_slot && o_mover && hook_code((BYTE *)0x0048db84, kCat, sizeof kCat, h_cl_think, &o_cl_think);
+		logf_("computer catapults keep their distance on Legendary: %s", g_clOk ? "ready" : "failed");
 	}
 	BOOL meleeOk = FALSE;
 	if ((g_fixMopUp || g_fixEngage) && figLoop) {

@@ -15,6 +15,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   your fields; armies passing through still trample them. Pillaging Off now stops the bands too.
 - **Neutral defenders** (F11 → Units, off by default): the peasants who defend a neutral county can fight as
   spearmen instead, so it is harder to take. Computer lords' armies stay as they are.
+- **Enemy catapults keep their distance** (Enemy tactics: Legendary; single player): they stop as soon as the wall is
+  in range, 20 squares away, instead of walking up under your archers. They start shooting when they always did.
 - **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches
   the castle's flag, until one side has no men left.
 

@@ -236,6 +236,7 @@ about a minute when it's the stronger army.
 In sieges too, its soldiers step out of your burning oil and don't walk back in while it burns (they used
 to stand in it until they died).
 Legendary plays like Hard, and also:
+- in sieges, its catapults stop as soon as the wall is in range, instead of walking up under your archers;
 - when it attacks, its knights ride for your archers and its pikemen for your knights, no more than two
   groups on one of yours;
 - shot at from afar, it keeps closing in instead of charging at once;
