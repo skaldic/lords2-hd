@@ -18628,10 +18628,10 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 6 rows (the last ends at y0 + 162)
-		ctext("2.5D: next battle, field battles only; high ground: 1 player", x0, y0 + 174, MS_W, small, ink);
-		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 188, MS_W, small, ink);
-		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 202, MS_W, small, ink);
+	if (g_menuTab == TAB_DEBUG) { // under its 7 rows (the last ends at y0 + 177)
+		ctext("2.5D, tilt: next battle; high ground: 1 player, field battles", x0, y0 + 186, MS_W, small, ink);
+		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 200, MS_W, small, ink);
+		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
 		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
