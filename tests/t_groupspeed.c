@@ -260,3 +260,17 @@ TEST(hooks_group_speed_and_choke_waits)   // [Game] GroupSpeed and ChokeWait: on
 	g_fixGroupSpeed = g_fixChokeWait = FALSE;
 	t_unmap_game();
 }
+
+TEST(choke_map_ignores_scattered_rocks)
+{
+	for (int y = 10; y < 40; y += 3) for (int x = 10; x < 40; x += 3) BCELL(x, y)[1] = FL_BLOCKED;   // strewn with rocks
+	t_flags(50, 20, 51, 21, FL_BLOCKED);      // a clump of 4 beside a wall: open; one of 5 isn't
+	t_flags(54, 0, 54, 79, FL_BLOCKED);
+	t_flags(57, 40, 57, 44, FL_BLOCKED);
+	cw_map();
+	int n = 0;
+	for (int y = 9; y < 41; y++) for (int x = 9; x < 41; x++) n += g_cwNarrow[y * 80 + x];
+	CHECK_EQ(n, 0);
+	CHECK(!g_cwNarrow[20 * 80 + 52]);
+	CHECK(g_cwNarrow[42 * 80 + 55]);
+}

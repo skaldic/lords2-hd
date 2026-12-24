@@ -21,6 +21,10 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Enemy catapults keep their distance** (Enemy tactics: Legendary; single player): they stop as soon as the wall is
   in range, 20 squares away, instead of walking up under your archers. They start shooting when they always did,
   and turn to the next wall right after one falls, without the original's pause.
+- **Calmer soldiers among rocks** (single player): men held up behind each other no longer flash a walking pose, groups no
+  longer stop to regroup at every gap between scattered rocks (bridges, gates and gaps in walls and woods still count), and
+  a man standing at his place isn't pushed aside again and again.
+- **Tilted battlefield:** ground lifted by a hill keeps the season's flowers and patches.
 - **Mercenaries can't be hired twice** (`MercenaryFix`): a band whose army joins another stays hired; the original
   put it up for hire again with its men still in the army. Found by the open-lords2 project. Multiplayer: the host decides.
 - **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches

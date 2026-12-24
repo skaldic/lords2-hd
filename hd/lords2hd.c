@@ -22998,6 +22998,9 @@ static BYTE g_jGoPic[81], g_jGoLook[81];
 static int g_jHoldB[81];                            // a swap refused (rule 9): the friend it waits behind, and its cell
 static short g_jHoldBX[81], g_jHoldBY[81];
 static unsigned g_jSwapOkUntil[81];                 // after giving up behind it: swapping allowed again until then
+static wait_t o_stand;                              // the game's standing picture (FUN_00486209), for FIG_CUR
+static unsigned g_jStandT[81];                      // (10) the last step in the wait handler, and where it looked
+static BYTE g_jStandLook[81];
 enum { JQ_GO, JQ_KEEP, JQ_TIMEOUT };
 
 static BOOL jit_enemy_beside(int me, int x, int y)   // a live enemy next to it, on its level
@@ -23081,7 +23084,7 @@ static int jq_check(int me)
 // the saved state). A unit held by rule 8 is looked at first: while it keeps waiting its count is set back
 // (to 2: a ranged unit shoots from a wait only over 5, as before), so it never has a walking step; when it
 // goes on, its wait ends now, as the game ends it.
-static void __cdecl h_wait(void)
+static void wait_step(void)
 {
 	int me = FIG_CUR;
 	if (!fix_on(g_fixJitter) || me < 1 || me > 0x50 || !g_jHold[me]) { o_wait(); return; }
@@ -23118,6 +23121,26 @@ static void __cdecl h_wait(void)
 	}
 }
 
+static void __cdecl h_wait(void)
+{
+	int me = FIG_CUR;
+	wait_step();
+	if (me < 1 || me > 0x50) return;
+	g_jStandT[me] = g_btick; g_jStandLook[me] = FIG(me)[0x0d];
+}
+// 10. The picture of a unit that is kept where it is. The walk and chase handlers draw a unit walking, turned the way it
+//    goes, before they ask the mover (FUN_0048314e: FUN_004861f9, then FUN_0048f1dd), and draw it standing again only
+//    when the mover returns 0. Our waits return 1, so each time such a unit looked again (every 4-8 steps) it flashed a
+//    walking picture for one step; and one that had looked around was turned back each time. A unit the mover leaves
+//    waiting now stands, and looks where it looked the step before. Only the drawing reads these fields.
+static void jit_stand(int me, int r)   // after the mover
+{
+	BYTE *f = FIG(me);
+	if (!fix_on(g_fixJitter) || !f[0x2c] || f[0x31] != 1 || f[0x12] >= 7) return;
+	if (g_jStandT[me] && g_btick - g_jStandT[me] == 1) f[0x0d] = g_jStandLook[me];
+	if (r && o_stand) o_stand();   // (returned 0: the handler draws it standing itself)
+}
+
 static void jq_log_second(void)   // (battle log, each second)
 {
 	if (!fix_on(g_fixJitter)) return;
@@ -23145,8 +23168,13 @@ static int __cdecl h_swapq(void)
 	}
 	// neither unit may swap again within 64 steps of its last swap (three units could rotate places), and
 	// the same two not within 5 s (in a queue that can't move they swapped back each time the 64 ran out)
+	// (a man standing at his own place who was shifted less than 5 s ago isn't shifted again by one that is nearly there
+	// itself: in a crowd arriving on one spot he was pushed aside and stepped back time after time)
 	if (fix_on(g_fixJitter) && me > 0 && me < 0x51 && b > 0 && b < 0x51 &&
-		((g_jSwapWith[me] && g_btick - g_jSwapT[me] < 64) || (g_jSwapWith[b] && g_btick - g_jSwapT[b] < 64) ||
+		((FIG(b)[0x31] == 5 && FIG(me)[0x31] == 3 && g_jSwapWith[b] && g_btick - g_jSwapT[b] < 410 &&
+		  FIG_S(b, 0x24) == FIG_S(b, 0x20) && FIG_S(b, 0x26) == FIG_S(b, 0x22) &&
+		  cheb(FIG_S(me, 0x20), FIG_S(me, 0x22), FIG_S(me, 0x24), FIG_S(me, 0x26)) <= 3) ||
+		 (g_jSwapWith[me] && g_btick - g_jSwapT[me] < 64) || (g_jSwapWith[b] && g_btick - g_jSwapT[b] < 64) ||
 		 (g_jSwapWith[me] == b && g_btick - g_jSwapT[me] < 410) || (g_jSwapWith[b] == me && g_btick - g_jSwapT[b] < 410))) {
 		g_bswapsBlocked++;
 		// within 3 cells of its place, behind a groupmate it may not swap with (standing at its own place,
@@ -23448,22 +23476,50 @@ static void gs_step(void)
 
 static BOOL cw_open(int x, int y) { return x >= 0 && x < 80 && y >= 0 && y < 80 && !(BCELL(x, y)[1] & (0x90 | 0x40 | 0x08)); }
 
-static void cw_map(void)
+// Scattered rocks (and lone trees, puddles) aren't the sides of a choke: blocked cells that touch each other, CW_ROCK
+// or fewer of them, count as open ground here. On a field strewn with rocks every gap between two of them was a choke:
+// the group's front stopped behind each one, and nobody would swap places (the user's save 222).
+#define CW_ROCK 4
+static BYTE g_rock[6400];
+static void rock_map(void)
+{
+	static BYTE seen[6400];
+	static short q[6400];
+	memset(seen, 0, sizeof seen); memset(g_rock, 0, sizeof g_rock);
+	for (int c = 0; c < 6400; c++) {
+		if (seen[c] || cw_open(c % 80, c / 80)) continue;
+		int n = 0;
+		seen[c] = 1; q[n++] = (short)c;
+		for (int k = 0; k < n; k++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+			int x = q[k] % 80 + dx, y = q[k] / 80 + dy;
+			if (x < 0 || x > 79 || y < 0 || y > 79 || seen[y * 80 + x] || cw_open(x, y)) continue;
+			seen[y * 80 + x] = 1; q[n++] = (short)(y * 80 + x);
+		}
+		if (n <= CW_ROCK) for (int k = 0; k < n; k++) g_rock[q[k]] = 1;
+	}
+}
+static BOOL cw_clear(int x, int y, BOOL rocks) { return cw_open(x, y) || (rocks && x >= 0 && x < 80 && y >= 0 && y < 80 && g_rock[y * 80 + x]); }
+
+// An open cell whose open run along a row, a column or a diagonal is `width` cells or less (rocks: small rocks don't end it)
+static BOOL cw_narrow_at(int x, int y, int width, BOOL rocks)
 {
 	static const int ddx[4] = { 1, 0, 1, 1 }, ddy[4] = { 0, 1, 1, -1 };
-	for (int y = 0; y < 80; y++) for (int x = 0; x < 80; x++) {
-		BYTE narrow = 0;
-		if (cw_open(x, y)) for (int d = 0; d < 4 && !narrow; d++) {
-			int run = 1, k;
-			BOOL edge = FALSE;   // (the edge closes a row or a column, not a diagonal: the field's corners aren't chokes)
-			for (k = 1; k <= CW_WIDTH && cw_open(x + k * ddx[d], y + k * ddy[d]); k++) run++;
-			if (k <= CW_WIDTH && (x + k * ddx[d] < 0 || x + k * ddx[d] > 79 || y + k * ddy[d] < 0 || y + k * ddy[d] > 79)) edge = TRUE;
-			for (k = 1; k <= CW_WIDTH && cw_open(x - k * ddx[d], y - k * ddy[d]); k++) run++;
-			if (k <= CW_WIDTH && (x - k * ddx[d] < 0 || x - k * ddx[d] > 79 || y - k * ddy[d] < 0 || y - k * ddy[d] > 79)) edge = TRUE;
-			if (run <= CW_WIDTH && !(edge && ddx[d] && ddy[d])) narrow = 1;
-		}
-		g_cwNarrow[y * 80 + x] = narrow;
+	if (!cw_open(x, y)) return FALSE;
+	for (int d = 0; d < 4; d++) {
+		int run = 1, k;
+		BOOL edge = FALSE;   // (the edge closes a row or a column, not a diagonal: the field's corners aren't chokes)
+		for (k = 1; k <= width && cw_clear(x + k * ddx[d], y + k * ddy[d], rocks); k++) run++;
+		if (k <= width && (x + k * ddx[d] < 0 || x + k * ddx[d] > 79 || y + k * ddy[d] < 0 || y + k * ddy[d] > 79)) edge = TRUE;
+		for (k = 1; k <= width && cw_clear(x - k * ddx[d], y - k * ddy[d], rocks); k++) run++;
+		if (k <= width && (x - k * ddx[d] < 0 || x - k * ddx[d] > 79 || y - k * ddy[d] < 0 || y - k * ddy[d] > 79)) edge = TRUE;
+		if (run <= width && !(edge && ddx[d] && ddy[d])) return TRUE;
 	}
+	return FALSE;
+}
+static void cw_map(void)
+{
+	rock_map();
+	for (int c = 0; c < 6400; c++) g_cwNarrow[c] = (BYTE)cw_narrow_at(c % 80, c / 80, CW_WIDTH, TRUE);
 }
 
 static void cw_step(void)   // who came through a choke this step
@@ -23672,7 +23728,7 @@ static void __cdecl h_moat_filled(int off)   // FUN_0047dd86: the moat cell at b
 	if (cell[7] == 1) cell[0] = MUD_MARK;
 }
 
-static int __cdecl h_mover(int p1)
+static int mover_step(int p1)
 {
 	int me = FIG_CUR;
 	if (me > 0 && me < 0x51) { cl_check(me, p1); cs_check(me, p1); }
@@ -23683,6 +23739,12 @@ static int __cdecl h_mover(int p1)
 	f[0x189] = mud ? (BYTE)MUD_DELAY(d) : d;
 	int r = march && g_cwOn && cw_hold(me) ? 1 : mover_jit(p1);
 	f[0x189] = own;
+	return r;
+}
+static int __cdecl h_mover(int p1)
+{
+	int me = FIG_CUR, r = mover_step(p1);
+	if (p1 != 1 && me > 0 && me < 0x51) jit_stand(me, r);
 	return r;
 }
 
@@ -26807,8 +26869,11 @@ static void map_read(void)
 	for (int c = 0; c < 6400; c++) narrow[c] = map_open(c) ? (BYTE)map_narrow(c % 80, c / 80) : 0;
 	// the jitter fix's choke zones (rule 9): narrow ground and 2 cells round it, gates and moats and 3 round them
 	memset(g_jChoke, 0, sizeof g_jChoke);
+	rock_map();
 	for (int c = 0; c < 6400; c++) {
-		int r = narrow[c] ? 2 : (BCELL(c % 80, c / 80)[1] & (0x08 | 0x20)) ? 3 : -1;
+		// (a gap that is narrow only for a few scattered rocks isn't one: rock_map)
+		BOOL gap = narrow[c] && !(cw_narrow_at(c % 80, c / 80, MAP_NARROW, FALSE) && !cw_narrow_at(c % 80, c / 80, MAP_NARROW, TRUE));
+		int r = gap ? 2 : (BCELL(c % 80, c / 80)[1] & (0x08 | 0x20)) ? 3 : -1;
 		for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) {
 			int x = c % 80 + dx, y = c / 80 + dy;
 			if (x >= 0 && x < 80 && y >= 0 && y < 80) g_jChoke[y * 80 + x] = 1;
@@ -28071,7 +28136,7 @@ static void battle_reset(void)
 	memset(g_jPosX, 0xff, sizeof g_jPosX); memset(g_jPosY, 0xff, sizeof g_jPosY); memset(g_jPosT, 0, sizeof g_jPosT);
 	memset(g_jChoke, 0, sizeof g_jChoke);   // (map_read marks them)
 	g_bqOurSteps = g_bqOurFrames = g_bqTimeouts = g_bqTimeoutsQueued = g_bqSwapNo = g_bqGate = g_bqLongest = g_bqRehold = 0;
-	memset(g_jGoT, 0, sizeof g_jGoT); memset(g_jHoldB, 0, sizeof g_jHoldB); memset(g_jSwapOkUntil, 0, sizeof g_jSwapOkUntil);
+	memset(g_jStandT, 0, sizeof g_jStandT); memset(g_jGoT, 0, sizeof g_jGoT); memset(g_jHoldB, 0, sizeof g_jHoldB); memset(g_jSwapOkUntil, 0, sizeof g_jSwapOkUntil);
 	memset(g_cSince, 0, sizeof g_cSince); memset(g_cAvoidUntil, 0, sizeof g_cAvoidUntil);
 	memset(g_cBest, 0, sizeof g_cBest); memset(g_cTarget, 0, sizeof g_cTarget); memset(g_cAvoid, 0, sizeof g_cAvoid);
 	if (!g_muaEarly) g_muaSides = 0;   // (a Mop-Up while the new battle was still paused, before its first step, counts)
@@ -31435,6 +31500,7 @@ static void install_game_fixes(void)
 		static const BYTE kMover[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C };   // push ebp; mov ebp,esp; sub esp,0Ch
 		static const BYTE kSwapQ[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14 };   // push ebp; mov ebp,esp; sub esp,14h
 		BOOL mover = figLoop && hook_code((BYTE *)0x0048f1dd, kMover, sizeof kMover, h_mover, &o_mover);
+		if (mover) o_stand = (wait_t)0x00486209;
 		if (g_fixJitter) {
 			if (!mover || !hook_code((BYTE *)0x0049005f, kSwapQ, sizeof kSwapQ, h_swapq, &o_swapq) ||
 				!hook_code((BYTE *)0x00482f91, (const BYTE[]){ 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 }, 6, h_wait, &o_wait) ||
