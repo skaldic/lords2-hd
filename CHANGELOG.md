@@ -5,7 +5,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 
 ## New in 1.10.3
 
-- **Experimental: a tilted battlefield** (F10 → Experimental, off by default; from the next battle): with 2.5D battlefield
+- **Experimental: a tilted battlefield** (F10 → Experimental, off by default; turning it on needs a restart): with 2.5D battlefield
   and Tilted view on, field battles and sieges are seen from a camera tilted back over the field. It needs drawing on
   the graphics card and Battle zoom-out. Work in progress. The sunlight and shadows the 2.5D battlefield had since 1.9.0 are out.
 - **All of the F11 mods in multiplayer, the host decides:** game speed, population average, army size, army
@@ -19,7 +19,8 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Neutral defenders** (F11 → Units, off by default): the peasants who defend a neutral county can fight as
   spearmen instead, so it is harder to take. Computer lords' armies stay as they are.
 - **Enemy catapults keep their distance** (Enemy tactics: Legendary; single player): they stop as soon as the wall is
-  in range, 20 squares away, instead of walking up under your archers. They start shooting when they always did.
+  in range, 20 squares away, instead of walking up under your archers. They start shooting when they always did,
+  and turn to the next wall right after one falls, without the original's pause.
 - **Mercenaries can't be hired twice** (`MercenaryFix`): a band whose army joins another stays hired; the original
   put it up for hire again with its men still in the army. Found by the open-lords2 project. Multiplayer: the host decides.
 - **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches

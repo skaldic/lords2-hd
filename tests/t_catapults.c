@@ -20,7 +20,7 @@ static void t_cl_start(int level)
 	g_clOk = TRUE;
 	t_clThinkWas = o_cl_think; o_cl_think = t_ew_game;
 	t_clOrderWas = o_order; o_order = t_ew_order; t_clSlotWas = o_slot; o_slot = t_ew_slot;
-	t_ewOrders = t_ewGame = 0;
+	t_ewOrders = t_ewGame = 0; memset(g_clShot, 0, sizeof g_clShot);
 }
 static void t_cl_end(void)
 {
@@ -81,6 +81,24 @@ TEST(catapults_shoot_when_the_game_would_at_the_wall_before_the_army)
 	t_ew_think(1, h_cl_think); CHECK_EQ(t_ewOrders, 1); CHECK_EQ(t_ewGame, 2);
 	FIG(1)[0x31] = 0x0b; t_unit_at(1, 40, 60);              // it doesn't reach: the game's own rules
 	t_ew_think(1, h_cl_think); CHECK_EQ(t_ewOrders, 1); CHECK_EQ(t_ewGame, 3);
+	t_cl_end();
+}
+
+TEST(catapults_shoot_again_without_the_games_pause)   // the user's siege: idle 800 to 1000 steps after every wall
+{
+	t_cl_start(2);
+	t_unit_at(1, 40, 50); FIG(1)[0x31] = 0x0b; GRP_S(1, 0x1a) = 27;
+	t_ew_think(1, h_cl_think); CHECK_EQ(t_ewOrders, 0);     // hasn't shot yet: from think 31 on
+	FIG(1)[0x31] = 0x0c; GRP_S(1, 0x1a) = 35;
+	t_ew_think(1, h_cl_think); CHECK_EQ(t_ewOrders, 0);
+	FIG(1)[0x31] = 0x0b; GRP_S(1, 0x1a) = 27;               // its wall has fallen: the game's count is back to 27
+	BCELL(40, 30)[7] = 1; BCELL(40, 30)[4] = 0;
+	*(int *)0x00568458 = 1; GRP_S(1, 0x1c) = 50;
+	h_cl_think(); CHECK_EQ(t_ewOrders, 0);                  // at its next think, not before
+	t_ew_think(1, h_cl_think);
+	CHECK_EQ(t_ewOrders, 1); CHECK_EQ(t_ewY, 30); CHECK_EQ(abs(t_ewX - 40), 1);
+	FIG(1)[0x31] = 0x0b; t_unit_at(1, 40, 60);              // the next one is out of range: it walks first
+	t_ew_think(1, h_cl_think); CHECK_EQ(t_ewOrders, 1);
 	t_cl_end();
 }
 

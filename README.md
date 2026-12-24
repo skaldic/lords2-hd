@@ -583,8 +583,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 <details>
 <summary><b>More about some settings</b></summary>
 
-The Experimental tab holds work in progress; the battle ones work from the next battle. The 2.5D
-battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
+The Experimental tab holds work in progress; the battle ones work from the next battle, but after a game started
+with the 2.5D battlefield off, turning it on needs a restart (the rows say so). The 2.5D battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
 shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. Tilted view, with it, shows the battlefield
 and its castle from a camera tilted back over the field; it needs drawing on the graphics card. High ground (field battles, single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks

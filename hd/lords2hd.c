@@ -7007,6 +7007,9 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	if (b && strlen(t) > 32) *b = 0;   // (about 32 letters fit the scroll beside the labels)
 	snprintf(v, n, "%s", t);
 }
+// The card's part of the 2.5D battlefield is set up at the game's start only (g_scCan): switched on after a start with it
+// off, all three rows wait for a restart, and battles stay as they were until then (battle_reset).
+static BOOL b25d_waits(void) { return g_b25dSet && g_gpuWanted && !g_scCan && g_scKey < 0; }
 static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *restart)
 {
 	*restart = FALSE;
@@ -7070,9 +7073,9 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	}
 	case M_AI: snprintf(v, n, "%s", kAiLevel[g_aiLevelSet]); *restart = g_aiLevelSet && !g_aiOk; break; // from the next battle
 	case M_LSIEGE: if (g_lsiegeSet) snprintf(v, n, "%dx the garrison", g_lsiegeSet); else snprintf(v, n, "Any army (original)"); *restart = g_lsiegeSet && !g_lsiegeOk; break; // at once
-	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); break; // from the next battle
-	case M_DBG_TILT: snprintf(v, n, "%s", !g_tiltSet ? "Off" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
-	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); break;
+	case M_DBG_25D: snprintf(v, n, "%s", !g_b25dSet ? "Off" : g_battleZoomSet ? "On" : "On (needs Battle zoom-out)"); *restart = b25d_waits() && g_battleZoomSet; break; // from the next battle
+	case M_DBG_TILT: snprintf(v, n, "%s", !g_tiltSet ? "Off" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); *restart = g_tiltSet && b25d_waits(); break;
+	case M_DBG_HG: snprintf(v, n, "%s", !g_hgSet ? "Off" : !g_hgHooked ? "On (unavailable)" : g_b25dSet ? "On" : "On (with the 2.5D battlefield)"); *restart = g_hgSet && g_hgHooked && b25d_waits(); break;
 	case M_CREST: snprintf(v, n, "%s%s", g_crests == 2 ? "Mine only" : g_crests ? "On" : "Off", g_crests && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
 	case M_CREST_PICK: crest_pick_text(v, n); break;
 	case M_CREST_DIR: snprintf(v, n, "click"); break;
@@ -7616,7 +7619,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
 			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; multiplayer: the host's sizes, the flag as in the original"
-			: g_menuTab == TAB_DEBUG ? "2.5D: next battle; County looks: at once. Saves: single player"
+			: g_menuTab == TAB_DEBUG ? "2.5D: next battle, or after a restart if the row says so; County looks: at once"
 			: g_menuTab == TAB_CREST ? "PNG pictures in the crests folder; in multiplayer, choose before the game starts"
 			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
 			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -10065,7 +10068,10 @@ static SRWLOCK g_tlLock = SRWLOCK_INIT;
 static BOOL g_tlDirty;
 // The field as bl_build left it: its heights (HD pixels, per light sample), light map, and ground tiles (each
 // frame the field uses once, 16 to a row of 64 x 64 HD pixels; cell: the tile of each cell, 0xffff none).
-typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; float href; WORD cell[6400]; } tl_field;   // href: what the lift is measured from
+typedef struct { const float *hgt; const DWORD *light, *atlas; int atlasH, built; float href, level[2]; WORD cell[6400]; } tl_field;   // href: what the lift is measured from; cell: TL_LOOKS, TL_SHEET2; level: the two sheets' patches (gp_head)
+#define TL_LOOKS 0x8000   // the cell's tile has the season's other look in the slot after it (gp_looks): psG blends them
+#define TL_SHEET2 0x4000  // it is the second sheet's
+#define TL_TILES 1024     // tiles the atlas holds
 static tl_field g_tlFieldBuf[2];
 static tl_field *volatile g_tlField;
 static float *g_tlHgtBuf[2];
@@ -10086,7 +10092,7 @@ static void tl_keep(const float *hgt, const DWORD *light, int slot)   // hgt NUL
 	const BYTE *cells = (const BYTE *)0x005440e0;
 	tl_field *F = &g_tlFieldBuf[slot];
 	if (!g_tlHgtBuf[slot]) g_tlHgtBuf[slot] = malloc(BL_N * BL_N * sizeof(float));
-	if (!g_tlAtlasBuf[slot]) g_tlAtlasBuf[slot] = calloc(1024 * 2048, 4);   // (512 tiles: both sheets' frames)
+	if (!g_tlAtlasBuf[slot]) g_tlAtlasBuf[slot] = calloc(1024 * 4096, 4);   // (TL_TILES: both sheets' frames, in both looks)
 	if (!g_tlHgtBuf[slot] || !g_tlAtlasBuf[slot]) return;
 	memcpy(g_tlHgtBuf[slot], hgt ? hgt : was->hgt, BL_N * BL_N * sizeof(float));
 	if (!hgt) light = was->light;
@@ -10107,22 +10113,50 @@ static void tl_keep(const float *hgt, const DWORD *light, int slot)   // hgt NUL
 	}
 	short at[512];
 	int n = 0;
+	BYTE looks[512] = { 0 };
+	static BYTE own[6400];   // cells with mud on them, their own tile each: the others come first, so every frame has its slot
+	F->level[0] = F->level[1] = 0;
 	for (int i = 0; i < 512; i++) at[i] = -1;
 	for (int i = 0; i < 6400; i++) {
+		own[i] = FALSE;
+		for (int k = 0; k < 9 && mud_on() && !own[i]; k++) own[i] = mud_cell(i % 80 + k % 3 - 1, i / 80 + k / 3 - 1) || mud_bank(i % 80 + k % 3 - 1, i / 80 + k / 3 - 1);
+	}
+	for (int pass = 0; pass < 2; pass++) for (int i = 0; i < 6400; i++) {
+		if (own[i] != pass) continue;
 		int f = cells[i * 8 + 3], q = (cells[i * 8 + 2] & 0x1c) == 4, j = q * 256 + f;
 		const BYTE *data = datas[q];
 		F->cell[i] = 0xffff;
 		if (!data || f >= *(const int *)data || !((const int *)data)[1 + f]) continue;
 		const BYTE *fr = data + ((const int *)data)[1 + f];
 		if (*(const WORD *)fr != 32 || *(const WORD *)(fr + 2) != 32) continue;
+		if (own[i] && n < TL_TILES - 1) {   // mud where the moat was filled in: the cell as the flat ground has it
+			int c0 = g_gpCol, r0 = g_gpRow;
+			g_gpCol = i % 80; g_gpRow = i / 80;
+			const DWORD *px = gp_ground(data, f, 32, 32, (const DWORD *)(fr + 4 + 32 * 32));
+			g_gpCol = c0; g_gpRow = r0;
+			DWORD *o = g_tlAtlasBuf[slot] + (n / 16) * 64 * 1024 + (n % 16) * 64;
+			for (int y = 0; y < 64; y++) memcpy(o + y * 1024, px + y * 64, 64 * 4);
+			F->cell[i] = (WORD)n++;
+			continue;
+		}
+		if (at[j] < 0 && n >= TL_TILES - 1) continue;   // (never: 512 frames at most, twice)
 		if (at[j] < 0) {
 			at[j] = (short)n;
 			const DWORD *hd = (const DWORD *)(fr + 4 + 32 * 32);
 			DWORD *o = g_tlAtlasBuf[slot] + (n / 16) * 64 * 1024 + (n % 16) * 64;
 			for (int y = 0; y < 64; y++) memcpy(o + y * 1024, hd + y * 64, 64 * 4);
 			n++;
+			const int *head = gp_head(data);
+			const BYTE *p2 = head && f < head[1] && ((const int *)data)[1 + f + head[1]] > 0 ? data + ((const int *)data)[1 + f + head[1]] : NULL;
+			if (p2 && *(const WORD *)p2 == 32 && *(const WORD *)(p2 + 2) == 32) {   // the season's other look, next to it
+				hd = (const DWORD *)(p2 + 4 + 32 * 32);
+				o = g_tlAtlasBuf[slot] + (n / 16) * 64 * 1024 + (n % 16) * 64;
+				for (int y = 0; y < 64; y++) memcpy(o + y * 1024, hd + y * 64, 64 * 4);
+				n++;
+				looks[j] = TRUE; F->level[q] = head[2] / 1000.0f;
+			}
 		}
-		F->cell[i] = (WORD)at[j];
+		F->cell[i] = (WORD)(at[j] | (looks[j] ? TL_LOOKS : 0) | (q ? TL_SHEET2 : 0));
 	}
 	F->hgt = g_tlHgtBuf[slot]; F->light = light; F->atlas = g_tlAtlasBuf[slot];
 	F->atlasH = max(64, (n + 15) / 16 * 64); F->built = g_blBuilt + 1;
@@ -12492,7 +12526,7 @@ static const char kTlShader[] =
 "StructuredBuffer<float4> Sp : register(t6);\n"  // per sprite: its rectangle in the picture; its feet's field x, y, its number, far; far: its place in Fa
 "Texture2D<float4> Fa : register(t7);\n"         // the troops beyond the frame: their HD pixels (alpha: the art's own)
 "SamplerState S : register(s0);\n"
-"cbuffer Z : register(b2) { float4 A; float4 B; float4 C; float4 D; float4 E; };\n"
+"cbuffer Z : register(b2) { float4 A; float4 B; float4 C; float4 D; float4 E; float4 G; };\n"
 // A: picture w, h, s (its pixels a game pixel), the field's first row; B: the field's columns, slide x, y, squash;
 // C: the field's game x, y at the picture's 0, 0, first mesh column, mesh columns; D: pivot row, lift, mean height; E: atlas w, h
 "static const float3 kSky = float3(0.20, 0.23, 0.27);\n"
@@ -12515,6 +12549,15 @@ static const char kTlShader[] =
 // a row skipped some, in lines that crawled up and down as the view scrolled, like an interlaced video)
 "float3 tp(float2 p, float d) { float o = d / 3; return (T.SampleLevel(S, float2(p.x, p.y - o) / A.xy, 0).rgb + T.SampleLevel(S, p / A.xy, 0).rgb\n"
 "  + T.SampleLevel(S, float2(p.x, p.y + o) / A.xy, 0).rgb) / 3; }\n"
+// the season's patches on the ground's own tiles: gp_field and gp_weight, the pattern the flat ground is blended with
+// (GP_BITE, GP_BITE_MAX, GP_SOFT; q: the field's HD pixels); without them the ground a hill lifts into view had none, cut off along the hill's line
+"float gpc(int2 p, uint s) { uint h = (uint)p.x * 374761393u + (uint)p.y * 668265263u + s * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 0xffff) / 32767.5 - 1; }\n"
+"float gpn(float2 q, float wave, uint s) { q /= wave; int2 i = int2(floor(q)); float2 t = q - i; t = t * t * (3 - 2 * t);\n"
+"  return lerp(lerp(gpc(i, s), gpc(i + int2(1, 0), s), t.x), lerp(gpc(i + int2(0, 1), s), gpc(i + int2(1, 1), s), t.x), t.y); }\n"
+"float gpw(float2 q, float level, float lum) {\n"
+"  float f = gpn(q, 430, 1) + 0.55 * gpn(q, 170, 2) + 0.30 * gpn(q, 62, 3) + 0.16 * gpn(q, 27, 4) - level;\n"
+"  return smoothstep(0, 1, (f - 1.6 * clamp((lum - 150) / 255, -0.15, 0.15)) / 0.20 + 0.5); }\n"
+"float3 tile(uint t, float2 f) { return At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb; }\n"
 "float4 psG(VG i) : SV_Target {\n"
 "  float2 p = flat(i.w); float d = clamp(abs(ddy(p.y)), 1, 6);\n"
 "  bool pic = p.x >= 0 && p.x < B.x && p.y >= A.w && p.y < A.y;\n"
@@ -12527,7 +12570,9 @@ static const char kTlShader[] =
 "  uint t = Ce.Load(int3(cc, 0));\n"
 "  if (t == 65535) return pic ? float4(tp(p, d), 1) : float4(kSky, 1);\n"
 "  float2 f = clamp((i.w - c * 32) * 2, 0.5, 63.5);\n"
-"  float3 g = At.SampleLevel(S, (float2(t % 16, t / 16) * 64 + f) / E.xy, 0).rgb * M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
+"  float3 g = tile(t & 0x3fff, f);\n"
+"  if (t & 0x8000) g = lerp(g, tile((t & 0x3fff) + 1, f), gpw(cc * 64 + f, (t & 0x4000) ? G.y : G.x, dot(g, float3(77, 150, 29) / 256) * 255));\n"
+"  g *= M.SampleLevel(S, clamp(i.w, 0, 2560) / 2560, 0).rgb * (255.0 / 128);\n"
 "  g = lerp(g, kSky, saturate(o / 192));\n"
 "  return float4(own ? lerp(g, tp(p, d), k) : g, 1); }\n"
 "struct VS2 { float4 pos : SV_Position; float2 src : TEXCOORD0; nointerpolation uint id : TEXCOORD1; float2 hd : TEXCOORD2; nointerpolation float3 far : TEXCOORD3; };\n"
@@ -12593,7 +12638,7 @@ static BOOL tl_shaders(void)
 		REL(code);
 		if (FAILED(hr)) return FALSE;
 	}
-	D3D11_BUFFER_DESC bd = { 80, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+	D3D11_BUFFER_DESC bd = { 96, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &bd, NULL, &g_tlg.cb))) return FALSE;
 	D3D11_BUFFER_DESC sb = { TL_MAX * 48, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16 };
 	if (FAILED(ID3D11Device_CreateBuffer(g_gpu.dev, &sb, NULL, &g_tlg.sb))) return FALSE;
@@ -12681,6 +12726,7 @@ static ID3D11ShaderResourceView *tl_gpu(ID3D11ShaderResourceView *sv, const DWOR
 	c[8] = g_tlg.ax; c[9] = g_tlg.ay; c[10] = (float)i0; c[11] = (float)gw;
 	c[12] = (float)sh; c[13] = g_tlLift * s / 2; c[14] = g_tlg.href; c[15] = SUN_ON ? 0.0f : 1.0f;
 	c[16] = 1024; c[17] = (float)F->atlasH; c[18] = TL_SKIRT; c[19] = (float)(g_tlBox.rgb & 0xffffff);
+	c[20] = F->level[0]; c[21] = F->level[1]; c[22] = c[23] = 0;
 	ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_tlg.cb, 0);
 	// a drop-down open (the battle paused under it): the tilted field as it was just before, kept; the drop-down, the
 	// paused text and the army bar put on it flat. (Tilting this picture would lay the drop-down on the ground as well.)
@@ -18629,7 +18675,7 @@ static void menu_scroll_draw(void)
 		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
 	}
 	if (g_menuTab == TAB_DEBUG) { // under its 7 rows (the last ends at y0 + 177)
-		ctext("2.5D, tilt: next battle; high ground: 1 player, field battles", x0, y0 + 186, MS_W, small, ink);
+		ctext("2.5D: next battle, or a restart if the row says so", x0, y0 + 186, MS_W, small, ink);
 		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 200, MS_W, small, ink);
 		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 214, MS_W, small, ink);
 	}
@@ -23551,8 +23597,12 @@ static void cs_check(int me, int p1)
 // shoot 20 cells, yet stood 5 to 14 from the wall, under its archers: the game walks them to the map's point before the
 // castle (FUN_0048db84), again each time a wall falls (FUN_004843bc), and to where a fallen wall stood when the group's
 // places are handed out again. Now they aim at the wall nearest that point, and one with it in range stays where it is.
-// When they shoot is the game's: from the same think (31) on, and 4 thinks after a wall fell.
+// When they first shoot is the game's: from the same think (31) on. After a wall has fallen the game sets the count back
+// to 27, for them to walk closer in the meantime; now that they stay they stood idle for 800 to 1000 steps (the user's
+// report), so a group that has shot before turns to the next wall in range at its next think.
+#define CL_AGAIN 0x1b
 static BOOL g_clOk;
+static BYTE g_clShot[81];   // groups whose catapults have shot in this battle
 static ai_fn_t o_cl_think;
 static BOOL cl_on(void) { return g_clOk && g_aiLevel >= 2 && (g_aiParts & AI_CATS) && fix_on(TRUE) && *(int *)0x0053e8fc; }
 static BOOL cl_top(int x, int y) { return x >= 0 && x < 80 && y >= 0 && y < 80 && BCELL(x, y)[4] >= 1 && BCELL(x, y)[4] <= 3; }
@@ -26487,11 +26537,11 @@ static void __cdecl h_cl_think(void)
 		BOOL shooting = FALSE, ready = FALSE;
 		for (int i = 1; i < 0x51; i++) {
 			if (FIG_S(i, 0x178) != g || !cl_cat(i)) continue;
-			if (FIG(i)[0x31] == 0x0c) shooting = TRUE;
+			if (FIG(i)[0x31] == 0x0c) shooting = g_clShot[g] = TRUE;
 			else if (cl_reaches(i)) ready = TRUE;
 		}
 		int think = GRP_S(g, 0x1a);
-		BOOL shoot = ready && GRP_S(g, 0x1c) >= 199 && think > 0x1e && think % 100;
+		BOOL shoot = ready && GRP_S(g, 0x1c) >= 199 && think >= (g_clShot[g] ? CL_AGAIN : 0x1f) && think % 100;
 		// (the places are about to be handed out again, for a wall that has fallen: at the next one instead)
 		// (not after the shot that brought it down: the group's place is then the map's point and the pause runs)
 		BOOL fallen = shooting && GRP_S(g, 0x14) <= 1 && !cl_top(GRP_S(g, 0x22), GRP_S(g, 0x24)) &&
@@ -27991,11 +28041,11 @@ static void battle_reset(void)
 	g_ncross = 0; memset(g_asCross, 0, sizeof g_asCross); memset(g_asPhase, 0, sizeof g_asPhase); memset(g_asSince, 0, sizeof g_asSince); memset(g_asIn, 0, sizeof g_asIn);
 	memset(g_asX, 0xff, sizeof g_asX); memset(g_asY, 0xff, sizeof g_asY); memset(g_asMoved, 0, sizeof g_asMoved);
 	memset(g_fHold, 0, sizeof g_fHold); memset(g_fLogNext, 0, sizeof g_fLogNext); g_bfire = 0;
-	memset(g_fEnter, 0, sizeof g_fEnter); memset(g_ewLogged, 0, sizeof g_ewLogged); memset(g_ewTo, 0, sizeof g_ewTo); memset(g_ewGroup, 0, sizeof g_ewGroup);
+	memset(g_fEnter, 0, sizeof g_fEnter); memset(g_ewLogged, 0, sizeof g_ewLogged); memset(g_ewTo, 0, sizeof g_ewTo); memset(g_ewGroup, 0, sizeof g_ewGroup); memset(g_clShot, 0, sizeof g_clShot);
 	memset(g_ewBestAt, 0, sizeof g_ewBestAt); memset(g_ewGiven, 0, sizeof g_ewGiven);
 	g_aiListed = FALSE; g_aiStatsDone = FALSE;
 	// F10, Experimental: the 2.5D ground, its tilt and high ground switched between battles only
-	g_battleLight = g_b25dSet && (!IN_SIEGE || g_tiltSet); g_tilt = g_battleLight && g_tiltSet && tl_ready(); g_highGround = g_hgHooked && g_battleLight && g_hgSet && !IN_SIEGE;   // (a siege: bl_check)
+	g_battleLight = g_b25dSet && !b25d_waits() && (!IN_SIEGE || g_tiltSet); g_tilt = g_battleLight && g_tiltSet && tl_ready(); g_highGround = g_hgHooked && g_battleLight && g_hgSet && !IN_SIEGE;   // (a siege: bl_check)
 	g_csNew = TRUE;
 	g_scDraw = g_scCan && (g_scKey > 0 || g_b25dSet);
 	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
