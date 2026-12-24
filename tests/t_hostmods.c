@@ -60,9 +60,10 @@ TEST(host_mods_from_the_wire_are_held_within_bounds)
 {
 	JenShared j;
 	memset(&j, 0x7f, sizeof j); jen_shared_clean(&j);
-	CHECK_EQ(j.resMul, RESMUL_MAX); CHECK_EQ(j.plague, 2); CHECK_EQ(j.work, RECLAIM_MAX); CHECK_EQ(j.uncap, 1);
+	CHECK_EQ(j.pillageOff, PIL_NORAIDS); CHECK_EQ(j.resMul, RESMUL_MAX); CHECK_EQ(j.plague, 2); CHECK_EQ(j.work, RECLAIM_MAX); CHECK_EQ(j.uncap, 1);
 	CHECK_EQ(j.unit[1][US_SPEED], 100); CHECK_EQ(j.unit[1][US_RANGE], 50); CHECK_EQ(j.unit[0][UC_SELL], -1);   // (peasants have no price)
 	memset(&j, 0x80, sizeof j); jen_shared_clean(&j);
+	CHECK_EQ(j.pillageOff, PIL_ON);
 	CHECK_EQ(j.resMul, 1); CHECK_EQ(j.plague, 0); CHECK_EQ(j.work, 1); CHECK_EQ(j.men, 1); CHECK_EQ(j.unit[6][US_MELEE], -1);
 }
 

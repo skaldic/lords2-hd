@@ -11,6 +11,10 @@ every release, with its installer and notes, is on the [releases page](https://g
   everyone plays the original rules.
 - **Castle designs in multiplayer** also need every player to have the game's own `STNFIEL2.PL8`; if one
   doesn't, every castle keeps its usual map and the other mods still count.
+- **No raiding parties** (F11 → Units → Pillaging): computer lords stop sending bands of 50 peasants to destroy
+  your fields; armies passing through still trample them. Pillaging Off now stops the bands too.
+- **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches
+  the castle's flag, until one side has no men left.
 
 ## New in 1.10.2
 

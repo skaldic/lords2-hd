@@ -6026,6 +6026,22 @@ static const JenSite kPillageSites[] = {
 	{ 0x00466814, 6, { 0x0F, 0x85, 0x05, 0x00, 0x00, 0x00 }, { 0xE9, 0x75, 0x00, 0x00, 0x00, 0x90 } },
 	{ 0x0049f95f, 5, { 0xE8, 0xCD, 0xFA, 0xFF, 0xFF }, { 0x90, 0x90, 0x90, 0x90, 0x90 } },
 };
+// Raiding parties (a player's wish, 1.10.3): in a computer lord's turn FUN_004a0015 raises 50 unarmed men by a
+// rival's border (at most one party in so many turns) and gives them mission 7: the nearest crop, one after another.
+// No raiding parties, and Off, nop its only call (step 10 of the turn, FUN_0049a581; its add esp,4 stays); parties
+// already out go on. With No raiding parties, armies passing through still destroy fields.
+static const JenSite kRaidSite[] = {
+	{ 0x0049a865, 5, { 0xE8, 0xAB, 0x57, 0x00, 0x00 }, { 0x90, 0x90, 0x90, 0x90, 0x90 } },
+};
+enum { PIL_ON, PIL_OFF, PIL_NORAIDS };   // JenShared's pillageOff
+// The castle's flag (F9 > Castles, [Game] FlagVictory; a player's wish, 1.10.3; not one of Jen's mods): an attacker who
+// reaches its cell sets DAT_00553f3c = 1 (FUN_00490a44) and FUN_00477dfc then ends the siege, whoever is left. Off:
+// it sets 0, so the fight goes on until a side has no men (or the game's own no-way-in rule). Only this one
+// setter: Surrender (gu_run) and the outcome still use the variable. Single player only.
+static const JenSite kFlagSite[] = {
+	{ 0x00490c33, 6, { 0x55, 0x00, 0x01, 0, 0, 0 }, { 0x55, 0x00, 0, 0, 0, 0 } },   // (of mov [00553f3c],1 at 00490c2f)
+};
+static BOOL g_flagWins = TRUE, g_flagOk, g_flagOffNow;   // the switch; its site held the game's code; what is in the code now
 // Castle doors in a siege (FUN_00483a88 and FUN_00484a0c, a blow on a door): the inner door gives way after
 // 5000 points of blows, the outer one after 20000 (cmp immediates).
 #define DOOR_IN 5000
@@ -6072,14 +6088,15 @@ static const int kGarSteps[] = { 100, 150, 200, 250, 300, 400, 500, 600, 800, 10
 #define GAR_STEPS ((int)(sizeof kGarSteps / sizeof *kGarSteps))
 static DWORD g_aiCap[5];
 static DWORD army_limit(void) { return *(const DWORD *)0x004a97c4; } // (the army size limit, 1500 in the game)
-static BOOL g_jenFieldLoss = TRUE, g_jenPillage = TRUE;   // the switches: on / off are the game's own
+static BOOL g_jenFieldLoss = TRUE;   // the switches: on / off are the game's own
+static int g_jenPillage = 1;   // 1 on (the game's own), 2 no raiding parties, 0 off (as the ini has it: 0 and 1 are older)
 static int g_jenGarrison;   // Jen's: GAR_ORIGINAL or GAR_ARMY
 static BOOL g_garOwn;       // F9 > Castles: Own sizes (GAR_OWN)
 static int g_garMen[5] = { 150, 200, 200, 400, 600 }, g_garSel;   // own sizes; the kind the panel's row shows
 static int g_jenDoorIn = DOOR_IN, g_jenDoorOut = DOOR_OUT, g_jenWork = RECLAIM_WORK, g_jenMen = RECLAIM_MEN;
 enum { JC_FIELD, JC_PILLAGE, JC_DOOR, JC_RECLAIM, JC_GARRISON, JC_COUNT };
 static BOOL g_jcOk[JC_COUNT];   // its sites held the game's code at start-up
-static struct { BOOL fieldOff, pillageOff; int doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
+static struct { BOOL fieldOff; int pillageOff, doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
 // The garrisons each kind holds for a mode, and where the AI's planning reads its sizes (for GAR_ARMY: g_aiCap)
 static DWORD garrison_want(int mode, DWORD lim, const short men[5], DWORD want[5])
 {
@@ -6335,7 +6352,7 @@ static void jen_shared_own(JenShared *j) // this player's own switches
 	jen_shared_garrisons(j);
 	if (g_jenGarrison == GAR_ARMY) { j->gar = GAR_ARMY; memset(j->garMen, 0, sizeof j->garMen); }   // (Jen's Army size wins)
 	j->doorIn = g_jenDoorIn; j->doorOut = g_jenDoorOut;
-	j->fieldOff = !g_jenFieldLoss; j->pillageOff = !g_jenPillage; j->work = (short)g_jenWork; j->men = (short)g_jenMen;
+	j->fieldOff = !g_jenFieldLoss; j->pillageOff = g_jenPillage == 2 ? PIL_NORAIDS : g_jenPillage ? PIL_ON : PIL_OFF; j->work = (short)g_jenWork; j->men = (short)g_jenMen;
 	j->plague = (short)g_jenPlague; j->uncap = g_jenUncap != 0; j->resMul = (short)g_jenResMul;
 	j->pop = (short)g_jenPop; j->army = (short)g_jenArmy; j->icons = (short)g_jenIcons; j->speed = g_jenSpeed != 0;
 	for (int k = 0; k < 5; k++) j->design[k] = (short)g_jenDesign[k];
@@ -6350,7 +6367,7 @@ static void jen_shared_run(JenShared *j) // what this player's own game runs, an
 static void jen_shared_clean(JenShared *j) // from another PC: every value within what the ini may hold
 {
 	j->doorIn = max(1, min(DOOR_MAX, j->doorIn)); j->doorOut = max(1, min(DOOR_MAX, j->doorOut));
-	j->fieldOff = j->fieldOff != 0; j->pillageOff = j->pillageOff != 0; j->uncap = j->uncap != 0; j->speed = j->speed != 0;
+	j->fieldOff = j->fieldOff != 0; j->pillageOff = max(PIL_ON, min(PIL_NORAIDS, j->pillageOff)); j->uncap = j->uncap != 0; j->speed = j->speed != 0;
 	j->work = max(1, min(RECLAIM_MAX, j->work)); j->men = max(1, min(RECLAIM_MAX, j->men));
 	j->plague = max(0, min(2, j->plague)); j->resMul = max(1, min(RESMUL_MAX, j->resMul));
 	j->pop = j->pop <= 0 ? 0 : max(POP_MIN, min(POP_MAX, j->pop)) / 100 * 100;
@@ -6516,12 +6533,14 @@ static void jen_econ_check(void)
 static void jen_castle_check(void)
 {
 	g_jcOk[JC_FIELD] = sites_hold(kFieldLossSites, 2, FALSE) && memcmp((const void *)0x00449c5e, "\x50\xE8\xC8\xF7\x01\x00", 6) == 0;
-	g_jcOk[JC_PILLAGE] = sites_hold(kPillageSites, 2, FALSE);
+	g_jcOk[JC_PILLAGE] = sites_hold(kPillageSites, 2, FALSE) && sites_hold(kRaidSite, 1, FALSE);
+	g_flagOk = sites_hold(kFlagSite, 1, FALSE) && !memcmp((const void *)0x00490c2f, "\xC7\x05\x3C\x3F", 4); g_flagOffNow = FALSE;
+	if (!g_flagOk) logf_("not hooked: unexpected code at 00490c2f (the castle's flag)");
 	g_jcOk[JC_DOOR] = dwords_hold(kDoorInSites, 2, DOOR_IN) && dwords_hold(kDoorOutSites, 2, DOOR_OUT);
 	g_jcOk[JC_RECLAIM] = reclaim_hold(RECLAIM_WORK, RECLAIM_MEN);
 	g_jcOk[JC_GARRISON] = memcmp(CASTLE_CAP, kCastleCap, sizeof kCastleCap) == 0 && memcmp((const void *)AI_CAP_READ, "\x8B\x04\x85", 3) == 0 &&
 		*(const DWORD *)(AI_CAP_READ + 3) == (DWORD)CASTLE_CAP && *(const BYTE *)0x004a97c1 == 0x81 && army_limit() >= 50;
-	g_jcNow.fieldOff = g_jcNow.pillageOff = FALSE;
+	g_jcNow.fieldOff = FALSE; g_jcNow.pillageOff = PIL_ON;
 	memcpy(g_jcNow.gar, kCastleCap, sizeof kCastleCap); g_jcNow.garRead = (DWORD)CASTLE_CAP;
 	g_jcNow.doorIn = DOOR_IN; g_jcNow.doorOut = DOOR_OUT; g_jcNow.work = RECLAIM_WORK; g_jcNow.men = RECLAIM_MEN;
 	static const char *const kWhat[JC_COUNT] = { "00449c79 (weather and fields)", "00466814 (pillaging)", "00483aeb (castle doors)",
@@ -6536,7 +6555,8 @@ static void jen_sync(void)
 {
 	JenShared j;
 	jen_shared_now(&j);
-	BOOL fieldOff = j.fieldOff, pillageOff = j.pillageOff;
+	BOOL fieldOff = j.fieldOff, flagOff = !g_flagWins && !*(int *)0x00553030;
+	int pillageOff = j.pillageOff;
 	int doorIn = j.doorIn, doorOut = j.doorOut;
 	int work = j.work, men = j.men;
 	jen_econ_sync(&j);   // (the army size first: the garrisons follow it)
@@ -6546,9 +6566,14 @@ static void jen_sync(void)
 		logf_("weather wrecks fields: %s", !g_jcOk[JC_FIELD] ? "failed: unexpected code" : fieldOff ? "off" : "on (the game's own)");
 	}
 	if (g_jcOk[JC_PILLAGE] && pillageOff != g_jcNow.pillageOff) {
-		g_jcOk[JC_PILLAGE] = sites_put(kPillageSites, 2, pillageOff);
+		g_jcOk[JC_PILLAGE] = sites_put(kPillageSites, 2, pillageOff == PIL_OFF) && sites_put(kRaidSite, 1, pillageOff != PIL_ON);
 		if (g_jcOk[JC_PILLAGE]) g_jcNow.pillageOff = pillageOff;
-		logf_("pillaging: %s", !g_jcOk[JC_PILLAGE] ? "failed: unexpected code" : pillageOff ? "off" : "on (the game's own)");
+		logf_("pillaging: %s", !g_jcOk[JC_PILLAGE] ? "failed: unexpected code" : pillageOff == PIL_OFF ? "off" : pillageOff ? "on, no raiding parties" : "on (the game's own)");
+	}
+	if (g_flagOk && flagOff != g_flagOffNow) {
+		g_flagOk = sites_put(kFlagSite, 1, flagOff);
+		if (g_flagOk) g_flagOffNow = flagOff;
+		logf_("a castle's flag: %s", !g_flagOk ? "failed: unexpected code" : flagOff ? "doesn't end the siege" : "ends the siege (the game's own)");
 	}
 	if (g_jcOk[JC_DOOR] && (doorIn != g_jcNow.doorIn || doorOut != g_jcNow.doorOut)) {
 		g_jcOk[JC_DOOR] = dwords_put(kDoorInSites, 2, g_jcNow.doorIn, doorIn) && dwords_put(kDoorOutSites, 2, g_jcNow.doorOut, doorOut);
@@ -6710,7 +6735,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_DBG_25D, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6765,7 +6790,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, -1 },
-	{ M_GARRISON, M_GKIND, M_GMEN, -1 },
+	{ M_GARRISON, M_GKIND, M_GMEN, M_FLAG, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -6786,7 +6811,7 @@ static const char *menu_desc(int i, int line)
 		{ "A food that runs out is made up from the other (the", "original fed the full ration). Multiplayer: the host decides" }, // M_JEN_RATION
 		{ "In a multiplayer game, messages stay up until you close", "them (the original closed most of them at once)" },          // M_JEN_MPMSG
 		{ "On: droughts and storms destroy fields (the original).", "Off: they don't. Multiplayer: the host decides" },           // M_JEN_FIELDS
-		{ "On: armies in an enemy county destroy its fields (the", "original). Off: they don't. Multiplayer: the host decides" },       // M_JEN_PILLAGE
+		{ "No raiding parties: no peasant bands sent to wreck crops.", "Off: passing armies don't either. Multiplayer: host decides" },       // M_JEN_PILLAGE
 		{ "Blows a castle's inner door takes before it gives way", "in a siege (original 5000). Multiplayer: host decides" },       // M_JEN_DOOR_IN
 		{ "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). Multiplayer: host decides" },      // M_JEN_DOOR_OUT
 		{ "Work to reclaim one destroyed field (original 800).", "Multiplayer: the host decides" },                                // M_JEN_WORK
@@ -6980,7 +7005,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
 	case M_JEN_FIELDS: snprintf(v, n, "%s%s", !js->fieldOff ? "On (original)" : "Off", g_jcOk[JC_FIELD] ? "" : " (unavailable)"); break;
-	case M_JEN_PILLAGE: snprintf(v, n, "%s%s", !js->pillageOff ? "On (original)" : "Off", g_jcOk[JC_PILLAGE] ? "" : " (unavailable)"); break;
+	case M_JEN_PILLAGE: snprintf(v, n, "%s%s", !js->pillageOff ? "On (original)" : js->pillageOff == PIL_OFF ? "Off" : "No raiding parties", g_jcOk[JC_PILLAGE] ? "" : " (unavailable)"); break;
 	case M_JEN_DOOR_IN: case M_JEN_DOOR_OUT: case M_JEN_WORK: case M_JEN_MEN: {
 		int x = i == M_JEN_DOOR_IN ? js->doorIn : i == M_JEN_DOOR_OUT ? js->doorOut : i == M_JEN_WORK ? js->work : js->men;
 		int orig = i == M_JEN_DOOR_IN ? DOOR_IN : i == M_JEN_DOOR_OUT ? DOOR_OUT : i == M_JEN_WORK ? RECLAIM_WORK : RECLAIM_MEN;
@@ -7009,6 +7034,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 			g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
 	}
+	case M_FLAG: snprintf(v, n, "%s%s", g_flagWins || *(int *)0x00553030 ? "On (original)" : "Off", g_flagOk ? "" : " (unavailable)"); break;
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", js->speed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", js->plague == 2 ? "Off" : js->plague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -7056,7 +7082,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "2.5D battlefield", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "2.5D battlefield", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7173,13 +7199,14 @@ static void menu_change(int i)
 	case M_JEN_RATION: g_fixRation = !g_fixRation; ini_set("Game", "RationFix", g_fixRation); break; // (read at each county's food step)
 	case M_JEN_MPMSG: g_mpMsgFix = !g_mpMsgFix; ini_set("Game", "MpMessageFix", g_mpMsgFix); mpmsg_apply(g_jenMods && g_mpMsgFix); break;
 	case M_JEN_FIELDS: g_jenFieldLoss = !g_jenFieldLoss; ini_set("Game", "FieldDestruction", g_jenFieldLoss); break;
-	case M_JEN_PILLAGE: g_jenPillage = !g_jenPillage; ini_set("Game", "Pillaging", g_jenPillage); break;
+	case M_JEN_PILLAGE: g_jenPillage = (g_jenPillage + 1) % 3; ini_set("Game", "Pillaging", g_jenPillage); break;
 	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, (int)ARRAYSIZE(kDoorInSteps)); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
 	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, (int)ARRAYSIZE(kDoorOutSteps)); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
 	case M_JEN_MEN: g_jenMen = step_next(g_jenMen, kReclaimMenSteps, 4); ini_set("Game", "ReclaimPerSeason", g_jenMen); break;
 	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
 	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
+	case M_FLAG: g_flagWins = !g_flagWins; ini_set("Game", "FlagVictory", g_flagWins); break;
 	case M_GKIND: g_garSel = (g_garSel + 1) % 5; break;
 	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
 		g_garMen[g_garSel] = step_next(g_garMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_garMen[g_garSel]);
@@ -7203,7 +7230,7 @@ static void menu_change(int i)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the host's in a multiplayer game)
+	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_FLAG)) jen_sync();   // (in at once; the host's in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -7214,7 +7241,7 @@ static void menu_reset_jen(void)
 	g_fixRation = TRUE; ini_set("Game", "RationFix", 1);
 	g_mpMsgFix = TRUE; ini_set("Game", "MpMessageFix", 1);
 	g_jenFieldLoss = TRUE; ini_set("Game", "FieldDestruction", 1);
-	g_jenPillage = TRUE; ini_set("Game", "Pillaging", 1);
+	g_jenPillage = 1; ini_set("Game", "Pillaging", 1);
 	g_jenDoorIn = DOOR_IN; ini_set("Game", "InnerDoor", DOOR_IN);
 	g_jenDoorOut = DOOR_OUT; ini_set("Game", "OuterDoor", DOOR_OUT);
 	g_jenWork = RECLAIM_WORK; ini_set("Game", "ReclaimWork", RECLAIM_WORK);
@@ -7508,7 +7535,7 @@ static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
 			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
 			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
 			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
-			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; off in multiplayer games"
+			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; multiplayer: the host's sizes, the flag as in the original"
 			: g_menuTab == TAB_DEBUG ? "2.5D: next battle; County looks: at once. Saves: single player"
 			: g_menuTab == TAB_CREST ? "PNG pictures in the crests folder; in multiplayer, choose before the game starts"
 			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
@@ -16161,7 +16188,9 @@ static void menu_scroll_draw(void)
 		ctext("Controls and soldiers: next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
 		ctext("Speed keys and soldiers in single player only", x0, y0 + 214, MS_W, small, ink);
 	}
-	if (g_menuTab == TAB_CASTLES) { // under its 3 rows (the last ends at y0 + 117)
+	if (g_menuTab == TAB_CASTLES) { // under its 4 rows (the last ends at y0 + 129)
+		ctext("Flag off: a siege ends when one side has no men left", x0, y0 + 172, MS_W, small, ink);
+		ctext("(single player only)", x0, y0 + 186, MS_W, small, ink);
 		ctext("At once, for you and the computer lords", x0, y0 + 200, MS_W, small, ink);
 		ctext("Jen's Army size (F11) wins. Multiplayer: the host's", x0, y0 + 214, MS_W, small, ink);
 	}
@@ -26698,7 +26727,7 @@ static void mp_rules_sync(void)
 	if (cfg != loggedCfg) {
 		loggedCfg = cfg;
 		if (cfg) logf_("multiplayer F11 mods: the host's values %08lx (resources %dx%s, black death %d, reclaim %d and %d a season, weather %s, pillaging %s)",
-			(unsigned long)cfg, hv.resMul, hv.uncap ? " uncapped" : "", hv.plague, hv.work, hv.men, hv.fieldOff ? "off" : "on", hv.pillageOff ? "off" : "on"),
+			(unsigned long)cfg, hv.resMul, hv.uncap ? " uncapped" : "", hv.plague, hv.work, hv.men, hv.fieldOff ? "off" : "on", hv.pillageOff == PIL_OFF ? "off" : hv.pillageOff ? "without raiding parties" : "on"),
 			logf_("multiplayer F11 mods: army size %d, icons %d, population %d, speed past 10 %s, doors %d and %d, garrisons %d (%d %d %d %d %d), castle designs %d %d %d %d %d",
 				hv.army, hv.icons, hv.pop, hv.speed ? "allowed" : "off", hv.doorIn, hv.doorOut, hv.gar, hv.garMen[0], hv.garMen[1], hv.garMen[2], hv.garMen[3], hv.garMen[4],
 				hv.design[0], hv.design[1], hv.design[2], hv.design[3], hv.design[4]);
@@ -28315,7 +28344,9 @@ static void install_game_fixes(void)
 	// Jen With a B's castle and field mods (jen_sync): each as the game's own unless its switch says
 	// otherwise.
 	g_jenFieldLoss = GetPrivateProfileIntA("Game", "FieldDestruction", 1, g_iniPath) != 0;
-	g_jenPillage = GetPrivateProfileIntA("Game", "Pillaging", 1, g_iniPath) != 0;
+	g_jenPillage = GetPrivateProfileIntA("Game", "Pillaging", 1, g_iniPath);
+	if (g_jenPillage < 0 || g_jenPillage > 2) g_jenPillage = 1;
+	g_flagWins = GetPrivateProfileIntA("Game", "FlagVictory", 1, g_iniPath) != 0;
 	g_jenDoorIn = clamp_ini("InnerDoor", DOOR_IN, DOOR_MAX);
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);
