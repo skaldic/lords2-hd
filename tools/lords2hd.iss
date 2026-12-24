@@ -47,6 +47,8 @@ Source: "..\dist\stage\dplayx.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; without [Patch] IniVersion): replaced by the 1.5.0 defaults, the old one kept as lords2hd-before-1.5.0.ini
 Source: "..\dist\stage\lords2hd.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\dist\stage\lords2hd.ini"; DestDir: "{app}"; Flags: ignoreversion; Check: IniFromBefore150; BeforeInstall: BackupOldIni
+; the folder for the players' coats of arms (their pictures stay on an uninstall)
+Source: "..\dist\stage\crests\*"; DestDir: "{app}\crests"; Flags: ignoreversion
 Source: "..\dist\stage\lords2hd\*"; DestDir: "{app}\lords2hd"; Flags: ignoreversion recursesubdirs
 
 [UninstallDelete]

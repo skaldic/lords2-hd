@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.1: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.2: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.1-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.2-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -41,6 +41,8 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
+- 1.10.1 and 1.10.2 players can play together, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.2.
 - 1.10.0 and 1.10.1 players can play together, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.1.
 - 1.9.0 and 1.10.0 players can play together, but then everyone plays the original rules with Classic
@@ -76,6 +78,16 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.2
+- Your own coat of arms: put a PNG picture in the crests folder, then F10, Coats of arms. It shows on your
+  lord's shields and banner, and the players of a multiplayer game see each other's
+- Army captains (F10, Experimental; off by default; single player): each army has a named captain who
+  gains levels and traits from the battles won (titles only: battles don't change)
+- Multiplayer: the host's F11 mods and the mud in filled moats count for every player (all need 1.10.2);
+  a warning when a player's Lords2.exe is not the same file as the host's
+- Town Center: art in finer detail for every season. Maps: long names fit the list; no black squares
+  outside the counties
 
 NEW IN 1.10.1
 - Battles: one click ends the result scroll, the report is on the same taller scroll; filled moats

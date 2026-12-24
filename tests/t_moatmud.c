@@ -45,7 +45,14 @@ TEST(moat_mud_off_and_in_multiplayer)
 	t_mm_start();
 	int mp = *(int *)0x00553030;
 	*(int *)0x00553030 = 1;
+	g_rulesGet = NULL;                                   // no rules: the original game
 	h_moat_filled((30 * 80 + 30) * 8); CHECK(!mud_cell(30, 30));
+	g_rulesGet = t_rules_get; t_rulesHave = 1; t_rulesV = ~0u & ~(1u << RU_MUD);   // the host has it off
+	h_moat_filled((30 * 80 + 30) * 8); CHECK(!mud_cell(30, 30));
+	t_rulesV = 1u << RU_MUD; g_moatMud = FALSE;          // the host has it on, this player off: on
+	h_moat_filled((30 * 80 + 30) * 8); CHECK(mud_cell(30, 30)); CHECK_EQ(t_mm_pace(1, 0), 5);
+	t_rulesV = 0; CHECK_EQ(t_mm_pace(1, 0), 2);
+	g_rulesGet = NULL; g_moatMud = TRUE; BCELL(30, 30)[0] = 0;
 	*(int *)0x00553030 = mp;
 	g_moatMud = FALSE;
 	h_moat_filled((30 * 80 + 30) * 8); CHECK(!mud_cell(30, 30));

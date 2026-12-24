@@ -27,6 +27,11 @@ it. It will be taken down on request from the rights holders.
   its brightness and contrast adjusted by `tools/town_dark.py`, after a darkened reference picture; nothing is
   repainted, and the art is still AllYourBases' and CaptainRoberts'. Like the rest of the art, it is meant only for use with a copy of
   the game you own.
+- In 1.10.2 the Town Center pictures, its workers and the peasants (the seasonal ones and the ones without
+  seasons) are repainted from that art and the game's own with an AI image model (Google's Nano Banana, on
+  fal.ai) and fitted back onto it. The woodcutter stays CaptainRoberts' own drawing.
+- The army captains' portraits and trait pictures (`sprites/captains.bin`, since 1.10.2) are new pictures made
+  with the same AI image model, not the game's art.
 - The seasonal battlefield tiles (the `t32_` files ending in `_spring`, `_autumn` and `_winter`) are not
   community art: they are the game's own tiles, upscaled like the rest and recoloured by
   `tools/season_battle.py`. No AI image model was used for the recolouring.

@@ -288,7 +288,8 @@ static void mods_list_text(char *out, int cap)
 #define L2MAP_SLOTS 16
 #define L2MAP_PL8_HEAD (8 + 20 * 16)
 #define L2MAP_PL8_SIZE (L2MAP_PL8_HEAD + 4 * L2MAP_MINI)
-#define L2MAP_NAME 24            // (the longest of the game's 44 is 11 letters; the list is narrow)
+#define L2MAP_NAME 24
+#define L2MAP_SHOWN 104     // as wide as a name shows in the map list (l2map_short)
 #define L2MAP_COUNTY 32
 typedef struct { BYTE *data; char name[L2MAP_NAME], county[17][L2MAP_COUNTY], rel[MOD_REL]; } L2MAP;
 static L2MAP g_maps[L2MAP_SLOTS];   // slot 24 + i; data NULL: none
@@ -314,6 +315,31 @@ static const BYTE *l2map_string(const BYTE *p, const BYTE *end, char *out, int c
 	return q < end ? q + 1 : end;
 }
 
+// A map's name cut to what the map list has room for (a longer one ran over its scroll bar), by the width of the list's
+// letters (Fntl2_14.pl8, from the space on; the game's own names are 103 wide at most); a number at its end stays, so
+// "VoncamSea5Player 2" and "... 3" are still two names: "VoncamSe 2".
+static int l2map_width(const char *s, int n)
+{
+	static const BYTE kW[95] = { 4, 3, 8, 4, 4, 11, 4, 4, 5, 5, 6, 7, 4, 5, 3, 6, 10, 9, 9, 10, 11, 10, 10, 10, 10, 10, 3, 4, 4, 5, 4, 7, 4,
+		18, 18, 15, 15, 17, 18, 16, 18, 16, 13, 18, 17, 22, 18, 16, 18, 18, 17, 16, 17, 17, 16, 22, 17, 17, 14, 4, 10, 4, 4, 4, 4,
+		10, 9, 8, 9, 8, 8, 10, 10, 5, 5, 9, 5, 15, 10, 8, 9, 8, 8, 10, 7, 10, 9, 15, 10, 10, 9, 4, 4, 4, 4 };
+	int w = 0;
+	for (int i = 0; i < n; i++) w += (BYTE)s[i] >= 32 && (BYTE)s[i] < 127 ? kW[(BYTE)s[i] - 32] : 10;
+	return w;
+}
+static void l2map_short(char *s)
+{
+	int n = lstrlenA(s), d = n;
+	if (l2map_width(s, n) <= L2MAP_SHOWN) return;
+	while (d && isdigit((BYTE)s[d - 1])) d--;
+	int tail = n - d;                                 // digits at the end
+	if (tail > 3) { tail = 0; d = n; }
+	int room = L2MAP_SHOWN - (tail ? l2map_width(s + d, tail) + l2map_width(" ", 1) : 0), keep = d;
+	while (keep && (s[keep - 1] == ' ' || l2map_width(s, keep) > room)) keep--;
+	if (tail) { s[keep++] = ' '; memmove(s + keep, s + d, tail); keep += tail; }
+	s[keep] = 0;
+}
+
 // A .l2map file read whole (b, n bytes) into m; stem: its file name, for a map without a name. FALSE: not a map.
 static BOOL l2map_parse(const BYTE *b, DWORD n, const char *stem, L2MAP *m)
 {
@@ -328,6 +354,7 @@ static BOOL l2map_parse(const BYTE *b, DWORD n, const char *stem, L2MAP *m)
 	if (!county) return FALSE;
 	const BYTE *p = b + L2MAP_BIN, *end = b + n;
 	p = l2map_string(p, end, m->name, sizeof m->name, stem);
+	l2map_short(m->name);
 	for (int c = 0; c <= 16; c++) {
 		char def[8];
 		snprintf(def, sizeof def, "CTY%d", c);

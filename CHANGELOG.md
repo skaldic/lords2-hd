@@ -3,6 +3,38 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.2
+
+- **Your own coat of arms:** F10 → Coats of arms opens the new `crests` folder: put PNG pictures there (the ones
+  Korvus's [coat of arms page](https://lord-editor.200.work/crest/) saves fit as they are) and choose one with
+  a click. It shows on
+  your lord's shields and on your banner among the greatest nobles, inside a rim of your lord's colour.
+  Troops, flags and counties keep their colours.
+- **Coats of arms in multiplayer:** the players see each other's. A player with an older version can still join: they see
+  the game's own shields, and everyone plays the original rules, as with any mix of versions.
+  Show coats of arms (`Crests`): On, Mine only, Off.
+- **Army captains** (F10 → Experimental, off by default; single player campaigns): every lord's army has a
+  named captain with a portrait, a background and a profile. Captains gain experience and levels from the
+  battles they win, and earn traits you choose. Right-click an army to see its captain; both captains show
+  before and after a battle. You choose who leads when armies join or split. Backgrounds, traits and
+  ratings are titles only: battles and marching stay as they were. You can switch it in the middle of a
+  campaign.
+- **Multiplayer mods, the host decides:** the host's F11 settings for the Black Death, uncapped resources,
+  resource multiplier, field reclaim, weather, pillaging, unit stats and unit costs now count for every
+  player, and so does the mud in filled moats. They are fixed when the game starts. Every player needs
+  1.10.2; otherwise everyone plays the original rules. Game speed, population average, army size and
+  icons, and the Buildings tab stay single player only.
+- **F11 in a multiplayer game** shows the host's values ("Host: 10x") or "Single player only", and a
+  click there no longer changes a setting that does nothing.
+- **Another Lords2.exe:** the lobby and a banner warn when a player's `Lords2.exe` is not the same file
+  as the host's, which puts the game out of sync.
+- **Town Center:** its art is repainted in finer detail for every season, peasants and
+  workers included.
+- **Maps from the map editor:** a long map name no longer runs over the map list's scroll bar.
+- **County map:** no more black squares in the land outside the counties, at the left of the wide map.
+- **Multiplayer logs:** the summary in the host's `session.txt` counts the sync checks again (it said 0
+  when the host left first).
+
 ## New in 1.10.1
 
 - **Battles:** one click ends the result scroll, and the battle report is written on the same, taller
