@@ -438,13 +438,16 @@ static BOOL ev_hook(void)
 		logf_("army events off: the battle's result or the load isn't hooked");
 		return FALSE;
 	}
+	// (the joining may have the mercenary fix's hook, h_combine, on it: ours then goes behind that one)
+	BOOL behind = o_combine && *(const BYTE *)0x004aa181 == 0xE9;
 	for (int i = 0; i < n; i++)
-		if (memcmp((const void *)(DWORD_PTR)site[i].at, site[i].code, 6)) {
+		if (!(behind && site[i].at == 0x004aa181) && memcmp((const void *)(DWORD_PTR)site[i].at, site[i].code, 6)) {
 			logf_("army events off: unexpected code at %08lx", site[i].at);
 			return FALSE;
 		}
 	for (int i = 0; i < n; i++)
-		if (!hook_code((BYTE *)(DWORD_PTR)site[i].at, site[i].code, 6, site[i].hook, site[i].orig)) {
+		if (behind && site[i].at == 0x004aa181) o_rec_join = o_combine, o_combine = h_rec_join;
+		else if (!hook_code((BYTE *)(DWORD_PTR)site[i].at, site[i].code, 6, site[i].hook, site[i].orig)) {
 			logf_("army events off: no hook at %08lx", site[i].at);
 			return FALSE;
 		}

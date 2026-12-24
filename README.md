@@ -222,6 +222,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
   at the end of the turn, or as soon as it's given an order
+- **Mercenaries hired twice** (`MercenaryFix`): when an army with mercenaries joins another, or strengthens a
+  garrison, the band stays hired. The original put it up for hire again while its men stayed in the army. Found by
+  the open-lords2 project (B309). Multiplayer: the host decides
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few

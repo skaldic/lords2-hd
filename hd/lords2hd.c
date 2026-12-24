@@ -15136,6 +15136,8 @@ static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, voi
 static void (__cdecl *o_sf_battle_end)(int);   // (the screen fixes' and the load fix's hooks, below: the army events
 typedef int (__cdecl *save_read_t)(const char *);   // go through them)
 static save_read_t o_save_read;
+typedef int (__cdecl *combine_t)(int, int);   // (and the mercenary fix's, h_combine: the events hang behind it)
+static combine_t o_combine;
 #include "captains.h"        // [Game] Captains: army captains
 #include "battle_record.h"   // the army events' hooks (rec_install); [Debug] BattleRecord
 
@@ -18465,15 +18467,18 @@ enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS,
 	RU_MUD,       // mud in filled moats: its look and the soldiers' pace on it (the mark is in the battle's own data)
 	RU_HOSTMODS,  // the host's values of the F11 panel's mods (JenShared; dplayx's LF_NetCfgGet)
 	RU_DESIGNS,   // and its castle designs: every player has the game's STNFIEL2.PL8 (g_cdStock)
+	RU_MERCS,     // the mercenary fix (a band hired twice after two armies join, h_combine)
 	RU_COUNT };
 // (RU_ORDERS is no fix: it says every player runs this same DLL, so the new battle orders (B2) may be sent)
 static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders",
-	"load fix", "march fix", "mud in moats", "F11 mods", "castle designs" };
+	"load fix", "march fix", "mud in moats", "F11 mods", "castle designs",
+	"mercenary fix" };
 typedef int (WINAPI *RulesGetFn)(DWORD *);
 static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx)
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
 static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canLoadMap, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
 static BOOL g_fixMarch;   // [Game] MarchFix (stuck armies, march_stub)
+static BOOL g_fixMercs, g_canMercs;   // [Game] MercenaryFix (h_combine)
 static BOOL rule_on(int r, BOOL local)
 {
 	if (!*(int *)0x00553030) return local;
@@ -26789,12 +26794,12 @@ static void mp_rules_sync(void)
 		BOOL mods = memcmp(&own, &none, sizeof own) != 0, designs = memcmp(own.design, none.design, sizeof own.design) != 0;
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
 			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) |
-			(g_canLoadMap ? 1u << RU_LOADMAP : 0) | (g_canMarch ? 1u << RU_MARCH : 0) |
+			(g_canLoadMap ? 1u << RU_LOADMAP : 0) | (g_canMarch ? 1u << RU_MARCH : 0) | (g_canMercs ? 1u << RU_MERCS : 0) |
 			(g_canMud ? 1u << RU_MUD : 0) | (jen_host_can() ? 1u << RU_HOSTMODS : 0) | (cd_ok() && g_cdStock ? 1u << RU_DESIGNS : 0) |
 			bc_rule_can(g_bcModernCan);
 		DWORD want = (!g_mpOffer ? 0 : ((g_jenMods && g_fixRation) ? 1u << RU_RATION : 0) | (g_fixWheat ? 1u << RU_WHEAT : 0) |
 			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) |
-			(g_fixLoadMap ? 1u << RU_LOADMAP : 0) | (g_fixMarch ? 1u << RU_MARCH : 0) |
+			(g_fixLoadMap ? 1u << RU_LOADMAP : 0) | (g_fixMarch ? 1u << RU_MARCH : 0) | (g_fixMercs ? 1u << RU_MERCS : 0) |
 			(g_moatMud ? 1u << RU_MUD : 0) | (mods ? 1u << RU_HOSTMODS : 0) | (designs ? 1u << RU_DESIGNS : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
@@ -27242,8 +27247,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d RunInBackground=%d RetreatFix=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_runBackground, g_fixRetreat);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenaryFix=%d RunInBackground=%d RetreatFix=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -28347,6 +28352,21 @@ static void __cdecl h_turn_marches(void)
 	}
 }
 
+// Mercenaries hired twice (open-lords2's B309). When two armies join, or one strengthens a garrison, FUN_004aa181 hands the
+// band over (+0x195 kind, +0x196 men, +0x197 band) and removes the other army, whose removal sends its band home
+// (FUN_004ac6fe): the band's record (0x568dc0, 0x14 bytes a band: the army that hired it, 0 = for hire) went back to 0
+// with its men still in the army, so it came round again and another army could hire it. Now it names the army it's in.
+#define MERC_ARMY(b) (*(short *)(0x00568dc0 + (b) * 0x14))
+static void __cdecl h_combine(int army, int joins)
+{
+	int band = joins > 0 && joins < 0x97 ? *(BYTE *)(0x0052f247 + joins * 0x1a4) : 0;
+	o_combine(army, joins);
+	if (!rule_on(RU_MERCS, g_fixMercs) || band < 1 || band > 12 || army < 1 || army >= 0x97) return;
+	if (MERC_ARMY(band) || *(BYTE *)(0x0052f247 + army * 0x1a4) != band) return;   // (they didn't join)
+	MERC_ARMY(band) = (short)army;
+	logf_("mercenary fix: band %d stays hired, now in army %d (was in %d)", band, army, joins);
+}
+
 static void install_game_fixes(void)
 {
 	g_mpLogs = GetPrivateProfileIntA("Multiplayer", "MpLogs", 1, g_iniPath) != 0;
@@ -28372,6 +28392,10 @@ static void install_game_fixes(void)
 	g_canMarch = g_canMarch && hook_code((BYTE *)0x004651b9, kStep04M, sizeof kStep04M, h_turn_marches, &o_turn_marches);
 	if (!g_canMarch) g_fixMarch = FALSE;
 	logf_("march fix %s", g_fixMarch ? "on" : "off");
+	g_fixMercs = GetPrivateProfileIntA("Game", "MercenaryFix", 1, g_iniPath) != 0;
+	g_canMercs = hook_code((BYTE *)0x004aa181, kStep10, sizeof kStep10, h_combine, &o_combine);
+	if (!g_canMercs) g_fixMercs = FALSE;
+	logf_("mercenary fix %s", g_fixMercs ? "on" : "off");
 	// Enemy sieges (F9 Battles, single player): at Any army, the default, the hooks only run the
 	// game's own functions.
 	static const BYTE kStep08[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 }, kStep04[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 },
