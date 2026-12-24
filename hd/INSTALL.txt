@@ -133,7 +133,7 @@ NEW IN 1.9.0
   renderer is planned for the next release)
 - Enemy sieges need (F9, Battles): a computer lord besieges a castle only with 2x or 3x its garrison
   (default: Any army, the original)
-- Garrison sizes (F9, Castles; single player): each kind of castle holds its own number of men, 100 to
+- Garrison sizes (F9, Castles; multiplayer: the host's): each kind of castle holds its own number of men, 100 to
   2000, and computer lords plan for the same sizes (default: Original)
 - Soldiers in big battles (F9, Battle screen; off by default, a prototype): more soldiers on the field
   in large battles, each standing for fewer men (MoreFigures)

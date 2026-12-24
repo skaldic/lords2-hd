@@ -1004,7 +1004,7 @@ TEST(jen_castle_design)
 	CHECK_EQ(castle_design_read((const void *)0x00401234, "stnfield.pl8", buf, CD_REC), -1);   // another caller
 	CHECK_EQ(castle_design_read((const void *)0x0047c5e9, "stnfield.pl8", buf, 1000), -1);     // another read
 	*(int *)0x0057a0f0 = 1; CHECK_EQ(t_first(buf), -1); CHECK_EQ(g_cdLastKind, -1); *(int *)0x0057a0f0 = 0;   // a skirmish siege
-	*(int *)0x00553030 = 1; CHECK_EQ(t_first(buf), -1); *(int *)0x00553030 = 0;                                 // multiplayer
+	*(int *)0x00553030 = 1; CHECK_EQ(t_first(buf), -1); *(int *)0x00553030 = 0;                                 // multiplayer, no host's values: t_hostmods.c has them
 	menu_change(M_JEN); CHECK_EQ(t_first(buf), -1); menu_change(M_JEN);                                         // Jen's mods off
 	t_read_back(M_JEN_DESIGN + 4); CHECK_EQ(g_jenDesign[4], 3);   // the ini's name read at start-up
 	*(int *)0x00553528 = 3; CHECK_EQ(t_first(buf), -1); t_second(buf);   // the other kinds keep their own

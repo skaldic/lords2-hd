@@ -5,7 +5,7 @@ modern widescreen monitor, shows the game's art and videos at double detail, and
 play. You need your own copy of the game; the patch changes none of its files.
 
 Current version: **1.10.2** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.0](https://github.com/skaldic/lords2-hd/releases/download/v1.10.0/lords2hd-1.10.0.mp4) ·
+[Watch what's new in 1.10.2](https://github.com/skaldic/lords2-hd/releases/download/v1.10.2/lords2hd-1.10.2.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -651,10 +651,10 @@ fields; Off also stops computer lords raising the people of a threatened county 
 as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
-by the original sizes. In a multiplayer game the host decides: the host's weather, pillaging, field reclaim,
-Black Death, uncapped resources, resource multiplier, unit stats and unit costs are everyone's, fixed when the
-game starts, if every player has the same version of the patch. Game speed, population average, army size and
-icons and the Buildings tab work in single player games only. In `lords2hd.ini` the door and reclaim numbers can be anything
+by the original sizes. In a multiplayer game the host decides: all of the host's mods on these
+tabs, and the garrison sizes of F9 → Castles, are everyone's, fixed when the game starts, if every player has the
+same version of the patch. With Uncapped game speed on at the host's, each player may set their own speed past 10; the
+game keeps to the slowest player. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
 
 Uncapped game speed lets the game speed go past 10 (set back to 10 when turned off); every speed past 10 is the same, as fast as the PC runs the game. The Black Death can be milder
@@ -673,8 +673,9 @@ in `lords2hd.ini` (a missing key is the original), where any value in the range 
 The five castle kinds on the Buildings tab (Jen's Castle Design): a siege on each kind of castle can be fought on one of the game's own
 skirmish castles instead of its usual map, from the next siege. Each kind offers the ones Jen picked as
 fitting it; only the map changes, the castle's garrison and doors stay its kind's. The maps come from the
-game's STNFIEL2.PL8 (it is off if the file is missing). Single player campaign games only, like the
-other mods.
+game's STNFIEL2.PL8 (it is off if the file is missing). Campaign games only, not skirmishes. In multiplayer the
+host's choice counts when every player has that file as the GOG and Steam versions ship it; otherwise every
+castle keeps its usual map.
 
 ![The Performance tab and the FPS counter](https://github.com/skaldic/lords2-hd/releases/latest/download/performance.jpg)
 

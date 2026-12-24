@@ -6006,7 +6006,7 @@ static BOOL mpmsg_apply(BOOL on)
 	return memcmp((const void *)q, want, 8) == 0;
 }
 // The castle and field mods from Jen With a B's Mod Manager (Jen's patch sites and values). In a multiplayer game
-// (DAT_00553030) the field ones are as the host has them (JenShared); the castle ones are the game's own. They
+// (DAT_00553030) they are as the host has them (JenShared). They
 // are changes to the game's code, put in or taken out by jen_sync on the game's thread (window_proc, the F10
 // panel, start-up); each site is checked to hold what was last put there before it is written.
 typedef struct { DWORD at; BYTE n; BYTE game[6], mod[6]; } JenSite;
@@ -6061,7 +6061,7 @@ static int step_next(int v, const int *s, int n) { for (int i = 0; i < n; i++) i
 // Own sizes (F9 > Castles, [Game] OwnGarrisons=1, a player's idea for more figures in sieges; not one of Jen's mods,
 // so it works without them): each kind holds its own number ([Game] PalisadeGarrison .. RoyalCastleGarrison), never
 // more than the army limit, and the AI plans for those same sizes, so computer lords fill bigger castles too (and
-// take the men for them from their counties). Jen's Army size, while on, wins. Single player only.
+// take the men for them from their counties). Jen's Army size, while on, wins.
 static const DWORD kCastleCap[5] = { 150, 200, 200, 400, 600 };
 #define CASTLE_CAP ((DWORD *)0x004d8a10)
 #define AI_CAP_READ 0x0049f28f
@@ -6081,11 +6081,11 @@ enum { JC_FIELD, JC_PILLAGE, JC_DOOR, JC_RECLAIM, JC_GARRISON, JC_COUNT };
 static BOOL g_jcOk[JC_COUNT];   // its sites held the game's code at start-up
 static struct { BOOL fieldOff, pillageOff; int doorIn, doorOut, work, men; DWORD gar[5], garRead; } g_jcNow; // what is in the code now (gar: each castle's; garRead: where the AI reads them)
 // The garrisons each kind holds for a mode, and where the AI's planning reads its sizes (for GAR_ARMY: g_aiCap)
-static DWORD garrison_want(int mode, DWORD lim, DWORD want[5])
+static DWORD garrison_want(int mode, DWORD lim, const short men[5], DWORD want[5])
 {
 	for (int k = 0; k < 5; k++) {
 		g_aiCap[k] = min(lim, kCastleCap[k]);
-		want[k] = mode == GAR_ARMY ? lim : mode == GAR_OWN ? min(lim, (DWORD)g_garMen[k]) : kCastleCap[k];
+		want[k] = mode == GAR_ARMY ? lim : mode == GAR_OWN ? min(lim, (DWORD)men[k]) : kCastleCap[k];
 	}
 	return mode == GAR_ARMY ? (DWORD)g_aiCap : (DWORD)CASTLE_CAP;
 }
@@ -6124,7 +6124,7 @@ static BOOL reclaim_hold(int work, int men)
 	return TRUE;
 }
 // Jen With a B's game, economy and unit mods (Jen's patch sites and values, read from Mod Manager 1.4.1): in a
-// multiplayer game the host's values of some (JenShared), the game's own for the rest, put in by jen_sync. The four that run code of
+// multiplayer game the host's values (JenShared), put in by jen_sync. The four that run code of
 // ours (game speed, resource multiplier, population average, merchant prices) are hooked once at start-up and do
 // what the game does while the g_live* values jen_sync sets say so.
 //
@@ -6303,38 +6303,70 @@ static void unit_read_ini(void)
 			g_unitSet[u][s] = unit_clean(u, s, GetPrivateProfileIntA("Units", key, -1, g_iniPath));
 		}
 }
-// The mods the host decides in a multiplayer game (1.10.2; RU_HOSTMODS): the host's values go to every player with the
-// rules (dplayx's rules.c) and are fixed when the game starts, so every PC works the game out with the same ones. The
-// others (game speed, population average, army size and icons, castle doors, garrisons and designs) stay single player
-// only. What goes over the wire: every player has this same DLL then (the rules' id), so the layout needs no version.
-typedef struct { short fieldOff, pillageOff, work, men, plague, uncap, resMul, unit[UNITS][US_COUNT]; } JenShared;   // (unit: -1 = the game's own)
+// The mods the host decides in a multiplayer game (RU_HOSTMODS; all of them since 1.10.3): the host's values go to every
+// player with the rules (dplayx's rules.c) and are fixed when the game starts, so every PC works the game out with the
+// same ones. The castle designs need the game's STNFIEL2.PL8 too, so they have a rule of their own (RU_DESIGNS). The game
+// speed stays each player's own dial (the players' steps wait for each other): the host allows going past 10 or not.
+// What goes over the wire: every player has this same DLL then (the rules' id), so the layout needs no version.
+typedef struct {
+	int doorIn, doorOut;
+	short fieldOff, pillageOff, work, men, plague, uncap, resMul, pop, army, icons, speed, gar, garMen[5], design[5], unit[UNITS][US_COUNT];
+} JenShared;   // (unit: -1 = the game's own; gar: GAR_*, garMen: with GAR_OWN)
+_Static_assert(sizeof(JenShared) == 8 + 2 * (12 + 5 + 5 + UNITS * US_COUNT), "JenShared: no padding (it is compared and hashed)");
 _Static_assert(sizeof(JenShared) <= 256, "rules.c's RU_CFG_MAX");
+static int g_jenDesign[5];   // castle design, each kind's choice: 0 its own layout, k its k-th skirmish castle (cd_*)
+static int cd_count(int kind);
 static void jen_shared_none(JenShared *j) // the original game
 {
 	memset(j, 0, sizeof *j);
-	j->work = RECLAIM_WORK; j->men = RECLAIM_MEN; j->resMul = 1;
+	j->doorIn = DOOR_IN; j->doorOut = DOOR_OUT;
+	j->work = RECLAIM_WORK; j->men = RECLAIM_MEN; j->resMul = 1; j->army = ARMY_SIZE;
 	for (int u = 0; u < UNITS; u++) for (int s = 0; s < US_COUNT; s++) j->unit[u][s] = -1;
+}
+static void jen_shared_garrisons(JenShared *j) // F9's own sizes: not one of Jen's mods, so with his mods off too
+{
+	if (!g_garOwn) return;
+	j->gar = GAR_OWN;
+	for (int k = 0; k < 5; k++) j->garMen[k] = (short)g_garMen[k];
 }
 static void jen_shared_own(JenShared *j) // this player's own switches
 {
 	jen_shared_none(j);
+	jen_shared_garrisons(j);
+	if (g_jenGarrison == GAR_ARMY) { j->gar = GAR_ARMY; memset(j->garMen, 0, sizeof j->garMen); }   // (Jen's Army size wins)
+	j->doorIn = g_jenDoorIn; j->doorOut = g_jenDoorOut;
 	j->fieldOff = !g_jenFieldLoss; j->pillageOff = !g_jenPillage; j->work = (short)g_jenWork; j->men = (short)g_jenMen;
 	j->plague = (short)g_jenPlague; j->uncap = g_jenUncap != 0; j->resMul = (short)g_jenResMul;
+	j->pop = (short)g_jenPop; j->army = (short)g_jenArmy; j->icons = (short)g_jenIcons; j->speed = g_jenSpeed != 0;
+	for (int k = 0; k < 5; k++) j->design[k] = (short)g_jenDesign[k];
 	for (int u = 0; u < UNITS; u++) for (int s = 0; s < US_COUNT; s++) j->unit[u][s] = (short)g_unitSet[u][s];
+}
+static void jen_shared_run(JenShared *j) // what this player's own game runs, and what they offer as a host
+{
+	if (g_jenMods) { jen_shared_own(j); return; }
+	jen_shared_none(j);
+	jen_shared_garrisons(j);
 }
 static void jen_shared_clean(JenShared *j) // from another PC: every value within what the ini may hold
 {
-	j->fieldOff = j->fieldOff != 0; j->pillageOff = j->pillageOff != 0; j->uncap = j->uncap != 0;
+	j->doorIn = max(1, min(DOOR_MAX, j->doorIn)); j->doorOut = max(1, min(DOOR_MAX, j->doorOut));
+	j->fieldOff = j->fieldOff != 0; j->pillageOff = j->pillageOff != 0; j->uncap = j->uncap != 0; j->speed = j->speed != 0;
 	j->work = max(1, min(RECLAIM_MAX, j->work)); j->men = max(1, min(RECLAIM_MAX, j->men));
 	j->plague = max(0, min(2, j->plague)); j->resMul = max(1, min(RESMUL_MAX, j->resMul));
+	j->pop = j->pop <= 0 ? 0 : max(POP_MIN, min(POP_MAX, j->pop)) / 100 * 100;
+	j->army = max(ARMY_MIN, min(ARMY_MAX, j->army)); j->icons = max(0, min(3, j->icons));
+	j->gar = max(GAR_ORIGINAL, min(GAR_OWN, j->gar));
+	for (int k = 0; k < 5; k++) {
+		j->garMen[k] = j->gar == GAR_OWN ? max(1, min(GARRISON_MAX, j->garMen[k])) : 0;
+		j->design[k] = max(0, min(cd_count(k), j->design[k]));
+	}
 	for (int u = 0; u < UNITS; u++) for (int s = 0; s < US_COUNT; s++) j->unit[u][s] = (short)unit_clean(u, s, j->unit[u][s]);
 }
 static BOOL jen_host_vals(JenShared *j);   // the host's, when this multiplayer game runs them (below, with the rules)
 static void jen_shared_now(JenShared *j)   // what the game runs now
 {
-	if (*(int *)0x00553030) { if (!jen_host_vals(j)) jen_shared_none(j); }
-	else if (g_jenMods) jen_shared_own(j);
-	else jen_shared_none(j);
+	if (!*(int *)0x00553030) jen_shared_run(j);
+	else if (!jen_host_vals(j)) jen_shared_none(j);
 }
 // Whose values the panel shows: 0 this player's (single player), 1 this player's, as the host before the game starts,
 // 2 the host's (a joiner, or the game has started): not to be changed here.
@@ -6391,11 +6423,10 @@ static int pop_births(int target, int pop, int births, int deaths, int emig, int
 	}
 	return r > 0x7fffffff ? births : (int)r;
 }
-// What jen_sync puts in now for these (on: Jen With a B's Mods on, a single player game; j: the values of those the host
-// decides in a multiplayer game). Army size before the army icons and the castle garrisons, which follow it.
-static void jen_econ_sync(BOOL on, const JenShared *j)
+// What jen_sync puts in now for these. Army size before the army icons and the castle garrisons, which follow it.
+static void jen_econ_sync(const JenShared *j)
 {
-	InterlockedExchange(&g_liveSpeed, on && g_jenSpeed && g_jeOk[JE_SPEED]);
+	InterlockedExchange(&g_liveSpeed, j->speed && g_jeOk[JE_SPEED]);
 	if (!g_liveSpeed && g_jeOk[JE_SPEED] && *GAME_SPEED > 100) *GAME_SPEED = 100;   // (Jen's: back to speed 10)
 	int plague = j->plague;
 	if (g_jeOk[JE_PLAGUE] && plague != g_jeNow.plague) {
@@ -6414,16 +6445,16 @@ static void jen_econ_sync(BOOL on, const JenShared *j)
 	}
 	InterlockedExchange(&g_liveUncap, g_jeNow.uncap != RES_CAP);
 	InterlockedExchange(&g_liveResMul, g_jeOk[JE_RESMUL] ? j->resMul : 1);
-	InterlockedExchange(&g_livePop, on && g_jeOk[JE_POP] ? g_jenPop : 0);
-	int army = on ? g_jenArmy : ARMY_SIZE;
+	InterlockedExchange(&g_livePop, g_jeOk[JE_POP] ? j->pop : 0);
+	int army = j->army;
 	if (g_jeOk[JE_ARMY] && army != g_jeNow.army) {
 		BOOL ok = dwords_put(kArmySites, 2, g_jeNow.army, army);
 		g_jeOk[JE_ARMY] = ok;
 		if (ok) g_jeNow.army = army;
 		logf_("army size: %s%d", ok ? "" : "failed: unexpected code; ", army);
 	}
-	int lim = g_jeNow.army, icon1 = on && g_jenIcons ? lim * g_jenIcons / 5 : ICON_1,
-		icon2 = on && g_jenIcons ? lim * (g_jenIcons + 1) / 5 : ICON_2;   // (1 to 3: from 1/5 and 2/5 up to 3/5 and 4/5)
+	int lim = g_jeNow.army, icon1 = j->icons ? lim * j->icons / 5 : ICON_1,
+		icon2 = j->icons ? lim * (j->icons + 1) / 5 : ICON_2;   // (1 to 3: from 1/5 and 2/5 up to 3/5 and 4/5)
 	if (g_jeOk[JE_ICONS] && (icon1 != g_jeNow.icon1 || icon2 != g_jeNow.icon2)) {
 		BOOL ok = dwords_put(&kIconSites[0], 1, g_jeNow.icon1, icon1) && dwords_put(&kIconSites[1], 1, g_jeNow.icon2, icon2);
 		g_jeOk[JE_ICONS] = ok;
@@ -6498,18 +6529,17 @@ static void jen_castle_check(void)
 	for (int j = 0; j < JC_COUNT; j++) if (!g_jcOk[j]) logf_("not hooked: unexpected code at %s", kWhat[j]);
 	jen_econ_check();
 }
-// Puts in what the switches ask for now (in a multiplayer game the host's values, JenShared, and the game's own for the
-// rest; the game's own with Jen With a B's Mods off). Cheap when nothing changed: called for every window message, and
+// Puts in what the switches ask for now (in a multiplayer game the host's, JenShared; the game's own with Jen With a B's
+// Mods off). Cheap when nothing changed: called for every window message, and
 // in a multiplayer game before each message the game takes after the host's values changed (mp_cfg_changed).
 static void jen_sync(void)
 {
-	BOOL on = g_jenMods && !*(int *)0x00553030;
 	JenShared j;
 	jen_shared_now(&j);
 	BOOL fieldOff = j.fieldOff, pillageOff = j.pillageOff;
-	int doorIn = on ? g_jenDoorIn : DOOR_IN, doorOut = on ? g_jenDoorOut : DOOR_OUT;
+	int doorIn = j.doorIn, doorOut = j.doorOut;
 	int work = j.work, men = j.men;
-	jen_econ_sync(on, &j);   // (the army size first: the garrisons follow it)
+	jen_econ_sync(&j);   // (the army size first: the garrisons follow it)
 	if (g_jcOk[JC_FIELD] && fieldOff != g_jcNow.fieldOff) {
 		g_jcOk[JC_FIELD] = sites_put(kFieldLossSites, 2, fieldOff);
 		if (g_jcOk[JC_FIELD]) g_jcNow.fieldOff = fieldOff;
@@ -6537,8 +6567,8 @@ static void jen_sync(void)
 		else logf_("field reclaim: failed: unexpected code");
 	}
 	// (by the army limit as it is now: a garrison follows a changed army size)
-	int mode = on && g_jenGarrison == GAR_ARMY ? GAR_ARMY : g_garOwn && !*(int *)0x00553030 ? GAR_OWN : GAR_ORIGINAL;   // (Jen's Army size wins)
-	DWORD want[5], read = garrison_want(mode, army_limit(), want);
+	int mode = j.gar;
+	DWORD want[5], read = garrison_want(mode, army_limit(), j.garMen, want);
 	if (g_jcOk[JC_GARRISON] && (memcmp(want, g_jcNow.gar, sizeof want) || read != g_jcNow.garRead)) {
 		BOOL ok = memcmp(CASTLE_CAP, g_jcNow.gar, sizeof want) == 0 && *(const DWORD *)(AI_CAP_READ + 3) == g_jcNow.garRead;
 		ok = ok && code_put((DWORD)CASTLE_CAP, want, sizeof want) && code_put(AI_CAP_READ + 3, &read, 4);
@@ -6562,8 +6592,8 @@ static int clamp_ini(const char *key, int def, int most)
 // of stnfield.pl8, read through the file loader by FUN_0047c4ba (its call at 0x47c5e4) and FUN_0047cec1 (0x47cf9d),
 // kind = DAT_00553528 (0 wooden palisade .. 4 royal castle). The skirmish sieges are the 15 castles of STNFIEL2.PL8,
 // in BATTLES.ENG's order (its 0, 1, 4, 5 and 6 are the campaign's five); each kind may take the ones Jen picked as
-// fitting it. From the next siege, in single player campaign games only (not the skirmish sieges, DAT_0057a0f0,
-// nor a multiplayer game); everything about the castle but its map (garrison, doors) stays its kind's.
+// fitting it. From the next siege, in campaign games only (not the skirmish sieges, DAT_0057a0f0), in a multiplayer
+// one as the host has them, when every player has the file as GOG and Steam ship it (RU_DESIGNS); everything about the castle but its map (garrison, doors) stays its kind's.
 #define CD_REC 0x1900
 #define CD_LAYOUTS 15
 #define CD_KIND ((const int *)0x00553528)
@@ -6575,12 +6605,14 @@ static const char *const kCdName[CD_LAYOUTS] = { "The Palisade", "Castle Acre", 
 	"Portchester", "Expanded Keep" };
 static const signed char kCdChoices[5][3] = { { 2, -1, -1 }, { 3, -1, -1 }, { 7, 14, -1 }, { 8, 10, 13 }, { 9, 11, 12 } }; // (Jen's)
 static int cd_count(int kind) { int n = 0; while (n < 3 && kCdChoices[kind][n] >= 0) n++; return n; }
-static int g_jenDesign[5];                          // each kind's choice: 0 its own layout, k its k-th skirmish castle
 static BYTE *g_cdRec;                               // STNFIEL2.PL8's 30 records (NULL: missing, or not as the game's)
 static BOOL g_cdCalls;                              // the two reads are the game's calls (their return addresses are known)
 static int g_cdKind = -1, g_cdLayout = -1;          // what the siege being set up got at its first read
 static int g_cdLastKind = -1, g_cdLastLayout = -1;  // the siege set up last (both layers given)
 static BOOL cd_ok(void) { return g_cdRec && g_cdCalls; }
+#define CD_CRC 0xd8739a7b                           // the 30 records' CRC, the same in GOG's and Steam's game
+static BOOL g_cdStock;                              // they are those: a siege in a multiplayer game may use them
+static DWORD crc_block(DWORD h, const BYTE *p, size_t n);
 static void castle_design_load(void)
 {
 	static const char *const kWhere[2] = { "STNFIEL2.PL8", "Pl8\\STNFIEL2.PL8" };   // (where Jen's looks)
@@ -6602,6 +6634,7 @@ static void castle_design_load(void)
 		free(b);
 		g_cdRec = rec;
 	}
+	g_cdStock = g_cdRec && ~crc_block(~0u, g_cdRec, 30 * CD_REC) == CD_CRC;
 	if (!g_cdRec) logf_("castle design: STNFIEL2.PL8 missing or not as the game's, so it is off");
 }
 static BOOL cd_file(const char *name)
@@ -6616,8 +6649,10 @@ static int castle_design_read(const void *ret, const char *name, void *buffer, u
 {
 	if (ret == (const void *)0x0047c5e9) {
 		g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
-		int kind = *CD_KIND, k = kind >= 0 && kind < 5 ? g_jenDesign[kind] : 0;
-		if (!cd_ok() || !g_jenMods || *(const int *)0x00553030 || *CD_SKIRMISH || size != CD_REC || !cd_file(name) ||
+		JenShared j;
+		jen_shared_now(&j);
+		int kind = *CD_KIND, k = kind >= 0 && kind < 5 ? j.design[kind] : 0;
+		if (!cd_ok() || *CD_SKIRMISH || size != CD_REC || !cd_file(name) ||
 			k < 1 || k > cd_count(kind)) return -1;
 		g_cdKind = kind; g_cdLayout = kCdChoices[kind][k - 1];
 		memcpy(buffer, g_cdRec + 2 * g_cdLayout * CD_REC, CD_REC);
@@ -6752,20 +6787,20 @@ static const char *menu_desc(int i, int line)
 		{ "In a multiplayer game, messages stay up until you close", "them (the original closed most of them at once)" },          // M_JEN_MPMSG
 		{ "On: droughts and storms destroy fields (the original).", "Off: they don't. Multiplayer: the host decides" },           // M_JEN_FIELDS
 		{ "On: armies in an enemy county destroy its fields (the", "original). Off: they don't. Multiplayer: the host decides" },       // M_JEN_PILLAGE
-		{ "Blows a castle's inner door takes before it gives way", "in a siege (original 5000). Single player games only" },       // M_JEN_DOOR_IN
-		{ "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). Single player games only" },      // M_JEN_DOOR_OUT
+		{ "Blows a castle's inner door takes before it gives way", "in a siege (original 5000). Multiplayer: host decides" },       // M_JEN_DOOR_IN
+		{ "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). Multiplayer: host decides" },      // M_JEN_DOOR_OUT
 		{ "Work to reclaim one destroyed field (original 800).", "Multiplayer: the host decides" },                                // M_JEN_WORK
 		{ "The most work a season puts into reclaiming a field", "(original 200). Multiplayer: the host decides" },                     // M_JEN_MEN
-		{ "Original: castles hold 150 to 600 men by their kind.", "Army size: as many as an army may. Single player only" },      // M_JEN_GARRISON
+		{ "Original: castles hold 150 to 600 men by their kind.", "Army size: as an army. Multiplayer: the host decides" },      // M_JEN_GARRISON
 	};   // (lines of up to about 57 letters fit the scroll)
 	static const char *const kDesc2[][2] = {
-		{ "On: the game speed goes past 10; any speed past 10 runs as", "fast as the PC can. Off again: 10. Single player games only" },       // M_JEN_SPEED
+		{ "On: the game speed goes past 10; any speed past 10 runs as", "fast as the PC can. Multiplayer: the host decides" },       // M_JEN_SPEED
 		{ "Milder: the Black Death takes about half as many people.", "Off: it spares every county. Multiplayer: host decides" },     // M_JEN_PLAGUE
-		{ "Steers each county's births towards this population", "in the long run (Jen's). Single player games only" },       // M_JEN_POP
+		{ "Steers each county's births towards this population", "in the long run (Jen's). Multiplayer: the host decides" },       // M_JEN_POP
 		{ "On: an industry's output a season isn't capped at 999", "(wood, iron and stone). Multiplayer: the host decides" },       // M_JEN_UNCAP
 		{ "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. Multiplayer: the host decides" },   // M_JEN_RESMUL
-		{ "The most men in an army (original 1500); castle", "garrisons follow it. Single player games only" },              // M_JEN_ARMY
-		{ "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). Single player games only" },  // M_JEN_ICONS
+		{ "The most men in an army (original 1500); castle", "garrisons follow it. Multiplayer: the host decides" },              // M_JEN_ARMY
+		{ "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). Multiplayer: the host decides" },  // M_JEN_ICONS
 		{ "The unit the rows below change (each has its own).", "Click for the next one" },                                     // M_JEN_UNIT
 		{ "Its strength in close combat.", "Multiplayer: the host decides" },                                                       // US_MELEE
 		{ "How well it stands up to arrows and bolts.", "Multiplayer: the host decides" },                                          // US_RDEF
@@ -6780,7 +6815,7 @@ static const char *menu_desc(int i, int line)
 		{ "What the merchant asks for one (never below its sell", "price) from you and the AI. Multiplayer: the host decides" },        // UC_BUY
 	};
 	if (i >= M_JEN_SPEED && i <= M_JEN_COST_LAST) return kDesc2[i - M_JEN_SPEED][line != 0];
-	if (menu_design(i)) return line ? "skirmish castles. From the next siege; single player only" : "The map its sieges are fought on: its own or one of the";
+	if (menu_design(i)) return line ? "skirmish castles, from the next siege. Multiplayer: the host's" : "The map its sieges are fought on: its own or one of the";
 	return i >= M_JEN_RATION && i < M_JEN_DESIGN ? kDesc[i - M_JEN_RATION][line != 0] : NULL;
 }
 static int menu_tab_count(int tab) { int n = 0; while (n < MENU_ROWS && kMenuTabItems[tab][n] >= 0) n++; return n; }
@@ -6850,30 +6885,19 @@ static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by 
 static void menu18_change(int i);
 // Run as administrator Off, in a game no restart can apply it to (g_daNoWrite): the System tab says why.
 static BOOL menu_system_cant_apply(void) { return !g_runAsAdminSet && g_daNoWrite; }
-// The rows of the mods the host decides in a multiplayer game, and of those that are single player only
+// The rows of the mods the host decides in a multiplayer game
 static BOOL jen_row_shared(int i)
 {
-	return i == M_JEN_FIELDS || i == M_JEN_PILLAGE || i == M_JEN_WORK || i == M_JEN_MEN || i == M_JEN_PLAGUE || i == M_JEN_UNCAP ||
-		i == M_JEN_RESMUL || menu_unit_row(i);
-}
-static BOOL jen_row_single(int i)
-{
-	return i == M_JEN_DOOR_IN || i == M_JEN_DOOR_OUT || i == M_JEN_GARRISON || menu_design(i) || i == M_JEN_SPEED || i == M_JEN_POP ||
-		i == M_JEN_ARMY || i == M_JEN_ICONS || i == M_GARRISON || i == M_GMEN;
+	return (i >= M_JEN_FIELDS && i <= M_JEN_ICONS) || menu_unit_row(i) || i == M_GARRISON || i == M_GMEN;
 }
 // A row that a click can't change now: in a multiplayer game it would do nothing.
-static BOOL menu_mp_locked(int i)
-{
-	int st = jen_mp_state();
-	return (st && jen_row_single(i)) || (st == 2 && (jen_row_shared(i) || i == M_MOATMUD));
-}
+static BOOL menu_mp_locked(int i) { return jen_mp_state() == 2 && (jen_row_shared(i) || i == M_MOATMUD); }
 static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *restart);
 static void menu_value(int i, char *v, int n, BOOL *restart)
 {
 	int st = jen_mp_state();
 	JenShared j;
 	*restart = FALSE;
-	if (st && jen_row_single(i)) { snprintf(v, n, "Single player only"); return; }
 	if (st == 2 && jen_row_shared(i)) jen_shared_now(&j); else jen_shared_own(&j);
 	menu_value_own(i, &j, v, n, restart);
 	if (st != 2 || !(i == M_MOATMUD || jen_row_shared(i)) || !strcmp(v, "-")) return;
@@ -6889,7 +6913,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	if (menu18_row(i)) { menu18_value(i, v, n, restart); return; }
 	if (alerts_row(i)) { alerts_value(i, v, n); return; }
 	if (menu_design(i)) { // a castle kind's siege map
-		int k = i - M_JEN_DESIGN, c = g_jenDesign[k];
+		int k = i - M_JEN_DESIGN, c = js->design[k];
 		snprintf(v, n, "%s%s", c ? kCdName[kCdChoices[k][c - 1]] : "Original", cd_ok() ? "" : " (unavailable)");
 		return;
 	}
@@ -6958,41 +6982,46 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_JEN_FIELDS: snprintf(v, n, "%s%s", !js->fieldOff ? "On (original)" : "Off", g_jcOk[JC_FIELD] ? "" : " (unavailable)"); break;
 	case M_JEN_PILLAGE: snprintf(v, n, "%s%s", !js->pillageOff ? "On (original)" : "Off", g_jcOk[JC_PILLAGE] ? "" : " (unavailable)"); break;
 	case M_JEN_DOOR_IN: case M_JEN_DOOR_OUT: case M_JEN_WORK: case M_JEN_MEN: {
-		int x = i == M_JEN_DOOR_IN ? g_jenDoorIn : i == M_JEN_DOOR_OUT ? g_jenDoorOut : i == M_JEN_WORK ? js->work : js->men;
+		int x = i == M_JEN_DOOR_IN ? js->doorIn : i == M_JEN_DOOR_OUT ? js->doorOut : i == M_JEN_WORK ? js->work : js->men;
 		int orig = i == M_JEN_DOOR_IN ? DOOR_IN : i == M_JEN_DOOR_OUT ? DOOR_OUT : i == M_JEN_WORK ? RECLAIM_WORK : RECLAIM_MEN;
 		BOOL ok = g_jcOk[i == M_JEN_DOOR_IN || i == M_JEN_DOOR_OUT ? JC_DOOR : JC_RECLAIM];
 		snprintf(v, n, "%d%s", x, !ok ? " (unavailable)" : x == orig ? " (original)" : "");
 		break;
 	}
 	case M_JEN_GARRISON:
-		if (g_jenGarrison == GAR_ARMY) snprintf(v, n, "Army size (%lu each)%s", (unsigned long)army_limit(), g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
+		if (js->gar == GAR_ARMY) snprintf(v, n, "Army size (%d each)%s", js->army, g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		else snprintf(v, n, "Original (150 to 600)%s", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
 	case M_GARRISON:
+		if (jen_mp_state() == 2) { snprintf(v, n, "%s", js->gar == GAR_OWN ? "Own sizes" : js->gar ? "Army size" : "Original (150 to 600)"); break; }
 		snprintf(v, n, "%s%s%s", g_garOwn ? "Own sizes" : "Original (150 to 600)",
 			g_garOwn && g_jenMods && g_jenGarrison == GAR_ARMY ? " (Jen's Army size wins)" : "", g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
 	case M_GKIND: snprintf(v, n, "%s", kCastleKind[g_garSel]); break;
 	case M_GMEN: {
+		if (jen_mp_state() == 2) {
+			snprintf(v, n, "%d", js->gar == GAR_ARMY ? js->army : js->gar == GAR_OWN ? min(js->army, js->garMen[g_garSel]) : (int)kCastleCap[g_garSel]);
+			break;
+		}
 		int x = g_garMen[g_garSel];
 		snprintf(v, n, "%d%s%s%s", x, x == (int)kCastleCap[g_garSel] ? " (original)" : "",
 			!g_garOwn ? " (not in use)" : (DWORD)x > army_limit() ? " (held to the army size)" : "",
 			g_jcOk[JC_GARRISON] ? "" : " (unavailable)");
 		break;
 	}
-	case M_JEN_SPEED: snprintf(v, n, "%s%s", g_jenSpeed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
+	case M_JEN_SPEED: snprintf(v, n, "%s%s", js->speed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", js->plague == 2 ? "Off" : js->plague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
-		if (g_jenPop) snprintf(v, n, "%d%s", g_jenPop, g_jeOk[JE_POP] ? "" : " (unavailable)");
+		if (js->pop) snprintf(v, n, "%d%s", js->pop, g_jeOk[JE_POP] ? "" : " (unavailable)");
 		else snprintf(v, n, "Original%s", g_jeOk[JE_POP] ? "" : " (unavailable)");
 		break;
 	case M_JEN_UNCAP: snprintf(v, n, "%s%s", js->uncap ? "On (99,999,999)" : "Off (original: 999)", g_jeOk[JE_RESCAP] ? "" : " (unavailable)"); break;
 	case M_JEN_RESMUL: snprintf(v, n, "%dx%s%s", js->resMul, js->resMul == 1 ? " (original)" : "", g_jeOk[JE_RESMUL] ? "" : " (unavailable)"); break;
-	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", g_jenArmy, g_jenArmy == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
+	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", js->army, js->army == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
 	case M_JEN_ICONS:
 		// (about 32 letters fit the scroll beside the labels)
-		if (g_jenIcons && g_jeOk[JE_ICONS]) snprintf(v, n, "%d/5 and %d/5 (%d and %d)", g_jenIcons, g_jenIcons + 1, g_jenArmy * g_jenIcons / 5, g_jenArmy * (g_jenIcons + 1) / 5);
-		else if (g_jenIcons) snprintf(v, n, "%d/5 and %d/5 (unavailable)", g_jenIcons, g_jenIcons + 1);
+		if (js->icons && g_jeOk[JE_ICONS]) snprintf(v, n, "%d/5 and %d/5 (%d and %d)", js->icons, js->icons + 1, js->army * js->icons / 5, js->army * (js->icons + 1) / 5);
+		else if (js->icons) snprintf(v, n, "%d/5 and %d/5 (unavailable)", js->icons, js->icons + 1);
 		else snprintf(v, n, "Off (original: 300 and 600)%s", g_jeOk[JE_ICONS] ? "" : " (unavailable)");
 		break;
 	case M_JEN_UNIT: case M_JEN_UNIT_C: snprintf(v, n, "%s", kUnitName[g_unitSel]); break;
@@ -7070,7 +7099,7 @@ static void resound_sample(void)
 }
 static void menu_change(int i)
 {
-	if (menu_mp_locked(i)) { logf_("settings panel: %s not changed (a multiplayer game: %s)", kMenuLabel[i], jen_row_single(i) ? "single player only" : "the host decides"); return; }
+	if (menu_mp_locked(i)) { logf_("settings panel: %s not changed (a multiplayer game: the host decides)", kMenuLabel[i]); return; }
 	if (menu18_row(i)) { menu18_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	if (alerts_row(i)) { alerts_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	switch (i) {
@@ -7174,7 +7203,7 @@ static void menu_change(int i)
 		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
-	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the game's own in a multiplayer game)
+	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_GMEN)) jen_sync();   // (in at once; the host's in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
@@ -16134,7 +16163,7 @@ static void menu_scroll_draw(void)
 	}
 	if (g_menuTab == TAB_CASTLES) { // under its 3 rows (the last ends at y0 + 117)
 		ctext("At once, for you and the computer lords", x0, y0 + 200, MS_W, small, ink);
-		ctext("Single player only; Jen's Army size (F11) wins", x0, y0 + 214, MS_W, small, ink);
+		ctext("Jen's Army size (F11) wins. Multiplayer: the host's", x0, y0 + 214, MS_W, small, ink);
 	}
 	if (g_menuTab == TAB_MOVEMENT) {
 		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
@@ -18372,10 +18401,11 @@ enum { RU_RATION, RU_WHEAT, RU_CASTLECAP, RU_SIEGE, RU_ORDERS,
 	RU_MARCH,     // the march fix (stuck armies, march_stub)
 	RU_MUD,       // mud in filled moats: its look and the soldiers' pace on it (the mark is in the battle's own data)
 	RU_HOSTMODS,  // the host's values of the F11 panel's mods (JenShared; dplayx's LF_NetCfgGet)
+	RU_DESIGNS,   // and its castle designs: every player has the game's STNFIEL2.PL8 (g_cdStock)
 	RU_COUNT };
 // (RU_ORDERS is no fix: it says every player runs this same DLL, so the new battle orders (B2) may be sent)
 static const char *const kRuleName[RU_COUNT] = { "ration fix", "wheat fix", "castle cap fix", "siege garrison fix", "new battle orders",
-	"load fix", "march fix", "mud in moats", "F11 mods" };
+	"load fix", "march fix", "mud in moats", "F11 mods", "castle designs" };
 typedef int (WINAPI *RulesGetFn)(DWORD *);
 static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx)
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
@@ -18397,13 +18427,15 @@ static BOOL jen_host_vals(JenShared *j)
 {
 	if (!rule_on(RU_HOSTMODS, FALSE) || !g_cfgGet || g_cfgGet(j, sizeof *j) != sizeof *j) return FALSE;
 	jen_shared_clean(j);
+	if (!rule_on(RU_DESIGNS, FALSE)) memset(j->design, 0, sizeof j->design);
 	return TRUE;
 }
 // This PC can play the host's values: every site they change held the game's own code and data
 static BOOL jen_host_can(void)
 {
-	return g_cfgGet && g_jcOk[JC_FIELD] && g_jcOk[JC_PILLAGE] && g_jcOk[JC_RECLAIM] && g_jeOk[JE_PLAGUE] && g_jeOk[JE_RESCAP] &&
-		g_jeOk[JE_RESMUL] && g_jeOk[JE_UNITS] && g_jeOk[JE_BUY];
+	for (int i = 0; i < JC_COUNT; i++) if (!g_jcOk[i]) return FALSE;
+	for (int i = 0; i < JE_COUNT; i++) if (!g_jeOk[i]) return FALSE;
+	return g_cfgGet != NULL;
 }
 // From our dplayx on the game's thread: the host's rules or values changed, and the game is about to take the next
 // message (the start of the game, say, which must find them in).
@@ -26621,18 +26653,18 @@ static void mp_rules_sync(void)
 	}
 	if (set) {
 		JenShared own, none;   // our mods' values, for the game if we host it: before the rules that say they count
-		jen_shared_own(&own); jen_shared_none(&none);
+		jen_shared_run(&own); jen_shared_none(&none);
 		if (g_cfgSet) g_cfgSet(&own, sizeof own);   // (dplayx hears only of a change)
-		BOOL mods = g_jenMods && memcmp(&own, &none, sizeof own) != 0;
+		BOOL mods = memcmp(&own, &none, sizeof own) != 0, designs = memcmp(own.design, none.design, sizeof own.design) != 0;
 		DWORD can = (g_rationHooked ? 1u << RU_RATION : 0) | (g_canWheat ? 1u << RU_WHEAT : 0) |
 			(g_canCastleCap ? 1u << RU_CASTLECAP : 0) | (g_canSiege ? 1u << RU_SIEGE : 0) | (g_ordOn ? 1u << RU_ORDERS : 0) |
 			(g_canLoadMap ? 1u << RU_LOADMAP : 0) | (g_canMarch ? 1u << RU_MARCH : 0) |
-			(g_canMud ? 1u << RU_MUD : 0) | (jen_host_can() ? 1u << RU_HOSTMODS : 0) |
+			(g_canMud ? 1u << RU_MUD : 0) | (jen_host_can() ? 1u << RU_HOSTMODS : 0) | (cd_ok() && g_cdStock ? 1u << RU_DESIGNS : 0) |
 			bc_rule_can(g_bcModernCan);
 		DWORD want = (!g_mpOffer ? 0 : ((g_jenMods && g_fixRation) ? 1u << RU_RATION : 0) | (g_fixWheat ? 1u << RU_WHEAT : 0) |
 			(g_fixCastleCap ? 1u << RU_CASTLECAP : 0) | (g_fixSiegeGarrison ? 1u << RU_SIEGE : 0) |
 			(g_fixLoadMap ? 1u << RU_LOADMAP : 0) | (g_fixMarch ? 1u << RU_MARCH : 0) |
-			(g_moatMud ? 1u << RU_MUD : 0) | (mods ? 1u << RU_HOSTMODS : 0)) |
+			(g_moatMud ? 1u << RU_MUD : 0) | (mods ? 1u << RU_HOSTMODS : 0) | (designs ? 1u << RU_DESIGNS : 0)) |
 			bc_rule_want(g_hostBattleControls);   // (the battle controls: whatever HostOffersFixes says)
 		want |= g_ordOn ? 1u << RU_ORDERS : 0;   // (whatever the host offers: it only says the DLLs match)
 		if (g_modsToDplay) can |= 1u << RU_MODS, want |= 1u << RU_MODS;   // (the same: the mods match)
@@ -26666,7 +26698,10 @@ static void mp_rules_sync(void)
 	if (cfg != loggedCfg) {
 		loggedCfg = cfg;
 		if (cfg) logf_("multiplayer F11 mods: the host's values %08lx (resources %dx%s, black death %d, reclaim %d and %d a season, weather %s, pillaging %s)",
-			(unsigned long)cfg, hv.resMul, hv.uncap ? " uncapped" : "", hv.plague, hv.work, hv.men, hv.fieldOff ? "off" : "on", hv.pillageOff ? "off" : "on");
+			(unsigned long)cfg, hv.resMul, hv.uncap ? " uncapped" : "", hv.plague, hv.work, hv.men, hv.fieldOff ? "off" : "on", hv.pillageOff ? "off" : "on"),
+			logf_("multiplayer F11 mods: army size %d, icons %d, population %d, speed past 10 %s, doors %d and %d, garrisons %d (%d %d %d %d %d), castle designs %d %d %d %d %d",
+				hv.army, hv.icons, hv.pop, hv.speed ? "allowed" : "off", hv.doorIn, hv.doorOut, hv.gar, hv.garMen[0], hv.garMen[1], hv.garMen[2], hv.garMen[3], hv.garMen[4],
+				hv.design[0], hv.design[1], hv.design[2], hv.design[3], hv.design[4]);
 		else if (game) logf_("multiplayer F11 mods: the game's own values");
 	}
 	maps_mp_sync();   // (the map list, when maps from mods go off or on for the game)
@@ -28277,7 +28312,7 @@ static void install_game_fixes(void)
 	BOOL msgOn = g_jenMods && g_mpMsgFix;
 	logf_("multiplayer message fix %s", mpmsg_apply(msgOn) ? (msgOn ? "on" : "off") : "failed: unexpected code at 00472f20");
 
-	// Jen With a B's castle and field mods (jen_sync): single player only; each as the game's own unless its switch says
+	// Jen With a B's castle and field mods (jen_sync): each as the game's own unless its switch says
 	// otherwise.
 	g_jenFieldLoss = GetPrivateProfileIntA("Game", "FieldDestruction", 1, g_iniPath) != 0;
 	g_jenPillage = GetPrivateProfileIntA("Game", "Pillaging", 1, g_iniPath) != 0;

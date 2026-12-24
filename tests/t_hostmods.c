@@ -32,7 +32,7 @@ TEST(host_mods_are_everyones_in_multiplayer)
 	CHECK_EQ(*(BYTE *)0x00449c79, 0xE9); CHECK_EQ(*(BYTE *)0x00466814, 0xE9);
 	CHECK(unit_holds(1, US_RSTR, 150)); CHECK(unit_holds(1, US_RANGE, 15));   // the host's, and not this player's own 20
 	CHECK(unit_holds(1, UC_SELL, 8)); CHECK_EQ(*live, 8); CHECK_EQ(g_liveBuy[kUnitPrice[1]], 40);
-	CHECK_EQ(*(DWORD *)0x00483aeb, DOOR_IN); CHECK_EQ(*(DWORD *)0x004a97c4, ARMY_SIZE);   // single player only: the game's own
+	CHECK_EQ(*(DWORD *)0x00483aeb, DOOR_IN); CHECK_EQ(*(DWORD *)0x004a97c4, ARMY_SIZE);   // the host's, and not this player's 10000 and 2000
 	g_jenMods = FALSE; g_jenResMul = 5; jen_sync(); CHECK_EQ(g_liveResMul, 10);   // this player's switches change nothing
 	g_jenMods = TRUE; g_jenResMul = 3;
 	MP_SESSION = 0; jen_sync();                                // back in single player: this player's own
@@ -75,7 +75,7 @@ TEST(host_mods_panel_says_who_decides)
 	MP_SESSION = 1;
 	menu_value(M_JEN_RESMUL, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: 10x"));
 	menu_value(M_JEN_STAT + US_RSTR, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: 150"));
-	menu_value(M_JEN_DOOR_IN, v, sizeof v, &rs); CHECK(!strcmp(v, "Single player only"));
+	menu_value(M_JEN_DOOR_IN, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: 5000 (original)"));
 	menu_change(M_JEN_RESMUL); CHECK_EQ(g_jenResMul, 3); CHECK_EQ(g_liveResMul >= 1, 1);   // a joiner's click does nothing
 	menu_change(M_JEN_DOOR_IN); CHECK_EQ(g_jenDoorIn, DOOR_IN);
 	menu_reset_jen(); CHECK_EQ(g_jenResMul, 3);
@@ -84,9 +84,76 @@ TEST(host_mods_panel_says_who_decides)
 	t_hm_lobby(TRUE, TRUE, FALSE);                             // the host before the start: its own, to change
 	menu_value(M_JEN_RESMUL, v, sizeof v, &rs); CHECK(!strcmp(v, "3x"));
 	menu_change(M_JEN_RESMUL); CHECK_EQ(g_jenResMul, 4);
-	menu_change(M_JEN_DOOR_IN); CHECK_EQ(g_jenDoorIn, DOOR_IN);   // (single player only, for the host too)
+	menu_change(M_JEN_DOOR_IN); CHECK_EQ(g_jenDoorIn, 10000);
 	t_hm_lobby(TRUE, TRUE, TRUE);                              // and once the game has started
 	menu_change(M_JEN_RESMUL); CHECK_EQ(g_jenResMul, 4);
+	menu_change(M_JEN_DOOR_IN); CHECK_EQ(g_jenDoorIn, 10000);
 	for (int i = 0; i < M_COUNT; i++) { menu_value(i, v, sizeof v, &rs); if (menu_mp_locked(i)) CHECK(strlen(v) <= 32); }
 	t_hm_end();
+}
+
+TEST(host_mods_armies_castles_and_speed)   // (1.10.3: the ones that were single player only)
+{
+	t_hm_start();
+	g_jenArmy = 2000; g_jenPop = 500; g_garOwn = TRUE; g_garMen[4] = 900;
+	jen_sync(); CHECK_EQ(CASTLE_CAP[4], 900);
+	t_hm.army = 3000; t_hm.icons = 2; t_hm.pop = 2500; t_hm.speed = 1; t_hm.doorIn = 80000; t_hm.doorOut = 100000; t_hm.gar = GAR_ARMY;
+	MP_SESSION = 1; mp_cfg_changed();
+	CHECK_EQ(*(DWORD *)0x004a97c4, 3000); CHECK_EQ(*(DWORD *)0x004aa1b5, 3000); CHECK_EQ(g_livePop, 2500);
+	CHECK_EQ(*(DWORD *)0x00465257, 1200); CHECK_EQ(*(DWORD *)0x004652b7, 1800);
+	CHECK_EQ(*(DWORD *)0x00483aeb, 80000); CHECK_EQ(*(DWORD *)0x00484ac7, 100000);
+	for (int k = 0; k < 5; k++) CHECK_EQ(CASTLE_CAP[k], 3000);
+	CHECK_EQ(*(DWORD *)(AI_CAP_READ + 3), (DWORD)g_aiCap); CHECK_EQ(g_aiCap[4], 600);
+	CHECK(l2hd_speed_free(GAME_SPEED)); *GAME_SPEED = 150; jen_sync(); CHECK_EQ(*GAME_SPEED, 150);
+	t_hm.speed = 0; jen_sync(); CHECK(!l2hd_speed_free(GAME_SPEED)); CHECK_EQ(*GAME_SPEED, 100);
+	t_hm.gar = GAR_OWN; for (int k = 0; k < 5; k++) t_hm.garMen[k] = (short)(100 * (k + 1)); t_hm.garMen[4] = 9000;
+	jen_sync(); CHECK_EQ(CASTLE_CAP[0], 100); CHECK_EQ(CASTLE_CAP[3], 400); CHECK_EQ(CASTLE_CAP[4], 3000);   // (held to the army size)
+	char v[96]; BOOL rs;
+	menu_value(M_GARRISON, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: Own sizes"));
+	g_garSel = 3; menu_value(M_GMEN, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: 400")); g_garSel = 0;
+	menu_value(M_JEN_ARMY, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: 3000"));
+	t_rulesV = 0; jen_sync();                                  // a player can't: the original game for everyone
+	CHECK_EQ(*(DWORD *)0x004a97c4, ARMY_SIZE); CHECK_EQ(CASTLE_CAP[4], 600); CHECK_EQ(g_livePop, 0); CHECK_EQ(*(DWORD *)0x00483aeb, DOOR_IN);
+	MP_SESSION = 0; jen_sync(); CHECK_EQ(*(DWORD *)0x004a97c4, 2000); CHECK_EQ(CASTLE_CAP[4], 900); CHECK_EQ(g_livePop, 500);
+	JenShared j, none;                                         // what a host offers
+	jen_shared_none(&none);
+	g_jenMods = FALSE; jen_shared_run(&j); CHECK_EQ(j.gar, GAR_OWN); CHECK_EQ(j.garMen[4], 900); CHECK_EQ(j.army, ARMY_SIZE);
+	g_garOwn = FALSE; jen_shared_run(&j); CHECK(!memcmp(&j, &none, sizeof j));   // his mods off: nothing
+	g_jenMods = TRUE;
+	t_hm_end();
+	CHECK_EQ(*(DWORD *)0x004a97c4, ARMY_SIZE); CHECK_EQ(CASTLE_CAP[4], 600);
+}
+
+TEST(host_mods_castle_designs)
+{
+	BYTE buf[CD_REC];
+	char p[MAX_PATH]; t_path(p, sizeof p, "STNFIEL2.PL8");
+	t_write_stnfiel2();
+	t_hm_start();
+	*(int *)0x0057a0f0 = 0; *(int *)0x00553528 = 4;
+	CHECK(cd_ok()); CHECK(!g_cdStock);                         // (the tests' own file isn't the game's: this player couldn't)
+	g_jenDesign[4] = 1; t_hm.design[4] = 3;                    // Chambers here, Goodrich at the host's
+	CHECK_EQ(t_first(buf), CD_REC); CHECK_EQ(g_cdLayout, 9); t_second(buf);
+	MP_SESSION = 1;
+	CHECK_EQ(t_first(buf), -1);                                // a player without the game's file: every castle its own map
+	t_rulesV |= 1u << RU_DESIGNS;
+	CHECK_EQ(t_first(buf), CD_REC); CHECK_EQ(buf[0], 2 * 12 + 1); CHECK_EQ(t_second(buf), CD_REC); CHECK_EQ(g_cdLastLayout, 12);
+	char v[96]; BOOL rs;
+	menu_value(M_JEN_DESIGN + 4, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: Goodrich"));
+	menu_change(M_JEN_DESIGN + 4); CHECK_EQ(g_jenDesign[4], 1);
+	*(int *)0x00553528 = 3; CHECK_EQ(t_first(buf), -1); t_second(buf);   // a kind the host left alone
+	t_hm_end();
+	DeleteFileA(p); t_shipped_settings();
+}
+
+TEST(host_mods_wire_bounds_for_armies_and_castles)
+{
+	JenShared j;
+	memset(&j, 0x7f, sizeof j); jen_shared_clean(&j);
+	CHECK_EQ(j.doorIn, DOOR_MAX); CHECK_EQ(j.army, ARMY_MAX); CHECK_EQ(j.pop, POP_MAX); CHECK_EQ(j.icons, 3); CHECK_EQ(j.speed, 1);
+	CHECK_EQ(j.gar, GAR_OWN); CHECK_EQ(j.garMen[0], GARRISON_MAX);
+	for (int k = 0; k < 5; k++) CHECK_EQ(j.design[k], cd_count(k));
+	memset(&j, 0x80, sizeof j); jen_shared_clean(&j);
+	CHECK_EQ(j.doorOut, 1); CHECK_EQ(j.army, ARMY_MIN); CHECK_EQ(j.pop, 0); CHECK_EQ(j.icons, 0); CHECK_EQ(j.gar, GAR_ORIGINAL); CHECK_EQ(j.design[4], 0);
+	j.pop = 760; jen_shared_clean(&j); CHECK_EQ(j.pop, 700);   // (in hundreds, as Jen's)
 }
