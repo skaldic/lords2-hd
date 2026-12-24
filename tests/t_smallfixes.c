@@ -40,16 +40,15 @@ TEST(battle_result_scroll_held_unless_clicked)
 
 TEST(version_shown_on_the_main_menu_and_in_f10)
 {
-	BYTE screen = *(BYTE *)0x004eac50; int panel = *(int *)0x005530f0; BOOL mods = g_menuMods, battle = g_menuBattle;
+	BYTE screen = *(BYTE *)0x004eac50; int panel = *(int *)0x005530f0;
 	*(BYTE *)0x004eac50 = 0x1f; *(int *)0x005530f0 = 1; CHECK(ver_on());     // the front panel
 	*(BYTE *)0x004eac50 = 0; CHECK(!ver_on());                               // the county map
 	g_scrollScreen = 0x1f; CHECK(ver_on()); g_scrollScreen = 0;              // F10's scroll being drawn over the menu
 	*(BYTE *)0x004eac50 = 0x1f;
 	*(int *)0x005530f0 = 4; CHECK(!ver_on());                                // a panel behind it
 	*(BYTE *)0x004eac50 = 0x13; *(int *)0x005530f0 = 1; CHECK(!ver_on());    // in a game
-	g_menuMods = g_menuBattle = FALSE;
 	CHECK(!strcmp(menu_title(), "Lords II HD  " L2HD_VERSION));
-	*(BYTE *)0x004eac50 = screen; *(int *)0x005530f0 = panel; g_menuMods = mods; g_menuBattle = battle;
+	*(BYTE *)0x004eac50 = screen; *(int *)0x005530f0 = panel;
 }
 
 TEST(battle_result_video_held_on_its_last_picture)

@@ -6,6 +6,7 @@ that builds the patch (llvm-mingw, 32-bit). The five hook tests also need a copy
 ```powershell
 tests\run.ps1                # build and run everything; exit code 0 = all passed
 tests\run.ps1 -Filter pak    # only the tests whose name contains "pak"
+tests\run.ps1 -Parts 1       # one after another (otherwise six parts run at the same time)
 tests\run.ps1 -GameExe "D:\L2HD-test\Lords of the Realm II\Lords2.exe"   # with the hook tests (or set L2HD_GAME_EXE)
 ```
 

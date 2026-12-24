@@ -246,10 +246,10 @@ TEST(hooks_menu_bar_mods_and_hd)   // the menu bar: Help named Mods (Mod Menu fi
 	CHECK(!strcmp(menu_bar_text(TXT_MODS, 0), "Mods"));
 	CHECK(!strcmp(menu_bar_text(TXT_MODS, 3), "Building Mods")); CHECK(!strcmp(menu_bar_text(TXT_MODS, 7), "Fixes"));
 	CHECK(!strcmp(menu_bar_text(TXT_HD, 0), "HD"));
-	CHECK(!strcmp(menu_bar_text(TXT_HD, 3), "Quality of life"));
-	CHECK(!strcmp(menu_bar_text(TXT_HD, 4), "System")); CHECK(!strcmp(menu_bar_text(TXT_HD, 5), "Battles"));
-	CHECK(g_barHd.items == g_hdItems && g_barHd.count == HD_LINES && HD_LINES == 5);
-	CHECK(g_hdItems[4].fn == bar_hd4 && g_hdItems[4].y == 80);
+	CHECK(!strcmp(menu_bar_text(TXT_HD, 1), "Profiles")); CHECK(!strcmp(menu_bar_text(TXT_HD, 3), "General"));
+	CHECK(!strcmp(menu_bar_text(TXT_HD, 5), "Battles")); CHECK(!strcmp(menu_bar_text(TXT_HD, 8), "Experimental"));
+	CHECK(g_barHd.items == g_hdItems && g_barHd.count == HD_LINES && HD_LINES == 8);
+	CHECK(g_hdItems[7].fn == bar_hd7 && g_hdItems[7].y == 140);
 	// the 4:3 county map (the shields from x 270): Help named Mods, Mod Menu first, then HD; the fifth unclickable
 	*(int *)0x0057c8fc = 0;
 	CHECK_EQ(menu_bar_layout(), 4);
@@ -276,38 +276,38 @@ TEST(hooks_menu_bar_mods_and_hd)   // the menu bar: Help named Mods (Mod Menu fi
 	*(void **)0x00522cac = &g_bar[2];                         // a list open: the layout stays
 	*(int *)0x0057c8fc = 1; CHECK_EQ(menu_bar_layout(), 4); *(int *)0x0057c8fc = 0;
 	*(void **)0x00522cac = NULL;
-	// HD > Quality of life: the panel opens at that tab once the button is up, a few frames on
+	// HD > General: the window opens there once the button is up, a few frames on
 	Surface *back = g_back; g_back = NULL;
 	BOOL remote = g_remote; g_remote = TRUE; g_lbDown = TRUE;
-	g_menuOpen = FALSE;
+	t_window_reset();
 	bar_hd2();
 	for (int i = 0; i < 6; i++) menu_pending_tick();
 	CHECK(!g_menuOpen);                                       // the button still down
 	g_lbDown = FALSE;
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && !g_menuMods); CHECK_EQ(g_menuTab, 2);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, 2);
 	menu_toggle();
-	bar_hd3();                                                // HD > System: the F10 panel's fourth tab
+	bar_hd6();                                                // HD > System
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && !g_menuBattle && !g_menuMods); CHECK_EQ(g_menuTab, TAB_SYSTEM);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_SYSTEM);
 	menu_toggle();
-	bar_hd4();                                                // HD > Battles: the battle settings panel
+	bar_hd4();                                                // HD > Battles
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && g_menuBattle); CHECK_EQ(g_menuTab, TAB_BATTLES);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_BATTLES);
 	menu_toggle();
-	bar_mod_menu();                                           // (Help as) Mods > Mod Menu: the Jen With a B's Mods panel
+	bar_mod_menu();                                           // (Help as) Mods > Mod Menu: Game rules
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && g_menuMods);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_GAME);
 	menu_toggle();
 	bar_mods2();                                              // Mods > Building Mods: that tab
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && g_menuMods); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
 	menu_toggle();
 	bar_mods6();                                              // Mods > Fixes, the last line: the last tab
 	for (int i = 0; i < 6; i++) menu_pending_tick();
-	CHECK(g_menuOpen && g_menuMods); CHECK_EQ(g_menuTab, TAB_FIXES);
+	CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_FIXES);
 	menu_toggle();
-	g_menuMods = g_menuBattle = FALSE; g_menuTab = 0; g_remote = remote; g_back = back;
+	t_window_reset(); g_remote = remote; g_back = back;
 	free(log);
 	t_unmap_game();
 }

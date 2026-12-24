@@ -216,14 +216,9 @@ TEST(battle_save_written_once_when_on)
 	t_saves_done();
 }
 
-// On F10's Experimental tab, after the 2.5D rows and County looks. F10 shows seven tabs (on two lines): the patch's
-// four, Experimental, Alerts and County map; the menu bar's HD list keeps a line for each of the four, then Battles.
+// In the window's Experimental section, after the 2.5D rows and County looks.
 TEST(saves_rows_are_on_f10s_experimental_tab)
 {
-	BOOL mods = g_menuMods, battle = g_menuBattle;
-	g_menuMods = g_menuBattle = FALSE;
-	CHECK_EQ(MENU_TABS, 20);
-	CHECK_EQ(menu_tabs_shown(), 8);
 	CHECK(menu_tab_shown(TAB_DEBUG));
 	CHECK_EQ(menu_tab_count(TAB_DEBUG), 7);
 	CHECK_EQ(kMenuTabItems[TAB_DEBUG][0], M_DBG_25D);
@@ -234,18 +229,16 @@ TEST(saves_rows_are_on_f10s_experimental_tab)
 	CHECK_EQ(kMenuTabItems[TAB_DEBUG][6], M_CAPTAINS);
 	CHECK(!strcmp(kMenuLabel[M_QSAVE], "Quicksave keys"));
 	CHECK(!strcmp(kMenuLabel[M_BSAVE], "Save before battles"));
-	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
-	g_menuMods = FALSE; g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_DEBUG));
-	g_menuMods = mods; g_menuBattle = battle;
+	CHECK_EQ(menu_section_of(TAB_DEBUG), SEC_EXPERIMENTAL);
 	char v[64]; BOOL r;
 	// 2.5D switched on after a start with it off: the rows say it waits for a restart
 	{
 		BOOL b = g_b25dSet, t = g_tiltSet, h = g_hgSet, hh = g_hgHooked, gp = g_gpuWanted, sc = g_scCan, z = g_battleZoomSet; int k = g_scKey;
 		g_b25dSet = g_tiltSet = g_hgSet = g_hgHooked = g_gpuWanted = g_battleZoomSet = TRUE; g_scCan = FALSE; g_scKey = -1;
-		for (int i = 0; i < 3; i++) { CHECK(menu_value_shown(kMenuTabItems[TAB_DEBUG][i], v, sizeof v)); CHECK(!strcmp(v, "On (restart to apply)")); }
-		g_tiltSet = FALSE; CHECK(!menu_value_shown(M_DBG_TILT, v, sizeof v)); CHECK(!strcmp(v, "Off")); g_tiltSet = TRUE;
-		g_b25dSet = FALSE; for (int i = 0; i < 3; i++) CHECK(!menu_value_shown(kMenuTabItems[TAB_DEBUG][i], v, sizeof v));
-		g_b25dSet = g_scCan = TRUE; for (int i = 0; i < 3; i++) { CHECK(!menu_value_shown(kMenuTabItems[TAB_DEBUG][i], v, sizeof v)); CHECK(!strcmp(v, "On")); }
+		for (int i = 0; i < 3; i++) { CHECK(t_value_waits(kMenuTabItems[TAB_DEBUG][i], v, sizeof v)); CHECK(!strcmp(v, "On")); }
+		g_tiltSet = FALSE; CHECK(!t_value_waits(M_DBG_TILT, v, sizeof v)); CHECK(!strcmp(v, "Off")); g_tiltSet = TRUE;
+		g_b25dSet = FALSE; for (int i = 0; i < 3; i++) CHECK(!t_value_waits(kMenuTabItems[TAB_DEBUG][i], v, sizeof v));
+		g_b25dSet = g_scCan = TRUE; for (int i = 0; i < 3; i++) { CHECK(!t_value_waits(kMenuTabItems[TAB_DEBUG][i], v, sizeof v)); CHECK(!strcmp(v, "On")); }
 		g_b25dSet = b; g_tiltSet = t; g_hgSet = h; g_hgHooked = hh; g_gpuWanted = gp; g_scCan = sc; g_battleZoomSet = z; g_scKey = k;
 	}
 	g_saveOk = TRUE; g_saveKeys = FALSE;

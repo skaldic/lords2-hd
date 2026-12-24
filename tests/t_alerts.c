@@ -303,7 +303,7 @@ TEST(alerts_history_is_a_page_of_the_settings_scroll)
 {
 	ta_reset();
 	Surface *back = g_back; g_back = NULL;                 // (the scroll isn't drawn: no game to draw it)
-	g_menuOpen = FALSE; g_menuHist = FALSE; g_menuMods = g_menuBattle = FALSE;
+	g_menuOpen = FALSE; g_menuHist = FALSE; 
 	al_push(AL_LETTER, 0, 0, FALSE, "a letter", FALSE);
 	CHECK(!alerts_key(WM_KEYDOWN, 'H'));                   // history off: H is the game's
 	g_alHist = TRUE;
@@ -333,7 +333,7 @@ TEST(alerts_history_click_goes_there_or_closes)
 {
 	ta_reset();
 	Surface *back = g_back; g_back = NULL;
-	g_menuOpen = FALSE; g_menuHist = FALSE; g_menuMods = g_menuBattle = FALSE;
+	g_menuOpen = FALSE; g_menuHist = FALSE; 
 	g_alHist = g_alGoTo = TRUE;
 	al_push(AL_LETTER, 2, 0, FALSE, "Low Morale - Essex", FALSE);
 	al_hist_toggle();
@@ -342,25 +342,13 @@ TEST(alerts_history_click_goes_there_or_closes)
 	g_alHistRows = 1; g_alRowOf[0] = 0;
 	SetRect(&g_alRowRect[0], 16, 60, 432, 75);
 	SetRect(&g_menuBox, 0, 0, 448, 288);
-	menu_click(-1, -1, 200, 150);                          // on the scroll, not on a line: stays
+	menu_click(200, 150);                          // on the scroll, not on a line: stays
 	CHECK(AL_HIST_OPEN);
-	menu_click(-1, -1, 200, 66);                           // on the line: closed (and the map sent to county 2)
+	menu_click(200, 66);                           // on the line: closed (and the map sent to county 2)
 	CHECK(!g_menuOpen && !g_menuHist);
 	al_hist_toggle();
-	menu_click(-1, -1, 600, 400);                          // outside: closed
+	menu_click(600, 400);                          // outside: closed
 	CHECK(!g_menuOpen && !g_menuHist);
 	g_msDrawn = 0;
 	g_back = back;
-}
-
-TEST(alerts_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
-{
-	int six[6] = { 50, 85, 105, 45, 90, 45 };   // Display, Performance, Quality of life, System, Experimental, Alerts (about)
-	CHECK_EQ(menu_tab_split(six, 6, 8), 3);    // 240 + 16 against 180 + 16
-	int even[4] = { 40, 40, 40, 40 };
-	CHECK_EQ(menu_tab_split(even, 4, 8), 2);
-	int lop[3] = { 200, 10, 10 };              // one wide tab: alone on the first line
-	CHECK_EQ(menu_tab_split(lop, 3, 8), 1);
-	int two[2] = { 10, 300 };
-	CHECK_EQ(menu_tab_split(two, 2, 8), 1);
 }

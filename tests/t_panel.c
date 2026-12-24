@@ -263,3 +263,24 @@ TEST(panel_soft_icon_edge_only_over_the_plates_hd)
 	CHECK(!g_sprValid[104 * MAX_W + 505]);                    // nothing written where there was no plate
 	t_so_teardown();
 }
+
+/* What the game draws under the open settings window goes back when it closes (ms_drawn_over). */
+TEST(window_keeps_what_the_game_draws_under_it)
+{
+	enum { W = 160, H = 96 };
+	static BYTE now[W * H], snap[W * H], under[W * H], take[W * H], letter[W * H];
+	for (int i = 0; i < W * H; i++) { snap[i] = (BYTE)(10 + t_rand() % 6); under[i] = 1; letter[i] = (BYTE)(10 + t_rand() % 6); }
+	memcpy(now, snap, sizeof now);
+	for (int y = 40; y < 52; y++) for (int x = 40; x < 52; x++) now[y * W + x] = 99;   // a cart: left out
+	CHECK_EQ(ms_drawn_over(now, W, snap, under, take, W, H), 0); CHECK_EQ(under[45 * W + 45], 1);
+	memset(now, 77, sizeof now);                                                       // the whole map drawn again
+	CHECK_EQ(ms_drawn_over(now, W, snap, under, take, W, H), W * H); CHECK_EQ(under[5], 77);
+	memcpy(now, snap, sizeof now);                                                     // a letter, in the window's own colours
+	for (int y = 16; y < 80; y++) memcpy(now + y * W + 24, letter + y * W + 24, 104);
+	CHECK(ms_drawn_over(now, W, snap, under, take, W, H) > 104 * 64 * 98 / 100);
+	int wrong = 0, out = 0;
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		if (y >= 16 && y < 80 && x >= 24 && x < 128) wrong += under[y * W + x] != letter[y * W + x]; else out += under[y * W + x] != 77;
+	}
+	CHECK(wrong < 104 * 64 / 100); CHECK(out <= 2 * (104 + 64));                       // nothing round it but its rim
+}

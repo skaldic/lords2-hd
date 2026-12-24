@@ -790,6 +790,7 @@ TEST(captain_box_lines_fit_their_column_and_the_list_covers_the_window)
 		static BYTE font[65536];
 		CHECK(fread(font, 1, sizeof font, f) > 8 + 16 * 100);
 		fclose(f);
+		DWORD old; VirtualProtect((void *)0x00401000, 0x1000, PAGE_EXECUTE_READWRITE, &old);   // (whichever test came before)
 		int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
 		CHECK_EQ(width("Own castle: takes 10% less hand", font), 223);
 		for (int t = 1; t <= CAP_TRAITS + 1; t++) {

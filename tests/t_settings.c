@@ -148,9 +148,10 @@ TEST(settings_ini_marks_its_version_for_the_installer)
 TEST(f10_every_item_on_one_tab_with_a_label)
 {
 	int seen[M_COUNT] = { 0 };
+	BOOL jen = g_jenMods; g_jenMods = TRUE;      // (off, their pages keep only the switch)
 	for (int t = 0; t < MENU_TABS; t++) {
 		int n = menu_tab_count(t);
-		CHECK(n >= (t != TAB_CONTROLS) && n <= MENU_ROWS);   // (Controls: text only)
+		CHECK(n >= (t != TAB_CONTROLS && t != TAB_PROFILES) && n <= MENU_ROWS);   // (Controls: text only; Profiles: its list)
 		CHECK_EQ(kMenuTabItems[t][n], -1);      // ends the tab
 		for (int r = 0; r < n; r++) {
 			int it = kMenuTabItems[t][r];
@@ -164,6 +165,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 		REQUIRE(kMenuLabel[i] && kMenuLabel[i][0]);
 		for (int j = 0; j < i; j++) CHECK(strcmp(kMenuLabel[i], kMenuLabel[j]) != 0);
 	}
+	g_jenMods = jen;
 	for (int f = 0; f < BF_COUNT; f++) {        // the Battles switches are in the order of their fixes
 		char want[64]; snprintf(want, sizeof want, "GetPrivateProfileIntA(\"Game\", \"%s\", 1,", kBfKey[f]);
 		char *src = t_slurp("hd\\lords2hd.c");
@@ -338,10 +340,11 @@ static int t_read_back(int i)
 	}
 }
 
-TEST(f10_changes_are_saved_and_read_back)
+/* Every sixth row from the first given: six tests, for run.ps1's parts. */
+static void t_saved_and_read_back(int from)
 {
 	t_shipped_settings();
-	for (int i = 0; i < M_COUNT; i++) {
+	for (int i = from; i < M_COUNT; i += 6) {
 		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
 		if (i == M_CREST_PICK || i == M_CREST_DIR) continue;   // (a file's name, and a folder to open: t_crest.c)
 		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST || i == M_JEN_PILLAGE ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
@@ -370,6 +373,12 @@ TEST(f10_changes_are_saved_and_read_back)
 		t_shipped_settings();
 	}
 }
+TEST(f10_changes_are_saved_and_read_back_1) { t_saved_and_read_back(0); }
+TEST(f10_changes_are_saved_and_read_back_2) { t_saved_and_read_back(1); }
+TEST(f10_changes_are_saved_and_read_back_3) { t_saved_and_read_back(2); }
+TEST(f10_changes_are_saved_and_read_back_4) { t_saved_and_read_back(3); }
+TEST(f10_changes_are_saved_and_read_back_5) { t_saved_and_read_back(4); }
+TEST(f10_changes_are_saved_and_read_back_6) { t_saved_and_read_back(5); }
 
 /* The README's table of the F10 settings: | Tab | Setting | Choices | Default | `key` | */
 TEST(f10_readme_table_matches_the_panel)
@@ -431,8 +440,7 @@ TEST(f10_readme_table_matches_the_panel)
 TEST(f10_system_tab_run_as_administrator)
 {
 	t_shipped_settings();
-	g_menuMods = g_menuBattle = FALSE;
-	CHECK_EQ(TAB_SYSTEM, 3);                    // F10's fourth tab, after Quality of life
+	CHECK_EQ(TAB_SYSTEM, 3);                    // F10's fourth page, after General
 	REQUIRE(!strcmp(kMenuTab[TAB_SYSTEM], "System"));
 	CHECK(menu_tab_shown(TAB_SYSTEM));
 	CHECK_EQ(kMenuTabItems[TAB_SYSTEM][0], M_RUNASADMIN); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][1], M_MODS); CHECK_EQ(kMenuTabItems[TAB_SYSTEM][2], -1);
@@ -441,7 +449,7 @@ TEST(f10_system_tab_run_as_administrator)
 	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);    // as it ships: as Windows starts it
 	menu_change(M_RUNASADMIN);                  // from the next start: the panel asks for a restart
 	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "Off")); CHECK(rs);
-	char shown[96]; menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off (restart to apply)"));
+	char shown[96]; t_value_waits(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off"));
 	CHECK_EQ(GetPrivateProfileIntA("Display", "RunAsAdmin", -1, g_iniPath), 0);
 	menu_change(M_RUNASADMIN);                  // back to how the game started: nothing to restart for
 	menu_value(M_RUNASADMIN, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
@@ -452,18 +460,17 @@ TEST(f10_run_as_administrator_off_says_when_it_cant_apply)
 {
 	// Steam's copy started as administrator in a folder the player can't write to: Off can't restart it (run_as_admin.h)
 	t_shipped_settings();
-	g_menuMods = g_menuBattle = FALSE;
 	g_daNoWrite = TRUE;
 	char shown[96];
-	menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "On"));   // On: as it is, nothing to say
+	t_value_waits(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "On"));   // On: as it is, nothing to say
 	CHECK(!menu_system_cant_apply());
 	menu_change(M_RUNASADMIN);
-	CHECK(!menu_value_shown(M_RUNASADMIN, shown, sizeof shown));     // Off: no restart would apply it
+	CHECK(!t_value_waits(M_RUNASADMIN, shown, sizeof shown));     // Off: no restart would apply it
 	CHECK(!strcmp(shown, "Off (can't apply here)"));
 	CHECK(menu_system_cant_apply());                                  // and the System tab says why
 	for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) CHECK(strlen(kSystemNoWrite[k]) <= 50);   // (the scroll's width)
 	g_daNoWrite = FALSE;
-	menu_value_shown(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off (restart to apply)"));
+	t_value_waits(M_RUNASADMIN, shown, sizeof shown); CHECK(!strcmp(shown, "Off"));
 	CHECK(!menu_system_cant_apply());
 	t_shipped_settings();
 }
@@ -539,36 +546,58 @@ TEST(settings_blue_shield)
 	CHECK(g_blueShield);
 }
 
-TEST(f9_battle_panel_has_the_battle_tabs)
+/* The window closed and at Display, as at start-up, every section at its first page. */
+static void t_window_reset(void)
+{
+	static const int first[SECTIONS] = { TAB_PROFILES, 0, 2, TAB_COUNTY, TAB_BATTLES, TAB_CASTLES, TAB_GAME, TAB_STATS, TAB_SYSTEM, TAB_DEBUG };
+	g_menuOpen = FALSE; g_menuHist = FALSE; g_menuTab = 0; g_menuSel = 0; g_msDrawn = 0;
+	menu_type_stop(); menu_prof_quiet();
+	for (int s = 0; s < SECTIONS; s++) { CHECK_EQ(kSection[s].page[0], first[s]); g_secPage[s] = first[s]; }
+}
+TEST(settings_window_every_page_in_one_section)
+{
+	int seen[MENU_TABS] = { 0 };
+	for (int s = 0; s < SECTIONS; s++) {
+		CHECK(kSection[s].name && kSection[s].name[0]);
+		for (int p = 0; kSection[s].page[p] >= 0; p++) { REQUIRE(p < SEC_PAGES); seen[(int)kSection[s].page[p]]++; CHECK_EQ(menu_section_of(kSection[s].page[p]), s); }
+	}
+	for (int t = 0; t < MENU_TABS; t++) CHECK_EQ(seen[t], 1);
+	for (int i = 0; i < M_COUNT; i++) {              // every row says what it does, in lines that fit
+		REQUIRE(menu_desc(i, 0) && menu_desc(i, 1)); CHECK(menu_desc(i, 0)[0] != 0);
+		for (int l = 0; l < 2; l++) { if (strlen(menu_desc(i, l)) > 62) printf("    %s: %s\n", kMenuLabel[i], menu_desc(i, l)); CHECK(strlen(menu_desc(i, l)) <= 62); }
+	}
+}
+TEST(settings_window_keys_go_to_its_sections)
 {
 	t_shipped_settings();
-	Surface *back = g_back; g_back = NULL;      // (the panel isn't drawn: no game to draw it)
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0;
-	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
-	CHECK(menu_key(VK_F9));                     // F9: the battle settings, their own tabs only
-	CHECK(g_menuOpen && g_menuBattle && !g_menuMods); CHECK_EQ(g_menuTab, TAB_BATTLES);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CASTLES);
-	CHECK(!strcmp(menu_title(), "Battle  settings"));   // (two spaces: the title lettering's space is narrow)
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BSCREEN);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab wraps within the panel
-	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CASTLES);
-	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
-	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings
-	CHECK(g_menuOpen && !g_menuBattle); CHECK_EQ(g_menuTab, 0);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY || k == TAB_CREST);
-	CHECK(menu_key(VK_F9)); CHECK(g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // back where it was left
-	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                     // its own key closes it
-	CHECK(menu_key(VK_F10)); CHECK(!g_menuBattle);
-	SetRect(&g_menuBattleLinkW, 100, 100, 300, 120); g_msDrawn = 0;   // the HD panel's line to it
-	SetRectEmpty(&g_menuLinkW); SetRectEmpty(&g_menuResetW);
-	menu_click(150, 110, 0, 0);
-	CHECK(g_menuOpen && g_menuBattle); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
-	CHECK(menu_key(VK_ESCAPE)); CHECK(!g_menuOpen);
-	SetRectEmpty(&g_menuBattleLinkW);
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0; g_back = back;
-	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
+	Surface *back = g_back; g_back = NULL;      // (the window isn't drawn: no game to draw it)
+	t_window_reset();
+	CHECK(menu_key(VK_F9)); CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_BATTLES);      // F9: Battles
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
+	CHECK(menu_key(VK_F9)); CHECK(!g_menuOpen);                                    // its own key closes it
+	CHECK(menu_key(VK_F9)); CHECK_EQ(g_menuTab, TAB_MOVEMENT);                       // back where it was left
+	CHECK(menu_key(VK_F11)); CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_GAME);       // F11 from it: Game rules, the window stays
+	CHECK(menu_key(VK_F9)); CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_MOVEMENT);
+	CHECK(menu_key(VK_F10)); CHECK(!g_menuOpen);                                   // F10 closes it from anywhere
+	CHECK(menu_key(VK_F10)); CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_MOVEMENT);   // and opens it where it was left
+	menu_set_tab(TAB_PROFILES);
+	int was[MENU_TABS] = { 0 }, n = 0;                                             // Tab: through every page once, and round
+	do { was[g_menuTab]++; menu_step_tab(1); } while (++n < 40 && g_menuTab != TAB_PROFILES);
+	for (int t = 0; t < MENU_TABS; t++) CHECK_EQ(was[t], menu_tab_shown(t));
+	menu_step_tab(-1); CHECK_EQ(g_menuTab, TAB_DEBUG);
+	CHECK(menu_key(VK_NEXT)); CHECK_EQ(g_menuTab, TAB_PROFILES);                      // Page Down and Up: the sections
+	CHECK(menu_key(VK_NEXT)); CHECK_EQ(menu_section(), SEC_DISPLAY);
+	CHECK(menu_key(VK_PRIOR)); CHECK_EQ(menu_section(), SEC_PROFILES);
+	menu_set_tab(TAB_CASTLES); menu_set_tab(TAB_PROFILES);
+	g_msDrawn = 1; SetRect(&g_menuBox, 0, 0, 600, 400);                             // the sections and pages clicked
+	SetRect(&g_menuNav[SEC_CASTLES], 10, 100, 100, 120); menu_click(50, 110); CHECK_EQ(g_menuTab, TAB_CASTLES);
+	SetRectEmpty(&g_menuNav[SEC_CASTLES]);
+	SetRect(&g_menuTabRect[TAB_BUILDINGS], 200, 50, 260, 70); menu_click(210, 60); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
+	SetRectEmpty(&g_menuTabRect[TAB_BUILDINGS]);
+	menu_click(300, 300); CHECK(g_menuOpen);                                       // on it, on nothing: stays
+	menu_click(700, 300); CHECK(!g_menuOpen);                                      // outside: closes
+	SetRectEmpty(&g_menuBox);
+	t_window_reset(); g_back = back;
 	t_shipped_settings();
 }
 TEST(f9_controls_tab_only_with_modern)
@@ -579,17 +608,15 @@ TEST(f9_controls_tab_only_with_modern)
 	int state = *(int *)0x0057c8fc, mp = *(int *)0x00553030;
 	g_bcOk = TRUE; g_bcSet = g_bcModern = g_bcInBattle = FALSE;
 	*(int *)0x0057c8fc = 0; *(int *)0x00553030 = 0;
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0;
-	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
-	CHECK(!menu_tab_shown(TAB_CONTROLS));       // not on the HD panel
+	t_window_reset();
 	CHECK(menu_key(VK_F9));
 	CHECK(!menu_tab_shown(TAB_CONTROLS));       // Classic: no tab
 	g_bcSet = TRUE;                             // Modern chosen: there at once
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= TAB_BATTLES && k <= TAB_CONTROLS);
-	menu_set_tab(TAB_CASTLES);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BATTLES);   // Tab goes through it
-	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
+	CHECK(menu_tab_shown(TAB_CONTROLS));
+	menu_set_tab(TAB_BSCREEN);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_CASTLES);   // Tab goes through it
+	menu_step_tab(-1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
 	CHECK_EQ(menu_tab_count(TAB_CONTROLS), 0);  // no rows: these keys turn its pages and change nothing
 	char *before = NULL, *after = NULL;
 	FILE *f = fopen(g_iniPath, "rb");
@@ -606,30 +633,29 @@ TEST(f9_controls_tab_only_with_modern)
 		CHECK_EQ(g_helpPage, page);
 	}
 	g_helpPage = 0;
-	CHECK(menu_key(VK_PRIOR)); CHECK_EQ(g_helpPage, HELP_PAGES - 1);   // round from the first to the last, and back
-	CHECK(menu_key(VK_NEXT)); CHECK_EQ(g_helpPage, 0);
+	CHECK(menu_key(VK_UP)); CHECK_EQ(g_helpPage, HELP_PAGES - 1);   // round from the first to the last, and back
+	CHECK(menu_key(VK_DOWN)); CHECK_EQ(g_helpPage, 0);
 	menu_wheel(-WHEEL_DELTA); CHECK_EQ(g_helpPage, 1);        // the wheel: down is the next page
 	menu_wheel(WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);
 	menu_wheel(-WHEEL_DELTA / 2); CHECK_EQ(g_helpPage, 0);    // a fine wheel: a page a whole notch
 	menu_wheel(-WHEEL_DELTA / 2); CHECK_EQ(g_helpPage, 1);
 	menu_wheel(-WHEEL_DELTA / 2); menu_wheel(WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);   // turned back
-	g_msDrawn = 0;                              // Previous and Next clicked (the plain panel's)
-	RECT box = g_menuBoxW, b0 = g_helpBtnW[0], b1 = g_helpBtnW[1];
-	SetRect(&g_menuBoxW, 0, 0, 500, 500); SetRect(&g_helpBtnW[0], 10, 400, 90, 420); SetRect(&g_helpBtnW[1], 400, 400, 490, 420);
-	menu_click(450, 410, 0, 0); CHECK_EQ(g_helpPage, 1);
-	menu_click(50, 410, 0, 0); CHECK_EQ(g_helpPage, 0);
-	menu_click(250, 410, 0, 0); CHECK_EQ(g_helpPage, 0); CHECK(g_menuOpen);   // (between them: nothing)
+	RECT box = g_menuBox, b0 = g_helpBtn[0], b1 = g_helpBtn[1];   // Previous and Next clicked
+	SetRect(&g_menuBox, 0, 0, 500, 500); SetRect(&g_helpBtn[0], 10, 400, 90, 420); SetRect(&g_helpBtn[1], 400, 400, 490, 420);
+	menu_click(450, 410); CHECK_EQ(g_helpPage, 1);
+	menu_click(50, 410); CHECK_EQ(g_helpPage, 0);
+	menu_click(250, 410); CHECK_EQ(g_helpPage, 0); CHECK(g_menuOpen);   // (between them: nothing)
 	menu_set_tab(TAB_BATTLES); menu_wheel(-WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);   // the other tabs have no pages
 	menu_set_tab(TAB_CONTROLS);
-	g_menuBoxW = box; g_helpBtnW[0] = b0; g_helpBtnW[1] = b1;
+	g_menuBox = box; g_helpBtn[0] = b0; g_helpBtn[1] = b1;
 	f = fopen(g_iniPath, "rb");
 	REQUIRE(f);
 	fread(after, 1, 65535, f); fclose(f);
 	CHECK(before[0] && !strcmp(before, after));
 	free(before); free(after);
-	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the panel on Castles
+	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the window at Battles' first page
 	CHECK(!menu_tab_shown(g_menuTab));
-	menu_set_tab(0); CHECK_EQ(g_menuTab, TAB_CASTLES);    // (as the panel does when drawn)
+	menu_set_tab(g_menuTab); CHECK_EQ(g_menuTab, TAB_BATTLES);    // (as the panel does when drawn)
 	*(int *)0x0057c8fc = 2; g_bcInBattle = TRUE;   // in a battle
 	g_bcModern = TRUE; CHECK(menu_tab_shown(TAB_CONTROLS));    // one on Modern, Classic chosen for the next
 	*(int *)0x00553030 = 1; CHECK(menu_tab_shown(TAB_CONTROLS));   // multiplayer, the host locked Modern
@@ -648,48 +674,34 @@ TEST(f9_controls_tab_only_with_modern)
 	g_helpPage = 0;
 	g_bcSet = set; g_bcOk = ok; g_bcModern = modern; g_bcInBattle = in;
 	*(int *)0x0057c8fc = state; *(int *)0x00553030 = mp;
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0; g_back = back;
-	g_tabOf[PANEL_HD] = 0; g_tabOf[PANEL_BATTLE] = TAB_BATTLES;
+	t_window_reset(); g_back = back;
 	t_shipped_settings();
 }
-TEST(f11_jen_panel_only_with_its_switch)
+TEST(f11_jen_pages_only_with_their_switch)
 {
 	t_shipped_settings();
-	Surface *back = g_back; g_back = NULL;      // (the panel isn't drawn: no game to draw it)
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0;
+	Surface *back = g_back; g_back = NULL;      // (the window isn't drawn: no game to draw it)
+	t_window_reset();
 	CHECK(g_jenMods);                           // on as shipped: the message fix in
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
 	CHECK(g_rationHooked);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k < TAB_BATTLES || k == TAB_DEBUG || k == TAB_ALERTS || k == TAB_COUNTY || k == TAB_CREST);   // F10: the patch's 4 tabs, Experimental, Alerts and County map (the battle ones: F9)
-	CHECK(menu_key(VK_F11));                    // F11: the Jen With a B's Mods panel, its own tabs only
-	CHECK(g_menuOpen && g_menuMods);
-	CHECK_EQ(g_menuTab, TAB_GAME);              // Jen's groups: Game, Economy, Building and Unit Mods, then the fixes
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k >= MODS_TAB0 && k < TAB_DEBUG);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_BUILDINGS);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_UNITS);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_STATS);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_COSTS);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_FIXES);
-	menu_set_tab(g_menuTab + 1); CHECK_EQ(g_menuTab, TAB_GAME);    // Tab wraps within the panel
-	menu_set_tab(g_menuTab - 1); CHECK_EQ(g_menuTab, TAB_FIXES);
-	CHECK(menu_key(VK_F10));                    // F10 from it: the HD settings, at their last tab
-	CHECK(g_menuOpen && !g_menuMods); CHECK_EQ(g_menuTab, 0);
-	g_menuTab = 2;
-	CHECK(menu_link_shown());                   // Quality of life: the line to the Jen With a B's Mods panel
-	CHECK(menu_key(VK_F11));
-	CHECK(g_menuMods); CHECK_EQ(g_menuTab, TAB_FIXES);             // back at its last tab
-	CHECK(menu_key(VK_F11));                    // its own key closes it
-	CHECK(!g_menuOpen);
-	CHECK(menu_key(VK_F11)); CHECK_EQ(g_menuTab, TAB_FIXES);       // and opens it again where it was left
+	CHECK(menu_key(VK_F11)); CHECK(g_menuOpen); CHECK_EQ(g_menuTab, TAB_GAME);   // Jen's groups, his fixes
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_ECONOMY);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_UNITS);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_FIXES);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_STATS); CHECK(menu_reset_shown());
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_COSTS);
+	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_SYSTEM); CHECK(!menu_reset_shown());
 	CHECK(menu_key(VK_ESCAPE)); CHECK(!g_menuOpen);
-	CHECK(menu_key(VK_F10)); CHECK(!g_menuMods); CHECK_EQ(g_menuTab, 2);   // F10 too
-	CHECK(menu_key(VK_F10)); CHECK(!g_menuOpen);
-	menu_change(M_JEN);                         // off: no panel (F11 is the game's), the game's own code
+	CHECK_EQ(menu_tab_count(TAB_GAME), 5); CHECK_EQ(kMenuTabItems[TAB_GAME][0], M_JEN);
+	menu_change(M_JEN);                         // off: only the switch is left of them (F11 is the game's), the game's own code
 	CHECK(!g_jenMods);
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x0F);
 	CHECK(!menu_key(VK_F11)); CHECK(!g_menuOpen);
-	g_menuTab = 2; CHECK(!menu_link_shown());
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k != TAB_CONTROLS && (k <= TAB_GAME || k >= TAB_DEBUG));
+	CHECK_EQ(menu_tab_count(TAB_GAME), 1);
+	menu_set_section(SEC_UNITS); CHECK_EQ(menu_section(), SEC_SYSTEM);   // (no page: not gone to)
+	menu_set_tab(TAB_BUILDINGS); CHECK_EQ(g_menuTab, TAB_CASTLES);
 	menu_change(M_JEN);                         // on: the message fix goes in at once
 	CHECK(g_jenMods);
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75); CHECK_EQ(*(BYTE *)0x00472f21, 0x35); CHECK_EQ(*(BYTE *)0x00472f25, 0x90);
@@ -697,7 +709,7 @@ TEST(f11_jen_panel_only_with_its_switch)
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x0F); CHECK_EQ(*(DWORD *)0x00472f22, 0x17);
 	menu_change(M_JEN_MPMSG);
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x75);
-	g_menuOpen = FALSE; g_menuMods = g_menuBattle = FALSE; g_menuTab = 0; g_back = back;
+	t_window_reset(); g_back = back;
 	t_shipped_settings();
 }
 TEST(jen_castle_mods_go_in_and_out)
@@ -1090,12 +1102,12 @@ TEST(f10_restart_marks)
 	t_shipped_settings();
 	menu_change(M_WIDE); menu_value(M_WIDE, v, sizeof v, &rs); CHECK(rs);       // widescreen: after a restart
 	char shown[96];
-	CHECK(menu_value_shown(M_WIDE, shown, sizeof shown));                       // the panel says what to do
-	CHECK(!strcmp(shown, "Off (restart to apply)"));
+	CHECK(t_value_waits(M_WIDE, shown, sizeof shown));                       // the panel says what to do
+	CHECK(!strcmp(shown, "Off"));
 	menu_change(M_WIDE); menu_value(M_WIDE, v, sizeof v, &rs); CHECK(!rs);
 	menu_change(M_RENDERER); menu_value(M_RENDERER, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_TEXT); menu_value(M_TEXT, v, sizeof v, &rs); CHECK(!rs);       // the rest at once
-	CHECK(!menu_value_shown(M_TEXT, shown, sizeof shown)); CHECK(!strcmp(shown, v));   // no mark
+	CHECK(!t_value_waits(M_TEXT, shown, sizeof shown)); CHECK(!strcmp(shown, v));   // no mark
 	g_bfOk[BF_ENGAGE] = FALSE;                  // its hooks never went in: switching it on needs a restart
 	menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_BF_ENGAGE); menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(!rs);   // off: nothing to wait for
