@@ -29,7 +29,8 @@ static const struct { const char *key; int *var, lo, hi, def, orig, kind; } kPro
 	{ "OwnGarrisons", &g_garOwn, 0, 1, 0, 0, 0 }, { "PalisadeGarrison", &g_garMen[0], 1, GARRISON_MAX, 150, 150, 0 },
 	{ "MotteGarrison", &g_garMen[1], 1, GARRISON_MAX, 200, 200, 0 }, { "KeepGarrison", &g_garMen[2], 1, GARRISON_MAX, 200, 200, 0 },
 	{ "StoneCastleGarrison", &g_garMen[3], 1, GARRISON_MAX, 400, 400, 0 }, { "RoyalCastleGarrison", &g_garMen[4], 1, GARRISON_MAX, 600, 600, 0 },
-	{ "FlagVictory", &g_flagWins, 0, 1, 1, 1, 0 },
+	{ "FlagVictory", &g_flagWins, 0, 1, 1, 1, 0 }, { "CastleUpgrades", &g_castleUp, 0, 1, 0, 0, 0 },
+	{ "MercenariesHiredOnce", &g_fixMercs, 0, 1, 0, 0, 0 },
 	// the battles
 	{ "BattleAI", &g_aiLevelSet, 0, AI_LEVELS - 1, 0, 0, 0 }, { "EnemySieges", &g_lsiegeSet, 0, 3, 0, 0, PV_SIEGE },
 	{ "JitterFix", &g_bfSet[BF_PATH], 0, 1, 1, 0, 0 }, { "GroupMoveFix", &g_bfSet[BF_GROUP], 0, 1, 1, 0, 0 },

@@ -110,6 +110,53 @@ TEST(castle_cap_counts_each_start)
 	CHECK_EQ(BUILDING(2), 1);
 }
 
+/* ================================ castle upgrades */
+
+static int t_upCounty, t_upKind;
+static void __cdecl t_up_start(int county, int kind) { t_starts++; t_upCounty = county; t_upKind = kind; }
+static int t_upBusy; static void __cdecl t_ai_build_limit(unsigned player) { t_upBusy = BUILDING(player); }   // the count the limit is held against
+static void __cdecl t_ai_build_none(unsigned player) { (void)player; }
+static void __cdecl t_ai_build_one(unsigned player) { (void)player; h_castle_start(9, 1); }
+#define UPC(c, off, type) (*(type *)(0x0053f900 + (off) + (c) * 0x300))
+static void t_up_lord(int title, int crowns)   // player 2, with counties 3 (a keep) and 4 (a palisade), both big
+{
+	*(int *)0x0056d5dc = 5; *(BYTE *)(0x0057bf07 + 2 * 0x160) = (BYTE)title; *(int *)(0x0057c018 + 2 * 0x160) = crowns; BUILDING(2) = 0;
+	for (int c = 1; c <= 5; c++) { memset(&UPC(c, 0x26c, BYTE), 0, 12); UPC(c, 0xb5, BYTE) = c == 3 || c == 4 ? 2 : 1; UPC(c, 0xd4, int) = 900; UPC(c, 0x270, BYTE) = 1; }
+	UPC(3, 0x270, BYTE) = 3; t_starts = t_upCounty = 0; t_upKind = -1;
+}
+TEST(castle_upgrades_follow_the_lords_crowns)
+{
+	// the exe's own table (0x4d8b20, 0xf0 a title: the least population, then the crowns for a palisade to a royal castle)
+	static const int kNeed[4][6] = { { 700, 200, 0, 1000, 0, 10000 }, { 650, 0, 500, 0, 4000, 0 }, { 600, 0, 300, 0, 2000, 0 }, { 600, 0, 0, 100, 0, 2000 } };
+	for (int t = 0; t < 4; t++) memcpy((void *)(0x004d8b20 + t * 0xf0), kNeed[t], sizeof kNeed[t]);
+	*(int *)0x00553030 = 0;
+	CHECK_EQ(castle_for(1, 199), 0); CHECK_EQ(castle_for(1, 200), 1); CHECK_EQ(castle_for(1, 9999), 3); CHECK_EQ(castle_for(1, 10000), 5);
+	CHECK_EQ(castle_for(2, 3999), 2); CHECK_EQ(castle_for(2, 4000), 4); CHECK_EQ(castle_for(3, 2000), 4); CHECK_EQ(castle_for(4, 1999), 3);
+	o_castle_start = t_up_start; o_ai_build = t_ai_build_none;
+	g_castleUp = FALSE; t_up_lord(1, 1000); h_ai_build(2); CHECK_EQ(t_starts, 0);          // off: the original
+	g_castleUp = TRUE; h_ai_build(2);
+	CHECK_EQ(t_starts, 1); CHECK_EQ(t_upCounty, 4); CHECK_EQ(t_upKind, 2);                 // the palisade, to a keep
+	CHECK_EQ(BUILDING(2), 1);                                                              // counted as any start
+	h_ai_build(2); CHECK_EQ(t_starts, 1);                                                  // one at a time
+	t_up_lord(1, 999); h_ai_build(2); CHECK_EQ(t_starts, 0);                               // no better one yet
+	t_up_lord(2, 700); h_ai_build(2); CHECK_EQ(t_upCounty, 4); CHECK_EQ(t_upKind, 1);      // the Baron: a motte; never the keep down to one
+	t_up_lord(2, 4000); UPC(4, 0xd4, int) = 649; h_ai_build(2); CHECK_EQ(t_upCounty, 3);   // too few people in one: the other
+	t_up_lord(4, 5000); UPC(4, 0x272, BYTE) = 1; UPC(3, 0x273, BYTE) = 2; h_ai_build(2); CHECK_EQ(t_starts, 0);   // damaged, being repaired
+	t_up_lord(4, 5000); UPC(3, 0x270, BYTE) = 5; UPC(4, 0x26c, int) = 7;                   // its garrison under siege
+	*(BYTE *)(0x0052f24a + 7 * 0x1a4) = 9; h_ai_build(2); CHECK_EQ(t_starts, 0);
+	*(BYTE *)(0x0052f24a + 7 * 0x1a4) = 0; h_ai_build(2); CHECK_EQ(t_upCounty, 4); CHECK_EQ(t_upKind, 4);
+	t_up_lord(4, 5000); o_ai_build = t_ai_build_one; h_ai_build(2); CHECK_EQ(t_starts, 1); CHECK_EQ(t_upCounty, 9);   // a new castle first
+	o_ai_build = t_ai_build_none;
+	t_up_lord(4, 100); BUILDING(2) = 1; UPC(3, 0x270, BYTE) = 5; UPC(3, 0x271, BYTE) = 3; UPC(3, 0x273, BYTE) = 1;   // rebuilding one, and
+	o_ai_build = t_ai_build_limit; h_ai_build(2); CHECK_EQ(t_upBusy, 0); CHECK_EQ(BUILDING(2), 1);     // a new one may start: not counted
+	UPC(3, 0x271, BYTE) = 0; h_ai_build(2); CHECK_EQ(t_upBusy, 1);                                     // (a new castle is)
+	g_castleUp = FALSE; UPC(3, 0x271, BYTE) = 3; h_ai_build(2); CHECK_EQ(t_upBusy, 1); g_castleUp = TRUE;
+	o_ai_build = t_ai_build_none;
+	t_up_lord(6, 5000); h_ai_build(2); CHECK_EQ(t_starts, 0);                              // no lord's title
+	t_up_lord(4, 5000); *(int *)0x00553030 = 1; h_ai_build(2); CHECK_EQ(t_starts, 0);      // multiplayer: the original
+	*(int *)0x00553030 = 0; g_castleUp = FALSE;
+}
+
 /* ================================ besieged castles */
 
 static void t_siege(void)   // 10 counties; county 4's castle is held by army 7, which is besieged; county 6's by army 8

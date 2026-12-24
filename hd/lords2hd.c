@@ -6116,6 +6116,11 @@ static BOOL neutral_hook(void)
 	*(DWORD *)(mine + 1) = (DWORD)h_raise_defence - (NEUTRAL_CALL + 5);
 	return !memcmp((const void *)NEUTRAL_CALL, mine, 5) || (!memcmp((const void *)NEUTRAL_CALL, kCall, 5) && code_put(NEUTRAL_CALL, mine, 5));
 }
+static BOOL g_fixMercs, g_canMercs;   // [Game] MercenariesHiredOnce (F10 > General; h_combine): off unless chosen (1.10.3's MercenaryFix, shipped on, isn't read)
+static BOOL mercs_ruled(void);        // the host's, in a multiplayer game
+static BOOL g_castleUp;   // [Game] CastleUpgrades (F9 > Castles): computer lords rebuild castles as better ones (castle_upgrade)
+static BOOL g_canCastleCap;
+static BOOL fix_on(BOOL fix);
 static BOOL g_flagWins = TRUE, g_flagOk, g_flagOffNow;   // the switch; its site held the game's code; what is in the code now
 // Castle doors in a siege (FUN_00483a88 and FUN_00484a0c, a blow on a door): the inner door gives way after
 // 5000 points of blows, the outer one after 20000 (cmp immediates).
@@ -6352,37 +6357,10 @@ static struct { int plague, uncap, army, icon1, icon2, unit[UNITS][US_COUNT], se
 static volatile LONG g_liveSpeed, g_liveResMul = 1, g_liveUncap, g_livePop, g_liveBuy[16];
 static int unit_orig(int u, int s) { return kUnitGame[u][s]; }
 static int unit_value(int u, int s) { return g_unitSet[u][s] >= 0 ? g_unitSet[u][s] : unit_orig(u, s); }
-// The panel's choices for a unit's stat, ascending, its original among them: half to three times it (for an original
-// 0, a few small ones); attack speed 25, 50 or 100 (Jen's); the buy price the game's own (0), then from the sell price (as
-// set now) up to six times it, round twice it (never below it: l2hd_buy_price holds it there).
-static int unit_steps(int u, int s, int *out)
-{
-	static const int kPct[] = { 50, 75, 100, 125, 150, 200, 300 }, kFromZero[] = { 0, 5, 10, 25, 50 };
-	static const int kSpeed[] = { 25, 50, 100 };
-	int n = 0, o = unit_orig(u, s);
-	if (!unit_has(u, s)) return 0;
-	if (s == US_SPEED) { for (int i = 0; i < 3; i++) out[n++] = kSpeed[i]; return n; }
-	if (s == UC_BUY) { out[n++] = 0; o = 2 * unit_value(u, UC_SELL); }
-	for (int i = 0; i < (o ? 7 : 5); i++) {
-		int v = o ? (o * kPct[i] + 50) / 100 : kFromZero[i];
-		v = max(kStatMin[s], min(kStatMax[s], v));
-		if (n && out[n - 1] >= v) continue;
-		out[n++] = v;
-	}
-	return n;
-}
 static void unit_write_ini(int u, int s)
 {
 	char key[48], v[16]; snprintf(key, sizeof key, "%s%s", kUnitKey[u], kStatKey[s]); snprintf(v, sizeof v, "%d", g_unitSet[u][s]);
 	WritePrivateProfileStringA("Units", key, g_unitSet[u][s] < 0 ? NULL : v, g_iniPath);
-}
-static void unit_step(int u, int s) // the next choice up, round to the first
-{
-	int st[8], n = unit_steps(u, s, st), cur = s == UC_BUY ? max(g_unitSet[u][s], 0) : unit_value(u, s), v;
-	if (!n) return;
-	v = step_next(cur, st, n);
-	g_unitSet[u][s] = s == UC_BUY ? (v > 0 ? v : -1) : v == unit_orig(u, s) ? -1 : v;
-	unit_write_ini(u, s);
 }
 static int unit_clean(int u, int s, int v) // a value from the ini (or the host): within bounds, -1 = the game's own
 {
@@ -6390,6 +6368,22 @@ static int unit_clean(int u, int s, int v) // a value from the ini (or the host)
 	v = max(kStatMin[s], min(kStatMax[s], v));
 	if (s == US_SPEED) v = v < 38 ? 25 : v < 75 ? 50 : 100;   // (Jen's three)
 	return v == unit_orig(u, s) && s != UC_BUY ? -1 : v;
+}
+// A stat's arrows: one up or down (g_menuDir) within its bounds, no wrapping round (a player's wish; a typed number goes
+// further at once). The attack speed has Jen's three. The buy price: below the sell price only the game's own (0).
+static void unit_step(int u, int s)
+{
+	static const int kSpeed[] = { 25, 50, 100 };
+	int by = g_menuDir < 0 ? -1 : 1, v;
+	if (!unit_has(u, s)) return;
+	if (s == US_SPEED) v = step_next(unit_value(u, s), kSpeed, 3);
+	else if (s == UC_BUY) {
+		int now = max(g_unitSet[u][s], 0), sell = unit_value(u, UC_SELL);
+		v = by < 0 ? (now > sell ? now - 1 : 0) : max(now + 1, sell);
+	}
+	else v = max(kStatMin[s], unit_value(u, s) + by);   // (unit_clean holds the top)
+	g_unitSet[u][s] = unit_clean(u, s, v);
+	unit_write_ini(u, s);
 }
 static void unit_read_ini(void)
 {
@@ -6816,7 +6810,7 @@ static void castle_design_check(void)
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
 	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, M_MERCS, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6861,12 +6855,12 @@ static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Gene
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
-	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, -1 },
+	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_MERCS, -1 },
 	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, -1 },
-	{ M_GARRISON, M_GKIND, M_GMEN, M_FLAG, -1 },
+	{ M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, -1 },
 	{ -1 },   // (Controls: kHelp)
 	{ M_JEN, M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
@@ -6896,6 +6890,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_WIDE] = { "Shows more of the map and battlefield at the sides.", "After a restart" },
 	[M_ZOOM] = { "Battles show four times as much of the field.", "After a restart" },
 	[M_ARMY] = { "What an army is made of, on a scroll when you choose it", "" },
+	[M_MERCS] = { "On: a hired band can't be hired twice once its army has", "joined another. " DESC_HOST },
 	[M_LETTERS] = { "New wording for the letters the lords send you", "" },
 	[M_RESOUND] = { "The game's voices, restored to sound clearer", "" },
 	[M_RENDERER] = { "What draws the picture. Processor is slower: use it only", "if the graphics card gives trouble. After a restart" },
@@ -6930,6 +6925,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_GKIND] = { "The kind of castle the row below changes", "" },
 	[M_GMEN] = { "The most men this kind of castle holds; never more than", "an army. " DESC_HOST },
 	[M_FLAG] = { "Off: a siege goes on until one side has no men left,", "even with the flag taken. Single player" },
+	[M_CASTLEUP] = { "On: computer lords rebuild a castle as a better one when", "they have the crowns for it. Single player" },
 	[M_DBG_25D] = { "Work in progress: the battlefield drawn anew, with", "height and shadows. From the next battle" },
 	[M_DBG_TILT] = { "Work in progress: the field seen at an angle. Needs", "the 2.5D battlefield. From the next battle" },
 	[M_DBG_HG] = { "Work in progress: men on high ground fight better.", "Needs the 2.5D battlefield. Single player" },
@@ -7078,7 +7074,7 @@ static BOOL jen_row_shared(int i)
 	return (i >= M_JEN_FIELDS && i <= M_JEN_NEUTRAL) || menu_unit_row(i) || i == M_GARRISON || i == M_GMEN;
 }
 // A row that a click can't change now: in a multiplayer game it would do nothing.
-static BOOL menu_mp_locked(int i) { return jen_mp_state() == 2 && (jen_row_shared(i) || i == M_MOATMUD); }
+static BOOL menu_mp_locked(int i) { return jen_mp_state() == 2 && (jen_row_shared(i) || i == M_MOATMUD || i == M_MERCS); }
 static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *restart);
 static void menu_value(int i, char *v, int n, BOOL *restart)
 {
@@ -7087,7 +7083,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	*restart = FALSE;
 	if (st == 2 && jen_row_shared(i)) jen_shared_now(&j); else jen_shared_own(&j);
 	menu_value_own(i, &j, v, n, restart);
-	if (st != 2 || !(i == M_MOATMUD || jen_row_shared(i)) || !strcmp(v, "-")) return;
+	if (st != 2 || !(i == M_MOATMUD || i == M_MERCS || jen_row_shared(i)) || !strcmp(v, "-")) return;
 	char t[96];
 	snprintf(t, sizeof t, "Host: %s", v);
 	char *b = strstr(t, " (");
@@ -7201,6 +7197,8 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 		break;
 	}
 	case M_FLAG: snprintf(v, n, "%s%s", g_flagWins || *(int *)0x00553030 ? "On (original)" : "Off", g_flagOk ? "" : " (unavailable)"); break;
+	case M_MERCS: snprintf(v, n, "%s%s", (jen_mp_state() == 2 ? mercs_ruled() : g_fixMercs) ? "On" : "Off (original)", g_canMercs ? "" : " (unavailable)"); break;
+	case M_CASTLEUP: snprintf(v, n, "%s%s", fix_on(g_castleUp) ? "On" : "Off (original)", g_canCastleCap ? "" : " (unavailable)"); break;
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", js->speed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", js->plague == 2 ? "Off" : js->plague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -7241,7 +7239,7 @@ static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "Enemy castle upgrades", "Mercenary fix", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7369,6 +7367,8 @@ static void menu_change(int i)
 	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
 	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
 	case M_FLAG: g_flagWins = !g_flagWins; ini_set("Game", "FlagVictory", g_flagWins); break;
+	case M_MERCS: g_fixMercs = !g_fixMercs && g_canMercs; ini_set("Game", "MercenariesHiredOnce", g_fixMercs); break;
+	case M_CASTLEUP: g_castleUp = !g_castleUp; ini_set("Game", "CastleUpgrades", g_castleUp); break;   // (their next turn)
 	case M_GKIND: g_garSel = menu_turn(g_garSel, 5); break;
 	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
 		g_garMen[g_garSel] = step_next(g_garMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_garMen[g_garSel]);
@@ -21356,13 +21356,13 @@ static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
 static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canLoadMap, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
 static BOOL g_fixMarch;   // [Game] MarchFix (stuck armies, march_stub)
-static BOOL g_fixMercs, g_canMercs;   // [Game] MercenaryFix (h_combine)
 static BOOL rule_on(int r, BOOL local)
 {
 	if (!*(int *)0x00553030) return local;
 	DWORD v = 0;
 	return g_rulesGet && g_rulesGet(&v) && (v >> r & 1);
 }
+static BOOL mercs_ruled(void) { return rule_on(RU_MERCS, g_fixMercs); }
 static BOOL fix_on(BOOL fix) { return fix && !*(int *)0x00553030; }
 typedef void (WINAPI *CfgSetFn)(const void *, DWORD);
 typedef DWORD (WINAPI *CfgGetFn)(void *, DWORD);
@@ -29330,12 +29330,60 @@ static castle_start_t o_castle_start;
 
 static int g_aiStarts;
 
+static void __cdecl h_castle_start(int county, int kind);
+// Castle upgrades ([Game] CastleUpgrades, F9 > Castles, off; a player's wish; single player). FUN_0049edc7 looks only at
+// counties without a castle, so a lord keeps for good what he could pay for on the day: the Knight a palisade at 200
+// crowns. The game's own castle start does take a county that has one, as when a player builds a better castle there: it
+// asks for the difference in wood and stone, the men inside stay and a siege is fought on the old castle until it is
+// done (0x0053fb71). On: a lord with nothing under construction, and nothing started this turn, rebuilds his weakest
+// castle as the best his crowns allow, by the game's own table (0x4d8b24, five a title: the crowns each kind takes, 0 =
+// he never builds it) and its least population (0x4d8b20). Not a damaged castle, nor one under siege. An upgrade under
+// way doesn't count against his limit of castles under construction, so a county without a castle still gets one.
+static int castle_for(int title, int crowns)   // 1 palisade to 5 royal castle, 0 none
+{
+	const int *need = (const int *)(0x004d8b24 + (title - 1) * 0xf0);
+	for (int k = 5; k >= 1; k--) if (need[k - 1] && crowns >= need[k - 1]) return k;
+	return 0;
+}
+static int castle_upgrades_now(int player)   // his castles being rebuilt as better ones
+{
+	int n = 0;
+	for (int c = 1; c <= *(int *)0x0056d5dc; c++) {
+		const BYTE *county = (const BYTE *)(0x0053f900 + c * 0x300);
+		n += county[0xb5] == player && county[0x273] == 1 && county[0x271] && county[0x271] < county[0x270];
+	}
+	return n;
+}
+static void castle_upgrade(int player)
+{
+	const BYTE *lord = (const BYTE *)(0x0057bf00 + player * 0x160);
+	int title = lord[7], best = 0, bestKind = 6;
+	if (title < 1 || title > 4 || lord[0x4d]) return;
+	int crowns = *(const int *)(lord + 0x118), want = castle_for(title, crowns);
+	for (int c = 1; c <= *(int *)0x0056d5dc; c++) {
+		const BYTE *county = (const BYTE *)(0x0053f900 + c * 0x300);
+		int kind = county[0x270], men = *(const int *)(county + 0x26c);   // (men: the army inside)
+		if (county[0xb5] != player || !kind || kind >= want || kind >= bestKind) continue;
+		if (county[0x272] || county[0x273]) continue;                     // damaged, or being built or repaired
+		if (*(const int *)(county + 0xd4) < *(const int *)(0x004d8b20 + (title - 1) * 0xf0)) continue;
+		if (men > 0 && men < 0x97 && *(const BYTE *)(0x0052f24a + men * 0x1a4)) continue;   // besieged
+		best = c; bestKind = kind;
+	}
+	if (!best) return;
+	logf_("castle upgrades: player %d (title %d, %d crowns) rebuilds county %d's castle, kind %d to %d", player, title, crowns, best, bestKind, want);
+	h_castle_start(best, want - 1);
+}
 static void __cdecl h_ai_build(unsigned player)
 {
 	int before = player < 6 ? *(BYTE *)(0x0057bf4d + player * 0x160) : 0;
 	g_aiBuilding = player;
 	g_aiStarts = 0;
+	BOOL up = fix_on(g_castleUp) && player >= 1 && player < 6;
+	int ups = up ? min(castle_upgrades_now((int)player), before) : 0;
+	if (ups) *(BYTE *)(0x0057bf4d + player * 0x160) -= (BYTE)ups;
 	o_ai_build(player);
+	if (ups) *(BYTE *)(0x0057bf4d + player * 0x160) += (BYTE)ups;
+	if (up && !g_aiStarts) castle_upgrade((int)player);
 	g_aiBuilding = 0;
 	static int logged;
 	if (g_aiStarts && logged < 10) {
@@ -30390,8 +30438,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenaryFix=%d RunInBackground=%d RetreatFix=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d CastleUpgrades=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenariesHiredOnce=%d RunInBackground=%d RetreatFix=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_castleUp, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -31535,7 +31583,7 @@ static void install_game_fixes(void)
 	g_canMarch = g_canMarch && hook_code((BYTE *)0x004651b9, kStep04M, sizeof kStep04M, h_turn_marches, &o_turn_marches);
 	if (!g_canMarch) g_fixMarch = FALSE;
 	logf_("march fix %s", g_fixMarch ? "on" : "off");
-	g_fixMercs = GetPrivateProfileIntA("Game", "MercenaryFix", 1, g_iniPath) != 0;
+	g_fixMercs = GetPrivateProfileIntA("Game", "MercenariesHiredOnce", 0, g_iniPath) != 0;
 	g_canMercs = hook_code((BYTE *)0x004aa181, kStep10, sizeof kStep10, h_combine, &o_combine);
 	if (!g_canMercs) g_fixMercs = FALSE;
 	logf_("mercenary fix %s", g_fixMercs ? "on" : "off");
@@ -31618,6 +31666,7 @@ static void install_game_fixes(void)
 	g_jenSpear = GetPrivateProfileIntA("Game", "NeutralSpearmen", 0, g_iniPath) != 0;
 	if (g_jenPillage < 0 || g_jenPillage > 2) g_jenPillage = 1;
 	g_flagWins = GetPrivateProfileIntA("Game", "FlagVictory", 1, g_iniPath) != 0;
+	g_castleUp = GetPrivateProfileIntA("Game", "CastleUpgrades", 0, g_iniPath) != 0;
 	g_jenDoorIn = clamp_ini("InnerDoor", DOOR_IN, DOOR_MAX);
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);

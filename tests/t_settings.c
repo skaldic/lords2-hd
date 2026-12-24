@@ -319,7 +319,7 @@ static int t_panel(int i)
 	case M_JEN_NEUTRAL: return g_jenSpear;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
-	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins;
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins; case M_CASTLEUP: return g_castleUp; case M_MERCS: return g_fixMercs;
 	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}
@@ -351,7 +351,7 @@ static void t_saved_and_read_back(int from)
 			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
-		if (menu_unit_row(i)) { int st[8]; states = unit_steps(g_unitSel, menu_unit_stat(i), st); }
+		if (menu_unit_row(i)) { states = menu_unit_stat(i) == US_SPEED ? 3 : 1; }
 		int first = t_panel(i);
 		for (int s = 0; s < states; s++) {
 			if (i == M_TUTORIAL && s == 1) break;   // (Every time -> Off is fine; Off -> Once calls the game)
@@ -368,6 +368,7 @@ static void t_saved_and_read_back(int from)
 		if (i != M_TUTORIAL) {
 			t_shipped_settings();
 			for (int s = 0; s < states; s++) menu_change(i);
+			if (menu_unit_row(i) && states == 1) menu_change_by(i, -1);   // (one up, one down: no round)
 			CHECK_EQ(t_panel(i), first);         // round the choices, back to the start
 		}
 		t_shipped_settings();
@@ -877,18 +878,20 @@ TEST(jen_econ_mods_go_in_and_out)
 	menu_change(M_JEN_STAT + US_MELEE);         // 5 -> 6: 6, 5, 4, 2
 	WORD *mw = (WORD *)unit_at(1, US_MELEE);
 	CHECK_EQ(mw[0], 6); CHECK_EQ(mw[1], 5); CHECK_EQ(mw[2], 4); CHECK_EQ(mw[3], 2);
-	menu_change(M_JEN_STAT + US_RANGE);         // 15 -> 19 cells
+	menu_change(M_JEN_STAT + US_RANGE); CHECK_EQ(*(DWORD *)0x004d97c4, 16 * 8);   // 15 -> 16 cells
+	CHECK(menu_num_set(M_JEN_STAT + US_RANGE, 19));
 	CHECK_EQ(*(DWORD *)0x004d97c4, 19 * 8);
 	menu_change(M_JEN_STAT + US_SPEED);         // 50 -> 100: 2x slower
 	CHECK_EQ(*(DWORD *)0x004d97c8, 100);
 	char v[96]; BOOL rs;
 	menu_value(M_JEN_STAT + US_SPEED, v, sizeof v, &rs); CHECK(!strcmp(v, "2x slower"));
-	menu_change(M_JEN_COST + UC_SELL - UNIT_STATS);   // 16 -> 20
+	menu_change(M_JEN_COST + UC_SELL - UNIT_STATS); CHECK_EQ(*(DWORD *)0x004d8938, 17);   // 16 -> 17
+	CHECK(menu_num_set(M_JEN_COST + UC_SELL - UNIT_STATS, 20));
 	CHECK_EQ(*(DWORD *)0x004d8938, 20); CHECK_EQ(*(int *)(0x005532a0 + 16 * 10), 20);
 	CHECK_EQ(l2hd_buy_price(10), 0);            // the game's own buy price
-	menu_change(M_JEN_COST + UC_BUY - UNIT_STATS);    // a price of its own: round twice the sell price as set now, the sell price first
+	menu_change(M_JEN_COST + UC_BUY - UNIT_STATS);    // a price of its own: from the sell price as set now
 	CHECK_EQ(g_unitSet[1][UC_BUY], 20); CHECK_EQ(l2hd_buy_price(10), 20); CHECK_EQ(l2hd_buy_price(4), 0);
-	menu_change(M_JEN_COST + UC_BUY - UNIT_STATS); CHECK_EQ(g_unitSet[1][UC_BUY], 30);
+	menu_change(M_JEN_COST + UC_BUY - UNIT_STATS); CHECK_EQ(g_unitSet[1][UC_BUY], 21);
 	g_unitSet[1][UC_BUY] = 12; jen_sync();          // below the sell price (the ini, or the sell price raised since): held at it
 	CHECK_EQ(l2hd_buy_price(10), 20);
 	menu_value(M_JEN_COST + UC_BUY - UNIT_STATS, v, sizeof v, &rs); CHECK(!strcmp(v, "20 (the sell price)"));
@@ -898,8 +901,8 @@ TEST(jen_econ_mods_go_in_and_out)
 	char key[48]; snprintf(key, sizeof key, "ArcherMeleeStrength");
 	CHECK_EQ((int)GetPrivateProfileIntA("Units", key, -1, g_iniPath), 6);
 	g_unitSel = 6;                              // knights: a ranged defence in the code (imm8 at 0x482b56)
-	menu_change(M_JEN_STAT + US_RDEF);          // 25 -> 31
-	CHECK_EQ(*(BYTE *)0x00482b56, 31);
+	menu_change(M_JEN_STAT + US_RDEF);          // 25 -> 26
+	CHECK_EQ(*(BYTE *)0x00482b56, 26);
 	menu_value(M_JEN_STAT + US_RANGE, v, sizeof v, &rs); CHECK(!strcmp(v, "-"));   // no ranged stats
 	g_unitSel = 0;
 	menu_change(M_JEN_COST + UC_SELL - UNIT_STATS); CHECK_EQ(g_unitSet[0][UC_SELL], -1);   // peasants: no price
@@ -1111,6 +1114,29 @@ TEST(f10_restart_marks)
 	g_bfOk[BF_ENGAGE] = FALSE;                  // its hooks never went in: switching it on needs a restart
 	menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(rs);
 	menu_change(M_BF_ENGAGE); menu_value(M_BF_ENGAGE, v, sizeof v, &rs); CHECK(!rs);   // off: nothing to wait for
+}
+
+/* The arrows of a unit's stat: one at a time, held at the bounds; the original's value is no setting. */
+TEST(unit_stats_step_by_one)
+{
+	int melee = M_JEN_STAT + US_MELEE, range = M_JEN_STAT + US_RANGE, buy = M_JEN_COST + UC_BUY - UNIT_STATS;
+	*(int *)0x00553030 = 0;
+	t_shipped_settings(); jen_sync(); g_unitSel = 1;
+	int o = unit_orig(1, US_MELEE), sell = unit_orig(1, UC_SELL);
+	menu_change_by(melee, 1); menu_change_by(melee, 1); CHECK_EQ(g_unitSet[1][US_MELEE], o + 2);
+	menu_change_by(melee, -1); CHECK_EQ(GetPrivateProfileIntA("Units", "ArcherMeleeStrength", -7, g_iniPath), o + 1);
+	menu_change_by(melee, -1); CHECK_EQ(g_unitSet[1][US_MELEE], -1);          // the original again: its key goes
+	CHECK_EQ((int)GetPrivateProfileIntA("Units", "ArcherMeleeStrength", -7, g_iniPath), -7);
+	for (int i = 0; i < o + 3; i++) menu_change_by(melee, -1);
+	CHECK_EQ(g_unitSet[1][US_MELEE], kStatMin[US_MELEE]);                      // held at the least
+	CHECK(unit_holds(1, US_MELEE, kStatMin[US_MELEE]));
+	CHECK(menu_num_set(range, kStatMax[US_RANGE])); menu_change_by(range, 1);
+	CHECK_EQ(g_unitSet[1][US_RANGE], kStatMax[US_RANGE]);                      // and at the most
+	menu_change_by(buy, -1); CHECK_EQ(g_unitSet[1][UC_BUY], -1);               // the game's own price: nothing below it
+	menu_change_by(buy, 1); CHECK_EQ(g_unitSet[1][UC_BUY], sell);
+	menu_change_by(buy, 1); CHECK_EQ(g_unitSet[1][UC_BUY], sell + 1);
+	menu_change_by(buy, -1); menu_change_by(buy, -1); CHECK_EQ(g_unitSet[1][UC_BUY], -1);
+	t_shipped_settings(); jen_sync();
 }
 
 /* F9 Castles: a siege goes on after the flag is reached. Single player only. */

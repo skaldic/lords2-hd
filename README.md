@@ -224,9 +224,16 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
   at the end of the turn, or as soon as it's given an order
-- **Mercenaries hired twice** (`MercenaryFix`): when an army with mercenaries joins another, or strengthens a
-  garrison, the band stays hired. The original put it up for hire again while its men stayed in the army. Found by
-  the open-lords2 project (B309). Multiplayer: the host decides
+
+Two more are choices, off unless you turn them on:
+
+- **Mercenary fix** (`MercenariesHiredOnce`, F10 → General): when an army with mercenaries joins another, or strengthens a
+  garrison, the band can't be hired again. The original puts it up for hire again while its men stay in the army. Found by
+  the open-lords2 project (B309). Multiplayer: the host decides. (1.10.3 had this on, as `MercenaryFix`; that line does
+  nothing now.)
+- **Enemy castle upgrades** (`CastleUpgrades`, F9 → Castles; single player): computer lords rebuild a castle as a better one
+  once they have the crowns for it, one at a time, by the crowns the game itself asks of each lord. In the original they
+  never improve a castle they have.
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
@@ -477,7 +484,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 - **Save as new** saves what is set now and lets you name it. **Load**, **Save over it**, **Rename** and **Delete**
   work on the chosen one (Enter loads, F2 renames, Del deletes). Loading asks first when what is set now isn't
   saved. After a start with the battle fixes off, some of them wait for the next start; the window says so.
-- A profile holds Game rules, Unit stats, Castles, and the Battles settings that change how battles play: enemy
+- A profile holds Game rules, Unit stats, Castles, the mercenary fix, and the Battles settings that change how battles play: enemy
   tactics, sieges, the fixes and the Movement page. Your display, sound, keys, battle controls, battle screen, zoom, alerts and the
   Experimental page stay as they are.
 - The window's second line says which profile is in use, and "(changed)" once a setting differs from it.
@@ -514,6 +521,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | General | Army panel | On, Off | On | `ArmyPanel` |
 | General | Fresh letters | On, Off | On | `Letters` |
 | General | Lords2Resounded | On, Off | On | `Resounded` |
+| General | Mercenary fix | Off (original), On (a band can't be hired again after its army joins another) | Off | `MercenariesHiredOnce` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | System | Mods | Lists the mods that are on (see [Mods](#mods)) | None | its own section, [Mods] |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
@@ -545,6 +553,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
 | Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Castles | Flag ends the siege | On (original), Off (a siege goes on until one side has no men left; single player) | On | `FlagVictory` |
+| Castles | Enemy castle upgrades | Off (original), On (computer lords rebuild castles as better ones; single player) | Off | `CastleUpgrades` |
 | Game | Jen With a B's Mods | On, Off | On | `JenMods` |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
@@ -567,16 +576,16 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
 | Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
-| Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
-| Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
-| Unit stats | Auto-calc strength | half to three times the original (0 to 100) | Original | `<Unit>AutoCalcStrength` in `[Units]` |
-| Unit stats | Ranged strength | half to three times the original (0 to 1000) | Original | `<Unit>RangedStrength` in `[Units]` |
-| Unit stats | Attack range | half to three times the original (0 to 50 cells) | Original | `<Unit>AttackRange` in `[Units]` |
+| Unit stats | Melee strength | 1 to 100, by 1 or typed | Original | `<Unit>MeleeStrength` in `[Units]` |
+| Unit stats | Ranged defence | 0 to 100, by 1 or typed | Original | `<Unit>RangedDefence` in `[Units]` |
+| Unit stats | Auto-calc strength | 0 to 100, by 1 or typed | Original | `<Unit>AutoCalcStrength` in `[Units]` |
+| Unit stats | Ranged strength | 0 to 1000, by 1 or typed | Original | `<Unit>RangedStrength` in `[Units]` |
+| Unit stats | Attack range | 0 to 50 cells, by 1 or typed | Original | `<Unit>AttackRange` in `[Units]` |
 | Unit stats | Attack speed | 25, 50, 100 (the time between shots) | Original | `<Unit>AttackSpeed` in `[Units]` |
 | Unit costs | Costs of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
-| Unit costs | Wood cost | half to three times the original (0 to 10000) | Original | `<Unit>WoodCost` in `[Units]` |
-| Unit costs | Iron cost | half to three times the original (0 to 10000) | Original | `<Unit>IronCost` in `[Units]` |
-| Unit costs | Sell price | half to three times the original (1 to 10000) | Original | `<Unit>SellPrice` in `[Units]` |
+| Unit costs | Wood cost | 0 to 10000, by 1 or typed | Original | `<Unit>WoodCost` in `[Units]` |
+| Unit costs | Iron cost | 0 to 10000, by 1 or typed | Original | `<Unit>IronCost` in `[Units]` |
+| Unit costs | Sell price | 1 to 10000, by 1 or typed | Original | `<Unit>SellPrice` in `[Units]` |
 | Unit costs | Buy price | Original (sell price + the merchant's share), or a price (never below the sell price) | Original | `<Unit>BuyPrice` in `[Units]` |
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
@@ -697,8 +706,8 @@ lifts the cap of 999 on a season's wood, iron and stone, and the resource multip
 blacksmith's weapons); choosing 2x or more in the window turns Uncapped resources on (in the ini, set both). Army size is the most men in an army; castle
 garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to 1/5 and
 2/5, 2/5 and 3/5, or 3/5 and 4/5 of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
-stat to step through half to three times its original value (attack speed: 2x or 4x faster or slower; peasants
-have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
+stat's arrows to raise or lower it by 1, or on the number to type one (attack speed: 2x or 4x faster or slower;
+peasants have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
 the merchant's sell price plus share for you and the computer lords, and is never below the sell price (so
 buying and selling back can't make crowns). Each unit's values are kept in `[Units]`
 in `lords2hd.ini` (a missing key is the original), where any value in the range is allowed.
