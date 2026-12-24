@@ -24,6 +24,9 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Calmer soldiers among rocks** (single player): men held up behind each other no longer flash a walking pose, groups no
   longer stop to regroup at every gap between scattered rocks (bridges, gates and gaps in walls and woods still count), and
   a man standing at his place isn't pushed aside again and again.
+- **Groups turn to a new order in good order** (Group lanes; single player): each man gets the place on his own side of the
+  formation instead of crossing the others' ways, and joins his lane going forward. With quick orders one after another
+  the men turn back about half as often.
 - **Tilted battlefield:** ground lifted by a hill keeps the season's flowers and patches.
 - **The bridge in field battles** is repainted: a clear shadow on the water instead of a black one with holes, evenly lit
   planks, and trodden earth as wide as the deck at both ends.

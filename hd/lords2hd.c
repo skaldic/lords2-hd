@@ -25929,6 +25929,7 @@ static void gr_set_path(int me, const int *cells, int n)   // cells[0] = first s
 
 // Follows the leader's route shifted by (ox, oy); where the shifted cell is blocked it moves in toward the
 // leader's own cell. Every step must be a legal move; if not, returns 0 and the unit plans its own route.
+static int ln_straighten(int s, int *r, int n);
 static int gr_follow(int me, int ox, int oy, int gx, int gy)
 {
 	static int out[6400];
@@ -25977,6 +25978,7 @@ static int gr_follow(int me, int ox, int oy, int gx, int gy)
 		if (k2 == 3) break;   // the game walks the rest
 	}
 	if (!n) return 0;
+	n = ln_straighten(FIG_S(me, 0x22) * 80 + FIG_S(me, 0x20), out, n);   // (a cell shifted aside and back made it step to and fro)
 	gr_set_path(me, out, n);
 	return n;
 }
@@ -26145,6 +26147,78 @@ static int ln_nearest(const int *L, int n, int from, int x, int y)   // the lane
 	return best;
 }
 
+// Where a unit at (x, y) joins its lane: at the nearest cell, and where several in a row are as near (it walks beside the
+// lane) at the last of them, so it slants on into the lane. It took the first one: with every new order units beside
+// their lane stepped back into the ones behind them. Never past the cell nearest its own place (gx, gy).
+static int ln_join(const int *L, int n, int x, int y, int gx, int gy)
+{
+	int j = ln_nearest(L, n, 0, x, y), d = cheb(L[j] % 80, L[j] / 80, x, y), e = ln_nearest(L, n, j, gx, gy);
+	while (j < e && cheb(L[j + 1] % 80, L[j + 1] / 80, x, y) == d) j++;
+	return j;
+}
+
+// A route r of n cells from cell s without its hooks: where a cell can be stepped to from one two or three before it, the
+// ones between go (a lane shifted aside at a rock and back again made every unit in it step aside and back).
+static int ln_straighten(int s, int *r, int n)
+{
+	int k = 0, at = s;   // k: kept so far
+	for (int i = 0; i < n; i++) {
+		for (int a = i + 2 < n ? i + 2 : n - 1; a > i; a--)
+			if (cheb(at % 80, at / 80, r[a] % 80, r[a] / 80) == 1 && dm_step_ok(at, r[a])) { i = a; break; }
+		at = r[k++] = r[i];
+	}
+	return k;
+}
+
+// The places of a formation just handed out (h_slot), sorted out before anyone walks. The game goes through the places
+// one by one and gives each to the nearest unit still free (FUN_00489a62), so the last units get what is left, often on
+// the far side: they crossed the others' ways, and with a new order every second a group among rocks stood in its own way
+// (the user's save 222). Two units of the group now trade places when that makes their two walks shorter (the squares of
+// the straight lines added up), until no trade helps: the group keeps its order. The places themselves stay the game's.
+static BYTE g_lnPlaced[81];   // given a place since the last look
+static void gr_unqueue(int fig)
+{
+	for (int k = 0; k < g_grQLen; k++) if (g_grQueue[k] == fig) { memmove(g_grQueue + k, g_grQueue + k + 1, (size_t)(--g_grQLen - k) * sizeof g_grQueue[0]); return; }
+}
+static void ln_sort_places(void)
+{
+	for (int first = 1; first < 0x51; first++) {
+		if (!g_lnPlaced[first]) continue;
+		int g = FIG_S(first, 0x178), m[81], n = 0;
+		short px[81], py[81];
+		for (int i = first; i < 0x51; i++) {
+			BYTE *f = FIG(i);
+			if (!g_lnPlaced[i] || FIG_S(i, 0x178) != g || f[0x2c] != FIG(first)[0x2c]) continue;
+			g_lnPlaced[i] = 0;
+			if (!f[0x2c] || f[0x12] >= 7 || !GR_MARCHING(f)) continue;
+			px[n] = FIG_S(i, 0x24); py[n] = FIG_S(i, 0x26); m[n++] = i;
+		}
+		g_lnPlaced[first] = 0;
+		BOOL again = TRUE;
+		for (int pass = 0; again && pass < 40; pass++) {
+			again = FALSE;
+			for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) {
+				// (the sum of the squares gets smaller by twice this)
+				int gain = (FIG_S(m[a], 0x20) - FIG_S(m[b], 0x20)) * (px[b] - px[a]) + (FIG_S(m[a], 0x22) - FIG_S(m[b], 0x22)) * (py[b] - py[a]);
+				if (gain <= 0) continue;
+				short t = px[a]; px[a] = px[b]; px[b] = t;
+				t = py[a]; py[a] = py[b]; py[b] = t;
+				again = TRUE;
+			}
+		}
+		for (int a = 0; a < n; a++) {
+			int me = m[a];
+			BYTE *f = FIG(me);
+			if (FIG_S(me, 0x24) == px[a] && FIG_S(me, 0x26) == py[a]) continue;
+			FIG_S(me, 0x24) = px[a]; FIG_S(me, 0x26) = py[a];
+			if (f[0x164] && cheb(f[0x38], f[0x39], px[a], py[a]) <= 4) continue;   // the route it kept (h_slot) still does
+			f[0x164] = 0;
+			gr_unqueue(me);
+			if (cheb(FIG_S(me, 0x20), FIG_S(me, 0x22), px[a], py[a]) >= LN_MIN && g_grQLen < 80) g_grQueue[g_grQLen++] = me;
+		}
+	}
+}
+
 // Plans the queued units figs[0..*pn-1] of group g together. The units it routes are taken out of figs; the ones
 // left are for the caller to route the GroupMoveFix way. Returns how many it routed.
 static int ln_plan_group(int g, int *figs, int *pn)
@@ -26219,11 +26293,16 @@ static int ln_plan_group(int g, int *figs, int *pn)
 		const int *L = g_lnLane[l];
 		int LNn = g_lnLaneN[l], x = FIG_S(me, 0x20), y = FIG_S(me, 0x22), gx = FIG_S(me, 0x24), gy = FIG_S(me, 0x26), rn = 0;
 		if (LNn < 1 || gx < 0 || gx > 79 || gy < 0 || gy > 79) continue;
-		int j = ln_nearest(L, LNn, 0, x, y), e = ln_nearest(L, LNn, j, gx, gy);
-		if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) continue;   // can't reach its lane: the old way
+		int j = ln_join(L, LNn, x, y, gx, gy);
+		if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) {
+			j = ln_nearest(L, LNn, 0, x, y); rn = 0;
+			if (!ln_walk(y * 80 + x, L[j], r, &rn, rmax, 40)) continue;   // can't reach its lane: the old way
+		}
+		int e = ln_nearest(L, LNn, j, gx, gy);
 		for (int q = j + 1; q <= e && rn < rmax; q++) r[rn++] = L[q];
 		int at = rn ? r[rn - 1] : y * 80 + x, keep = rn;
 		if (!ln_walk(at, gy * 80 + gx, r, &rn, rmax, 40)) rn = keep;   // (the game walks the rest)
+		rn = ln_straighten(y * 80 + x, r, rn);
 		if (!rn) continue;
 		gr_set_path(me, r, rn);
 		g_bplanned++; routed++;
@@ -26252,6 +26331,7 @@ static void __cdecl h_slot(int x, int y, int fig, int group)
 	static BYTE wp[300]; short left = 0;
 	if (keep) { memcpy(wp, FIG(fig) + 0x38, 300); left = FIG_S(fig, 0x36); }
 	o_slot(x, y, fig, group);
+	if (g_lnOn && fix_on(g_fixGroupMove) && fig >= 1 && fig <= 0x50) g_lnPlaced[fig] = 1;
 	if (keep && GR_MARCHING(FIG(fig))) {   // (the game wiped the route for the new place: it goes back)
 		memcpy(FIG(fig) + 0x38, wp, 300); FIG_S(fig, 0x36) = left; FIG(fig)[0x164] = 1;
 		return;
@@ -26289,6 +26369,7 @@ static int __cdecl h_reform(int g) { return reform_filter(g, o_reform(g)); }
 static void gr_step(void)
 {
 	g_grPlannedThisStep = 0;
+	if (g_lnOn) ln_sort_places();
 	while (g_grQLen > 0 && g_grPlannedThisStep < GR_PER_STEP) {
 		int fig = g_grQueue[0];
 		if (g_lnOn) {   // lanes: the whole group's queued units at once (a group a step), the old way for any it can't serve
@@ -26298,7 +26379,9 @@ static void gr_step(void)
 				else g_grQueue[q++] = g_grQueue[k];
 			}
 			g_grQLen = q;
-			ln_plan_group(g, figs, &n);
+			// (the ones that can't reach these lanes are planned again among themselves: when the man in the middle is
+			// nearly there his way is a few cells long, no use to those still across a river)
+			while (ln_plan_group(g, figs, &n) > 0 && n >= 2) {}
 			for (int k = 0; k < n; k++) gr_route(figs[k]);
 			g_grPlannedThisStep = GR_PER_STEP;
 			break;
@@ -28137,7 +28220,7 @@ static void battle_reset(void)
 	memset(g_eAnchorOk, 0, sizeof g_eAnchorOk); memset(g_eTarget, 0, sizeof g_eTarget); memset(g_eIgnore, 0, sizeof g_eIgnore);
 	memset(g_eLastIdle, 0, sizeof g_eLastIdle);
 	memset(g_eIgnoreUntil, 0, sizeof g_eIgnoreUntil); memset(g_aNext, 0, sizeof g_aNext);
-	g_grQLen = 0; g_grCongGroup = -1; memset(g_grSelected, 0, sizeof g_grSelected);
+	g_grQLen = 0; memset(g_lnPlaced, 0, sizeof g_lnPlaced); g_grCongGroup = -1; memset(g_grSelected, 0, sizeof g_grSelected);
 	memset(g_jWaits, 0, sizeof g_jWaits); memset(g_jSwapWith, 0, sizeof g_jSwapWith); memset(g_jSwapT, 0, sizeof g_jSwapT);
 	memset(g_jReplanT, 0, sizeof g_jReplanT);
 	memset(g_jLastMove, 0, sizeof g_jLastMove); memset(g_jPrevX, -1, sizeof g_jPrevX); memset(g_jPrevY, -1, sizeof g_jPrevY);
