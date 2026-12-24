@@ -25,6 +25,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   longer stop to regroup at every gap between scattered rocks (bridges, gates and gaps in walls and woods still count), and
   a man standing at his place isn't pushed aside again and again.
 - **Tilted battlefield:** ground lifted by a hill keeps the season's flowers and patches.
+- **The bridge in field battles** is repainted: a clear shadow on the water instead of a black one with holes, evenly lit
+  planks, and trodden earth as wide as the deck at both ends.
 - **Mercenaries can't be hired twice** (`MercenaryFix`): a band whose army joins another stays hired; the original
   put it up for hire again with its men still in the army. Found by the open-lords2 project. Multiplayer: the host decides.
 - **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches
