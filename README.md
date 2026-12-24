@@ -4,8 +4,8 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.2** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.0](https://github.com/skaldic/lords2-hd/releases/download/v1.10.0/lords2hd-1.10.0.mp4) ·
+Current version: **1.10.3** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.10.2](https://github.com/skaldic/lords2-hd/releases/download/v1.10.2/lords2hd-1.10.2.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -32,7 +32,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.2-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.3-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,7 +46,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.2.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.3.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -58,15 +58,16 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.2
+## New in 1.10.3
 
-- **Your own coat of arms** on your lord's shields and banner: put a PNG in the `crests` folder and pick it in
-  F10 → Coats of arms. In multiplayer the players see each other's ([how](#your-own-coat-of-arms)).
-- **Army captains** (F10 → Experimental, off by default; single player): each army has a named captain who
-  gains levels and traits from the battles won. They are titles only: battles don't change.
-- **Multiplayer:** the host's F11 mods and the mud in filled moats now count for every player; a warning
-  when a player's `Lords2.exe` differs. Every player needs 1.10.2, or everyone plays the original rules.
-- **Town Center:** art in finer detail for every season. **Maps:** long names fit the list; no black squares outside the counties.
+- **Experimental: a tilted battlefield** (F10 → Experimental → 2.5D battlefield and Tilted view; off by default):
+  field battles seen from a camera tilted back over the field; sieges stay as they are. Work in progress.
+- **Multiplayer:** all of the F11 mods and your own garrison sizes now follow the host. Every player needs 1.10.3,
+  or everyone plays the original rules.
+- **New choices:** no raiding parties and neutral defenders as spearmen (F11 → Units), and sieges that go on after
+  the flag is taken (F9 → Castles).
+- **Enemy catapults** on Legendary shoot from their full range instead of walking up to the wall.
+- **Fixed:** a band of mercenaries could be hired again after its army joined another.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -222,6 +223,9 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
   at the end of the turn, or as soon as it's given an order
+- **Mercenaries hired twice** (`MercenaryFix`): when an army with mercenaries joins another, or strengthens a
+  garrison, the band stays hired. The original put it up for hire again while its men stayed in the army. Found by
+  the open-lords2 project (B309). Multiplayer: the host decides
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
@@ -236,6 +240,7 @@ about a minute when it's the stronger army.
 In sieges too, its soldiers step out of your burning oil and don't walk back in while it burns (they used
 to stand in it until they died).
 Legendary plays like Hard, and also:
+- in sieges, its catapults stop as soon as the wall is in range, instead of walking up under your archers;
 - when it attacks, its knights ride for your archers and its pikemen for your knights, no more than two
   groups on one of yours;
 - shot at from afar, it keeps closing in instead of charging at once;
@@ -280,9 +285,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
-- **1.10.1 and 1.10.2 players can play together**, but then everyone plays the original rules with
-  Classic battle controls and no mods, and only the 1.10.2 players see coats of arms. For the fixes,
-  Modern and mods, every player needs 1.10.2.
+- **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - **1.10.0 and 1.10.1 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.1.
 - **1.9.0 and 1.10.0 players can play together**, but then everyone plays the original rules with
@@ -518,6 +522,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Castles | Garrison sizes | Original (150 to 600), Own sizes (the rows below; Jen's Army size wins) | Original | `OwnGarrisons` |
 | Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
 | Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
+| Castles | Flag ends the siege | On (original), Off (a siege goes on until one side has no men left; single player) | On | `FlagVictory` |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
@@ -534,9 +539,10 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Buildings | Norman keep | Original, Leeds Castle, Expanded Keep | Original | `KeepDesign` |
 | Buildings | Stone castle | Original, Curtain Wall, The Ell, Portchester | Original | `StoneCastleDesign` |
 | Buildings | Royal castle | Original, Chambers, Island Castle, Goodrich | Original | `RoyalCastleDesign` |
-| Units | Pillaging | On (original), Off | On | `Pillaging` |
+| Units | Pillaging | On (original), No raiding parties, Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
+| Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
@@ -552,6 +558,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
 | Experimental | 2.5D battlefield | Off, On | Off | `Battle25D` in `[Experimental]` |
+| Experimental | Tilted view | Off, On | Off | `Battle25DTilt` in `[Experimental]` |
 | Experimental | High ground | Off, On | Off | `Battle25DHighGround` in `[Experimental]` |
 | Experimental | County looks | Off, Light, Medium | Off | `CountyLooks` in `[Experimental]` |
 | Experimental | Quicksave keys | Off, On (F6 save, F7 load) | Off | `QuickSaveKeys` |
@@ -576,8 +583,10 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 <details>
 <summary><b>More about some settings</b></summary>
 
-The Experimental tab holds work in progress; the battle ones work from the next battle, in field battles only (sieges later). The 2.5D
-battlefield shapes the ground from the map and lights it by the sun; it needs Battle zoom-out. High ground (single player): arrows and bolts shot up at higher ground do less
+The Experimental tab holds work in progress; the battle ones work from the next battle, but after a game started
+with the 2.5D battlefield off, turning it on needs a restart (the rows say so). The 2.5D battlefield reads the hills and valleys from the map, for High ground; the battlefield itself looks as usual (the sunlight and
+shadows of 1.9.0 to 1.10.2 are out); it needs Battle zoom-out. Tilted view, with it, shows field battles
+from a camera tilted back over the field (sieges stay as they are); it needs drawing on the graphics card. High ground (field battles, single player): arrows and bolts shot up at higher ground do less
 damage, and on Legendary shots down do more; Legendary's computer also holds hills, its archers on top. County looks
 (the county map, at once; Light or Medium): your ruined counties look it, with burnt scars on open land, scorched and
 neglected fields (on Medium the whole county darker and greyer too); struggling ones have dusty, weedy fields, and happy ones richer
@@ -647,14 +656,16 @@ does below the list, and Reset all to default puts every line back as the patch 
 It holds the fixes and mods from Jen With a B's Lords II Mod Manager, rewritten for this patch with
 Jen's consent; with the switch Off the game is as without them. Its switches work at once. Weather
 wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy county destroy its
-fields; Off also stops computer lords raising the people of a threatened county that has no castle,
-as in Jen's. The castle doors take that many blows before they give way in a siege. A destroyed
+fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
+stops those bands too, and computer lords raising the people of a threatened county that has no castle,
+as in Jen's. Neutral defenders: Spearmen gives the unarmed defenders of an attacked neutral county spears,
+so it is harder to take; lords' armies don't change. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
-by the original sizes. In a multiplayer game the host decides: the host's weather, pillaging, field reclaim,
-Black Death, uncapped resources, resource multiplier, unit stats and unit costs are everyone's, fixed when the
-game starts, if every player has the same version of the patch. Game speed, population average, army size and
-icons and the Buildings tab work in single player games only. In `lords2hd.ini` the door and reclaim numbers can be anything
+by the original sizes. In a multiplayer game the host decides: all of the host's mods on these
+tabs, and the garrison sizes of F9 → Castles, are everyone's, fixed when the game starts, if every player has the
+same version of the patch. With Uncapped game speed on at the host's, each player may set their own speed past 10; the
+game keeps to the slowest player. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
 
 Uncapped game speed lets the game speed go past 10 (set back to 10 when turned off); every speed past 10 is the same, as fast as the PC runs the game. The Black Death can be milder
@@ -673,8 +684,9 @@ in `lords2hd.ini` (a missing key is the original), where any value in the range 
 The five castle kinds on the Buildings tab (Jen's Castle Design): a siege on each kind of castle can be fought on one of the game's own
 skirmish castles instead of its usual map, from the next siege. Each kind offers the ones Jen picked as
 fitting it; only the map changes, the castle's garrison and doors stay its kind's. The maps come from the
-game's STNFIEL2.PL8 (it is off if the file is missing). Single player campaign games only, like the
-other mods.
+game's STNFIEL2.PL8 (it is off if the file is missing). Campaign games only, not skirmishes. In multiplayer the
+host's choice counts when every player has that file as the GOG and Steam versions ship it; otherwise every
+castle keeps its usual map.
 
 ![The Performance tab and the FPS counter](https://github.com/skaldic/lords2-hd/releases/latest/download/performance.jpg)
 

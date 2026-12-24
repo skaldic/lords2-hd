@@ -194,3 +194,73 @@ TEST(lanes_of_two_groups_sent_together_lie_side_by_side)
 	CHECK(shared < 8);
 	t_ln_on(FALSE);
 }
+
+TEST(lanes_are_joined_going_forward)
+{
+	t_ln_on(TRUE);
+	t_ln_group(12, 2, 10, 34, 4, 40, 34);         // 6 wide on 4 lanes: some walk beside their lane, east
+	gr_step();
+	for (int i = 1; i <= 12; i++) {
+		int c[200], n = t_ln_route(i, c), x = FIG_S(i, 0x20);
+		REQUIRE(n > 0);
+		for (int k = 0; k < n; k++) { CHECK(c[k] % 80 > x); x = c[k] % 80; }   // every step goes on, none back or aside
+	}
+	int L[6] = { 20 * 80 + 10, 20 * 80 + 11, 20 * 80 + 12, 20 * 80 + 13, 20 * 80 + 14, 20 * 80 + 15 };
+	CHECK_EQ(ln_join(L, 6, 12, 22, 15, 20), 4);   // 2 cells beside it: the last cell 2 away, not the first
+	CHECK_EQ(ln_join(L, 6, 12, 22, 13, 20), 3);   // but not past its own place
+	CHECK_EQ(ln_join(L, 6, 12, 20, 15, 20), 2);   // on it: where it stands
+	t_ln_on(FALSE);
+}
+
+TEST(lane_routes_have_no_hooks)
+{
+	int r[5] = { 60 * 80 + 50, 59 * 80 + 49, 58 * 80 + 49, 57 * 80 + 49, 56 * 80 + 49 };   // aside to 50,60 and back (from 49,60)
+	CHECK_EQ(ln_straighten(60 * 80 + 49, r, 5), 4);
+	CHECK_EQ(r[0], 59 * 80 + 49); CHECK_EQ(r[3], 56 * 80 + 49);
+	int q[3] = { 21 * 80 + 20, 22 * 80 + 21, 22 * 80 + 22 };     // round a corner: the way across is shut
+	t_flags(21, 20, 21, 21, FL_BLOCKED);
+	CHECK_EQ(ln_straighten(20 * 80 + 20, q, 3), 3);
+}
+
+TEST(places_go_to_the_men_on_that_side)
+{
+	t_ln_on(TRUE);
+	for (int i = 1; i <= 4; i++) t_unit(i, 1, 10, 30 + 2 * i, 4);    // north to south
+	GROUP_DEST_X(4) = 40; GROUP_DEST_Y(4) = 35;
+	for (int i = 1; i <= 4; i++) h_slot(40, 40 - 2 * i, i, 4);       // their places handed out the other way round
+	t_unit(5, 1, 10, 60, 5); h_slot(40, 20, 5, 5);                   // another group: its place is its own
+	ln_sort_places();
+	for (int i = 1; i <= 4; i++) { CHECK_EQ(FIG_S(i, 0x24), 40); CHECK_EQ(FIG_S(i, 0x26), 30 + 2 * i); }
+	CHECK_EQ(FIG_S(5, 0x26), 20);
+	CHECK_EQ(g_grQLen, 5);                                           // still each queued once
+	// a short order: a man keeps the route he has only while it ends near his new place
+	g_grQLen = 0;
+	FIG(1)[0x164] = 1; FIG(1)[0x38] = 41; FIG(1)[0x39] = 33; FIG_S(1, 0x36) = 20;
+	FIG(4)[0x164] = 1; FIG(4)[0x38] = 60; FIG(4)[0x39] = 60; FIG_S(4, 0x36) = 20;
+	FIG_S(1, 0x26) = 38; FIG_S(4, 0x26) = 32; g_lnPlaced[1] = g_lnPlaced[4] = 1;
+	ln_sort_places();
+	CHECK_EQ(FIG_S(1, 0x26), 32); CHECK(FIG(1)[0x164]);
+	CHECK_EQ(FIG_S(4, 0x26), 38); CHECK(!FIG(4)[0x164]);
+	CHECK_EQ(g_grQLen, 1); CHECK_EQ(g_grQueue[0], 4);
+	t_ln_on(FALSE);
+	for (int i = 1; i <= 2; i++) h_slot(40, 40 - 2 * i, i, 4);
+	gr_step();
+	CHECK_EQ(FIG_S(1, 0x26), 38);                                    // lanes off: the game's own hand-out
+}
+
+TEST(lanes_again_for_the_men_left_across_a_river)
+{
+	t_ln_on(TRUE);
+	t_flags(30, 0, 31, 59, FL_BLOCKED);           // a river: the way round is at its south end
+	int x[5] = { 34, 34, 33, 10, 10 }, y[5] = { 30, 31, 30, 30, 32 };   // three across it near the goal, two far behind
+	for (int i = 1; i <= 5; i++) t_unit(i, 1, x[i - 1], y[i - 1], 4);
+	GROUP_DEST_X(4) = 41; GROUP_DEST_Y(4) = 30;
+	for (int i = 1; i <= 5; i++) h_slot(41 + (i - 1) % 2, 29 + (i - 1) / 2, i, 4);
+	gr_step();
+	CHECK_EQ(g_grQLen, 0);
+	for (int i = 1; i <= 5; i++) { REQUIRE(FIG_S(i, 0x36) > 0); CHECK(t_route_legal(i) > 0); }
+	CHECK(FIG_S(1, 0x36) < 12);
+	CHECK(FIG_S(4, 0x36) > 40 && FIG_S(5, 0x36) > 40);
+	CHECK(!g_grLeaderSet);                        // by lanes, not by the old "follow the leader"
+	t_ln_on(FALSE);
+}

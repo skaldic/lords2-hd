@@ -258,3 +258,50 @@ TEST(refused_swap_asks_again_when_the_friend_goes_on)
 	CHECK_EQ(t_q_step(1), ST_MARCH);
 	CHECK_EQ(g_bqTimeouts, 0);
 }
+
+TEST(choke_zones_ignore_scattered_rocks)
+{
+	BCELL(20, 20)[1] = FL_BLOCKED; BCELL(22, 20)[1] = FL_BLOCKED;      // two rocks, a gap of one between them
+	t_flags(60, 10, 60, 79, FL_BLOCKED); t_flags(62, 10, 62, 79, FL_BLOCKED);   // and a real gap
+	map_read();
+	CHECK(!g_jChoke[20 * 80 + 21]);
+	CHECK(g_jChoke[40 * 80 + 61]);
+}
+
+static int t_stands;
+static void __cdecl t_stand(void) { t_stands++; FIG(FIG_CUR)[0x10] = 70 + FIG(FIG_CUR)[0x0d]; }
+
+TEST(blocked_unit_keeps_standing_and_looking_the_same_way)
+{
+	mover_t was = o_mover; BOOL cw = g_cwOn, gs = g_gsOn;
+	g_fixGroupMove = FALSE; g_cwOn = g_gsOn = FALSE; o_stand = t_stand; t_stands = 0;
+	t_unit(1, 1, 20, 20, 2); t_unit(2, 1, 21, 20, 2); FIG(2)[0x31] = ST_MARCH;
+	t_q_route(1, 21, 20, 22, 20);
+	g_btick = 1000; g_jStandT[1] = 999; g_jStandLook[1] = 6;   // it stood last step, looking 6
+	FIG(1)[0x31] = ST_MARCH; FIG(1)[0x10] = 30; FIG(1)[0x0d] = 7;   // drawn walking by the handler, turned to 7
+	FIG_CUR = 1;
+	h_mover(0);
+	CHECK_EQ(FIG(1)[0x31], ST_WAIT);
+	CHECK_EQ(FIG(1)[0x0d], 6);
+	CHECK_EQ(t_stands, 1); CHECK_EQ(FIG(1)[0x10], 76);
+	// one that goes on walking is left as the handler drew it
+	FIG(1)[0x31] = ST_MARCH; FIG(1)[0x0d] = 7; FIG(1)[0x10] = 30;
+	jit_stand(1, 1);
+	CHECK_EQ(FIG(1)[0x10], 30); CHECK_EQ(FIG(1)[0x0d], 7); CHECK_EQ(t_stands, 1);
+	o_stand = NULL; o_mover = was; g_cwOn = cw; g_gsOn = gs;
+}
+
+TEST(man_at_his_place_is_shifted_once_not_again_and_again)
+{
+	t_unit(1, 1, 20, 20, 2); t_unit(2, 1, 21, 20, 2); t_unit(3, 1, 22, 20, 2);   // 2 stands at its own place
+	*(int *)0x0052eff4 = 2; t_stub_ret = 2;
+	FIG_CUR = 1; FIG(1)[0x31] = ST_MARCH; FIG_S(1, 0x24) = 23; g_btick = 1000;
+	CHECK_EQ(h_swapq(), 2);                     // the first time it makes way
+	FIG_CUR = 3; FIG(3)[0x31] = ST_MARCH; FIG_S(3, 0x24) = 20; g_btick = 1100;
+	CHECK_EQ(h_swapq(), 0);                     // 100 steps later it stays, and the other stops there
+	CHECK_EQ(FIG_S(3, 0x24), 22);
+	FIG_S(3, 0x24) = 10; g_btick = 1110;        // one that is only passing still gets by
+	CHECK_EQ(h_swapq(), 2);
+	FIG(3)[0x31] = ST_MARCH; FIG_S(3, 0x24) = 20; g_jSwapWith[3] = 0; g_btick = 1110 + 410;   // and so does anyone 5 s later
+	CHECK_EQ(h_swapq(), 2);
+}

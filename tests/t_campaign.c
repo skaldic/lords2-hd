@@ -188,6 +188,39 @@ static void t_stuck_army(int a)   // as a stuck army was saved: one tick into a 
 	ARMY_B(a, 0x0052f0cb) = 1;                  // its walking picture
 	ARMY_B(a, 0x0052f1fc) = 0;
 }
+/* the game's joining, as far as the band goes: handed over, the other army removed and its band sent home */
+static BOOL t_joins;
+static int __cdecl t_combine(int a, int b)
+{
+	t_calls++;
+	if (!t_joins) return 0;
+	int band = ARMY_B(b, 0x0052f247);
+	if (band) { ARMY_B(a, 0x0052f247) = (BYTE)band; ARMY_B(b, 0x0052f247) = 0; MERC_ARMY(band) = 0; }
+	return 0;
+}
+static void t_band(int a, int b)   // army 6 has band a, army 7 band b (0: none)
+{
+	ARMY_B(6, 0x0052f247) = (BYTE)a; ARMY_B(7, 0x0052f247) = (BYTE)b;
+	for (int i = 1; i <= 12; i++) MERC_ARMY(i) = 0;
+	if (a) MERC_ARMY(a) = 6;
+	if (b) MERC_ARMY(b) = 7;
+}
+TEST(mercenaries_stay_hired_when_armies_join)
+{
+	g_fixMercs = TRUE; o_combine = t_combine; t_joins = TRUE;
+	t_band(0, 4); h_combine(6, 7); CHECK_EQ(MERC_ARMY(4), 6);            // the band's army joins another
+	t_band(4, 0); h_combine(6, 7); CHECK_EQ(MERC_ARMY(4), 6);            // another joins the band's army
+	t_band(0, 0); h_combine(6, 7); for (int i = 1; i <= 12; i++) CHECK_EQ(MERC_ARMY(i), 0);
+	t_joins = FALSE;
+	t_band(3, 4); h_combine(6, 7); CHECK_EQ(MERC_ARMY(3), 6); CHECK_EQ(MERC_ARMY(4), 7);   // refused: two bands, too many men
+	t_joins = TRUE; g_fixMercs = FALSE;
+	t_band(0, 4); h_combine(6, 7); CHECK_EQ(MERC_ARMY(4), 0);            // off: the game's own
+	g_fixMercs = TRUE; MP_SESSION = 1;
+	t_band(0, 4); h_combine(6, 7); CHECK_EQ(MERC_ARMY(4), 0);            // multiplayer without the host's rule
+	MP_SESSION = 0;
+	CHECK_EQ(t_calls, 6);
+}
+
 TEST(march_turn_end_finishes_half_steps)
 {
 	g_fixMarch = TRUE;

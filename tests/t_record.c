@@ -461,7 +461,9 @@ TEST(record_hooks_go_in_only_when_switched_on)
 		char *log = t_install(wide, &on);
 		if (!log) return;
 		CHECK(!g_recOn && !g_capOn && !g_evOn);
-		for (int i = 0; i < 9; i++) CHECK(!memcmp(was[i], (void *)t_recSites[i], 8));
+		for (int i = 0; i < 9; i++)   // (the joining: the mercenary fix's, straight to the game's own)
+			if (t_recSites[i] == 0x004aa181) CHECK(g_canMercs && o_combine && o_combine != h_rec_join);
+			else CHECK(!memcmp(was[i], (void *)t_recSites[i], 8));
 		CHECK_EQ(t_count_lines(log, "battle record"), 0);
 		CHECK_EQ(t_count_lines(log, "captains on"), 0);
 		free(log);
@@ -479,6 +481,7 @@ TEST(record_hooks_go_in_only_when_switched_on)
 		CHECK_EQ(t_count_lines(log, "captains on"), which);
 		CHECK_EQ(t_count_lines(log, "not hooked"), 0);
 		for (int i = 0; i < 9; i++) CHECK_EQ(*(BYTE *)t_recSites[i], 0xE9);
+		CHECK(g_canMercs && o_combine == h_rec_join && o_rec_join != h_rec_join);   // behind the mercenary fix
 		CHECK_EQ(*(BYTE *)0x004ab383, 0xE9); CHECK_EQ(*(BYTE *)0x004adfe6, 0xE9);
 		CHECK(o_rec_battle && o_rec_calc && o_sf_battle_end && o_rec_raise && o_rec_split && o_rec_join && o_rec_remove &&
 			o_rec_free && o_rec_season && o_save_read && o_rec_new);

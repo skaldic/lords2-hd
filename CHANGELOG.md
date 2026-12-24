@@ -3,6 +3,38 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.3
+
+- **Experimental: a tilted battlefield** (F10 → Experimental, off by default; turning it on needs a restart): with 2.5D battlefield
+  and Tilted view on, field battles are seen from a camera tilted back over the field; sieges stay as they were. It needs drawing on
+  the graphics card and Battle zoom-out. Work in progress. The sunlight and shadows the 2.5D battlefield had since 1.9.0 are out.
+- **All of the F11 mods in multiplayer, the host decides:** game speed, population average, army size, army
+  icons, castle doors, castle garrisons and castle designs now count for every player too, as do your own
+  garrison sizes (F9 → Castles). They are fixed when the game starts. Every player needs 1.10.3; otherwise
+  everyone plays the original rules.
+- **Castle designs in multiplayer** also need every player to have the game's own `STNFIEL2.PL8`; if one
+  doesn't, every castle keeps its usual map and the other mods still count.
+- **No raiding parties** (F11 → Units → Pillaging): computer lords stop sending bands of 50 peasants to destroy
+  your fields; armies passing through still trample them. Pillaging Off now stops the bands too.
+- **Neutral defenders** (F11 → Units, off by default): the peasants who defend a neutral county can fight as
+  spearmen instead, so it is harder to take. Computer lords' armies stay as they are.
+- **Enemy catapults keep their distance** (Enemy tactics: Legendary; single player): they stop as soon as the wall is
+  in range, 20 squares away, instead of walking up under your archers. They start shooting when they always did,
+  and turn to the next wall right after one falls, without the original's pause.
+- **Calmer soldiers among rocks** (single player): men held up behind each other no longer flash a walking pose, groups no
+  longer stop to regroup at every gap between scattered rocks (bridges, gates and gaps in walls and woods still count), and
+  a man standing at his place isn't pushed aside again and again.
+- **Groups turn to a new order in good order** (Group lanes; single player): each man gets the place on his own side of the
+  formation instead of crossing the others' ways, and joins his lane going forward. With quick orders one after another
+  the men turn back about half as often.
+- **Tilted battlefield:** ground lifted by a hill keeps the season's flowers and patches.
+- **The bridge in field battles** is repainted: a clear shadow on the water instead of a black one with holes, evenly lit
+  planks, and trodden earth as wide as the deck at both ends.
+- **Mercenaries can't be hired twice** (`MercenaryFix`): a band whose army joins another stays hired; the original
+  put it up for hire again with its men still in the army. Found by the open-lords2 project. Multiplayer: the host decides.
+- **Flag ends the siege** (F9 → Castles; single player): turn it off and a siege goes on after an attacker reaches
+  the castle's flag, until one side has no men left.
+
 ## New in 1.10.2
 
 - **Your own coat of arms:** F10 → Coats of arms opens the new `crests` folder: put PNG pictures there (the ones

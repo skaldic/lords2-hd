@@ -141,6 +141,7 @@ TEST(hooks_all_go_in_4_3)
 	CHECK(g_rationHooked && g_jenMods);
 	CHECK(g_lsiegeOk && g_canSiege);                       // Enemy sieges: their five hooks and the garrison fix's
 	CHECK(g_canMarch && g_fixMarch && o_turn_marches != NULL);   // the march fix: halfway steps, the turn's end
+	CHECK(g_canMercs && g_fixMercs && o_combine != NULL);        // the mercenary fix
 	free(log);
 	t_unmap_game();
 }

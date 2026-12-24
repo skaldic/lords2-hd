@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.2: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.3: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.2-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.3-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -41,6 +41,8 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
+- 1.10.2 and 1.10.3 players can play together, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - 1.10.1 and 1.10.2 players can play together, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.2.
 - 1.10.0 and 1.10.1 players can play together, but then everyone plays the original rules with
@@ -78,6 +80,17 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.3
+- Experimental (F10, Experimental; off by default): 2.5D battlefield with Tilted view shows field battles
+  from a camera tilted back over the field (needs Renderer=gpu); sieges stay as they were. Work in progress
+- Multiplayer: all of the F11 mods and your own garrison sizes follow the host (every player needs 1.10.3)
+- F11, Units: Pillaging has No raiding parties; Neutral defenders can fight as spearmen
+- F9, Castles (single player): Flag ends the siege: Off = a siege goes on after the flag is taken
+- Enemy catapults on Legendary shoot from their full range instead of walking up to the wall
+- Mercenaries can't be hired again after their army joins another
+- Field battles (single player): soldiers jitter less among rocks and after quick orders, and groups cross
+  bridges in better order; the bridge is repainted
 
 NEW IN 1.10.2
 - Your own coat of arms: put a PNG picture in the crests folder, then F10, Coats of arms. It shows on your
@@ -126,14 +139,14 @@ NEW IN 1.10.0
 
 NEW IN 1.9.0
 - Experimental (F10, Experimental; all off by default; work in progress, field battles only, from the
-  next battle): 2.5D battlefield (the ground shaped by the map and lit by the sun; needs BattleZoom)
+  next battle): 2.5D battlefield (the ground shaped by the map; needs BattleZoom)
   and High ground (single player: shots up at higher ground do less damage, on Legendary shots down
   do more and the computer holds hills).
   Known issue: the battlefield judders a little while it scrolls (the game's own drawing; a new
   renderer is planned for the next release)
 - Enemy sieges need (F9, Battles): a computer lord besieges a castle only with 2x or 3x its garrison
   (default: Any army, the original)
-- Garrison sizes (F9, Castles; single player): each kind of castle holds its own number of men, 100 to
+- Garrison sizes (F9, Castles; multiplayer: the host's): each kind of castle holds its own number of men, 100 to
   2000, and computer lords plan for the same sizes (default: Original)
 - Soldiers in big battles (F9, Battle screen; off by default, a prototype): more soldiers on the field
   in large battles, each standing for fewer men (MoreFigures)
@@ -185,7 +198,7 @@ NEW IN 1.7.0
 - Jen With a B's Mods (from Lords II Mod Manager by Jen With a B, built into the patch): F11 or Mods
   on the menu bar. Fixes: the food ration exploit, multiplayer messages that closed by themselves,
   Esc twice in 4:3. Mods (all at the original game's values until you change them): fields wrecked
-  by weather, pillaging, castle doors, field reclaim, castle garrisons, the map a siege is fought on,
+  by weather, pillaging and raiding parties, neutral defenders, castle doors, field reclaim, castle garrisons, the map a siege is fought on,
   uncapped game speed, the Black Death, a population target, resources, army size and scaled army
   icons, each unit's stats and costs ([Units]). Switch: JenMods (F10, Quality of life)
 - Multiplayer: internet games on the mod's lobby server; the host decides the campaign fixes
