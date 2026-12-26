@@ -519,11 +519,11 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Display | Sharp lettering | On, Off | On | `SharpText` |
 | Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
-| Display | County map zoom-out | On, Off | On | `CountyZoom` |
 | (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
 | (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
 | Display | Seasons: town, battles | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
+| Display | Town Center art | Sharper (new), Softer (1.9.0) | Sharper | `TownCenterArt` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
 | Performance | Frame limit | 120 a second, Off (as the original) | 120 a second | `FrameLimit` |
@@ -620,6 +620,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
+| County map | County map zoom-out | On, Off | On | `CountyZoom` |
 | Coats of arms | Your coat of arms | None, or a picture in the `crests` folder | None | `Crest` in `[Display]` |
 | Coats of arms | Open the crests folder | (opens it in Windows) | click | |
 | Coats of arms | Show coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |

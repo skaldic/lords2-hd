@@ -128,7 +128,7 @@ static void mods_stem(const char *rel, char *stem, int cap)
 	lstrcpynA(stem, b ? b + 1 : rel, cap);
 	char *dot = strrchr(stem, '.');
 	if (dot) *dot = 0;
-	static const char *const kSuffix[] = { "_dark", "_seasonal", "_spring", "_summer", "_autumn", "_winter" };
+	static const char *const kSuffix[] = { "_190", "_dark", "_seasonal", "_spring", "_summer", "_autumn", "_winter" };
 	for (BOOL again = TRUE; again;) {
 		again = FALSE;
 		for (int i = 0; i < (int)(sizeof kSuffix / sizeof *kSuffix); i++) {
