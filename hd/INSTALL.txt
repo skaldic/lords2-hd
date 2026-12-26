@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.3: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.4: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.3-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.4-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -41,6 +41,8 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
+- 1.10.3 and 1.10.4 players can play together, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - 1.10.2 and 1.10.3 players can play together, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - 1.10.1 and 1.10.2 players can play together, but then everyone plays the original rules with
@@ -80,6 +82,15 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.4
+- One settings window (F10; F9 and F11 open it too), with help for every line; any number can be typed
+- Profiles (F10, Profiles): your own sets of rules and battle settings, as files you can share
+- Maps from a link: lords2hd://map/<name> adds a map from Korvus's community maps; the game asks first.
+  The installer registers these links with Windows, the zip doesn't
+- F10, Display: Town Center art, the newer, sharper pictures or 1.9.0's softer ones
+- F9, Castles (single player; off by default): computer lords rebuild their castles as better ones
+- F10, General: the mercenary fix of 1.10.3 is a choice now, off by default
 
 NEW IN 1.10.3
 - Experimental (F10, Experimental; off by default): 2.5D battlefield with Tilted view shows field battles

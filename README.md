@@ -4,7 +4,7 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.3** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+Current version: **1.10.4** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
 [Watch what's new in 1.10.3](https://github.com/skaldic/lords2-hd/releases/download/v1.10.3/lords2hd-1.10.3.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
@@ -32,7 +32,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.3-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.4-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,7 +46,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.3.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.4.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -58,16 +58,15 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.3
+## New in 1.10.4
 
-- **Experimental: a tilted battlefield** (F10 → Experimental → 2.5D battlefield and Tilted view; off by default):
-  field battles seen from a camera tilted back over the field; sieges stay as they are. Work in progress.
-- **Multiplayer:** all of the F11 mods and your own garrison sizes now follow the host. Every player needs 1.10.3,
-  or everyone plays the original rules.
-- **New choices:** no raiding parties and neutral defenders as spearmen (F11 → Units), and sieges that go on after
-  the flag is taken (F10 → Castles).
-- **Enemy catapults** on Legendary shoot from their full range instead of walking up to the wall.
-- **Fixed:** a band of mercenaries could be hired again after its army joined another.
+- **One settings window** on F10 for everything, with a line of help for each setting. Any number can be typed.
+- **Profiles:** keep your own sets of rules and battle settings under a name, switch between them, and share them as
+  files (F10 → Profiles).
+- **Maps from a link:** a `lords2hd://map/...` link brings a map from Korvus's community maps into the game.
+- **Town Center art:** the newer, sharper pictures or the softer ones of 1.9.0 (F10 → Display).
+- **New choice:** computer lords that rebuild their castles as better ones (F9 → Castles; off by default).
+- **Changed:** the mercenary fix of 1.10.3 is now a choice, off by default (F10 → General).
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -293,6 +292,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - **1.10.0 and 1.10.1 players can play together**, but then everyone plays the original rules with
@@ -382,8 +383,8 @@ A link of the form `lords2hd://map/four-tress-06ea0d` puts a map from Korvus's
 [community maps](https://lord-editor.200.work/maps/) into the game and starts it. The last part is the map's
 name in its address on the site. The installer registers these links with Windows; the zip doesn't.
 
-- The game asks first, then downloads the map (about 80 KB), checks that it is one, and puts it last in the new
-  game's map list, after YinYang. Such a link can only bring a map from that site.
+- The game asks first, then downloads the map (about 80 KB), checks that it is one, and puts it in the
+  new game's map list, right after YinYang. Such a link can only bring a map from that site.
 - Each map goes into a folder of its own in `mods\` (`web-` and its name). Only the last link's map is on. To have
   several, set their lines to 1 under `[Mods]` in `lords2hd.ini`.
 - A single player campaign on an earlier link's map still loads with its own map, as long as that folder is there.
