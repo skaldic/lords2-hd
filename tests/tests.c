@@ -123,6 +123,7 @@ static BOOL t_value_waits(int i, char *v, int n) { BOOL r; menu_value(i, v, n, &
 #include "t_retreat.c"        /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_mods.c"           /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_weblink.c"
 #include "t_smallfixes.c"
 #include "t_crest.c"
 #include "t_record.c"         /* (after t_hooks.c and t_settings.c: their helpers; last: its install tests

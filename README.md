@@ -376,6 +376,20 @@ read from mods yet.
 
 **Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
 
+### Maps from a link
+
+A link of the form `lords2hd://map/four-tress-06ea0d` puts a map from Korvus's
+[community maps](https://lord-editor.200.work/maps/) into the game and starts it. The last part is the map's
+name in its address on the site. The installer registers these links with Windows; the zip doesn't.
+
+- The game asks first, then downloads the map (about 80 KB), checks that it is one, and puts it last in the new
+  game's map list, after YinYang. Such a link can only bring a map from that site.
+- Each map goes into a folder of its own in `mods\` (`web-` and its name). Only the last link's map is on. To have
+  several, set their lines to 1 under `[Mods]` in `lords2hd.ini`.
+- A single player campaign on an earlier link's map still loads with its own map, as long as that folder is there.
+- **Multiplayer:** every player opens the same link before the game, also before going on with a saved one.
+- With the game already running, the map is added and shows after the next start.
+
 ### Your own coat of arms
 
 1. Get a PNG picture of one: Korvus's [coat of arms page](https://lord-editor.200.work/crest/) makes them, and

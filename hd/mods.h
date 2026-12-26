@@ -294,9 +294,20 @@ static void mods_list_text(char *out, int cap)
 typedef struct { BYTE *data; char name[L2MAP_NAME], county[17][L2MAP_COUNTY], rel[MOD_REL]; } L2MAP;
 static L2MAP g_maps[L2MAP_SLOTS];   // slot 24 + i; data NULL: none
 static int g_mapN;
+// A loaded campaign's own map, when its slot holds another one now (maps_for_save): it stands in for that slot.
+static L2MAP g_saveMap;
+static int g_saveSlot = -1;   // 0-15, -1: none
+static BOOL g_mapsReading;    // a save is being read and its map wasn't looked for yet (h_save_read, h_mini_load)
+static BYTE *g_engBuf;        // the game's L2.eng in memory, how long it is and its room (maps_eng)
+static int g_engLen, g_engCap;
+static const L2MAP *map_slot(int i) { return i == g_saveSlot ? &g_saveMap : &g_maps[i]; }
 
 static void maps_free(void)
 {
+	free(g_saveMap.data);
+	memset(&g_saveMap, 0, sizeof g_saveMap);
+	g_saveSlot = -1;
+	g_engBuf = NULL; g_engLen = g_engCap = 0;
 	for (int i = 0; i < L2MAP_SLOTS; i++) free(g_maps[i].data);
 	memset(g_maps, 0, sizeof g_maps);
 	g_mapN = 0;
@@ -408,7 +419,7 @@ static int maps_pl8_file(const char *name)
 	if (!maps_on() || lstrlenA(b) != 9 || _strnicmp(b, "map", 3) || !isdigit((BYTE)b[3]) || !isdigit((BYTE)b[4]) || lstrcmpiA(b + 5, ".pl8")) return -1;
 	int k = (b[3] - '0') * 10 + (b[4] - '0') - 1 - L2MAP_FIRST / 4;
 	if (k < 0 || k >= L2MAP_SLOTS / 4) return -1;
-	for (int q = 0; q < 4; q++) if (g_maps[k * 4 + q].data) return k;
+	for (int q = 0; q < 4; q++) if (map_slot(k * 4 + q)->data) return k;
 	return -1;
 }
 
@@ -439,7 +450,7 @@ static int maps_pl8_read(int k, BYTE *buf, unsigned size, long offset)
 		long o = offset + i;
 		if (o < L2MAP_PL8_HEAD) { buf[i] = head[o]; continue; }
 		long r = o - L2MAP_PL8_HEAD;
-		const L2MAP *m = &g_maps[k * 4 + r / L2MAP_MINI];
+		const L2MAP *m = map_slot(k * 4 + r / L2MAP_MINI);
 		buf[i] = m->data ? m->data[L2MAP_REC + r % L2MAP_MINI] : 0;
 	}
 	return n;
@@ -451,9 +462,11 @@ static void maps_dat_overlay(const char *name, BYTE *buf, int n, long offset)
 	const char *b = strrchr(name, '\\');
 	b = b ? b + 1 : name;
 	if (n <= 0 || offset < 0 || lstrcmpiA(b, "l2_maps.dat") || !maps_on()) return;
-	for (int i = 0; i < g_mapN; i++) {
+	for (int i = 0; i < L2MAP_SLOTS; i++) {
+		const BYTE *rec = map_slot(i)->data;
+		if (!rec) continue;
 		long s = (long)(L2MAP_FIRST + i) * L2MAP_REC, from = max(offset, s), to = min(offset + n, s + L2MAP_REC);
-		if (from < to) memcpy(buf + (from - offset), g_maps[i].data + (from - s), to - from);
+		if (from < to) memcpy(buf + (from - offset), rec + (from - s), to - from);
 	}
 }
 
@@ -490,18 +503,116 @@ static int eng_set(BYTE *buf, int n, int cap, int group, int index, const char *
 	return n + d;
 }
 
+// The names of slot i's map (0-15) into L2.eng. Returns the new length.
+static int maps_names(BYTE *buf, int n, int cap, int i)
+{
+	const L2MAP *m = map_slot(i);
+	int s = L2MAP_FIRST + i;
+	n = eng_set(buf, n, cap, 101, s, m->name);
+	for (int c = 0; c <= 16; c++) n = eng_set(buf, n, cap, 100, s * 20 + c, m->county[c]);
+	return n;
+}
+
 // L2.eng as the game read it whole (n bytes into a buffer of cap): the imported maps' names. Returns the new length.
 static int maps_eng(const char *name, BYTE *buf, int n, int cap, long offset)
 {
 	const char *b = strrchr(name, '\\');
 	b = b ? b + 1 : name;
 	if (n <= 0 || offset || lstrcmpiA(b, "l2.eng") || !maps_on()) return n;
-	for (int i = 0; i < g_mapN; i++) {
-		int s = L2MAP_FIRST + i;
-		n = eng_set(buf, n, cap, 101, s, g_maps[i].name);
-		for (int c = 0; c <= 16; c++) n = eng_set(buf, n, cap, 100, s * 20 + c, g_maps[i].county[c]);
-	}
+	for (int i = 0; i < g_mapN; i++) n = maps_names(buf, n, cap, i);
+	g_engBuf = buf; g_engLen = n; g_engCap = cap;
 	return n;
+}
+
+// Maps from web links (weblink.h): each in a folder of its own, mods\web-<its name on the site>.
+#define WEB_PREFIX "web-"
+static BOOL web_folder(const char *dir) { return !_strnicmp(dir, WEB_PREFIX, sizeof WEB_PREFIX - 1); }
+
+// A whole .l2map file. FALSE: not there, or not a map.
+static BOOL l2map_read(const char *path, const char *stem, L2MAP *m)
+{
+	static BYTE b[L2MAP_BIN + 4096 + 1];
+	DWORD got = 0;
+	HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	BOOL ok = ReadFile(h, b, sizeof b, &got, NULL);
+	CloseHandle(h);
+	return ok && got < sizeof b && l2map_parse(b, got, stem, m);
+}
+
+// A save holds the map's cells and its slot, not which map that was: with another map in the slot now, the campaign
+// would show that one's minimap and names. The counties of the cells tell which map it is (nothing changes them in a
+// game): it is looked for among the maps that are on and those from web links that are off.
+#define SAVE_GRID ((const BYTE *)0x00522f90)   // 64 x 64 cells of 8 bytes; the last is the county (L2MAP plane 5)
+static BOOL save_is_on(const L2MAP *m)
+{
+	if (!m->data) return FALSE;
+	for (int i = 0; i < 4096; i++) if (SAVE_GRID[i * 8 + 7] != m->data[0x5000 + i]) return FALSE;
+	return TRUE;
+}
+static void maps_save_names(int slot)   // slot 0-15's names into the game's L2.eng in memory
+{
+	if (g_engBuf && map_slot(slot)->data) g_engLen = maps_names(g_engBuf, g_engLen, g_engCap, slot);
+}
+static void maps_save_clear(void)
+{
+	int was = g_saveSlot;
+	if (was < 0) return;
+	free(g_saveMap.data);
+	memset(&g_saveMap, 0, sizeof g_saveMap);
+	g_saveSlot = -1;
+	maps_save_names(was);
+}
+// Through the folders of maps from web links for the save's own, into g_saveMap.
+static BOOL maps_save_find(void)
+{
+	char pat[MAX_PATH];
+	WIN32_FIND_DATAA fd, ff;
+	BOOL found = FALSE;
+	snprintf(pat, sizeof pat, "%s\\" WEB_PREFIX "*", g_modsDir);
+	HANDLE h = FindFirstFileA(pat, &fd);
+	if (h == INVALID_HANDLE_VALUE) return FALSE;
+	do {
+		if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !web_folder(fd.cFileName)) continue;
+		snprintf(pat, sizeof pat, "%s\\%s\\*.l2map", g_modsDir, fd.cFileName);
+		HANDLE f = FindFirstFileA(pat, &ff);
+		if (f == INVALID_HANDLE_VALUE) continue;
+		do {
+			char path[MAX_PATH];
+			if (snprintf(path, sizeof path, "%s\\%s\\%s", g_modsDir, fd.cFileName, ff.cFileName) >= (int)sizeof path) continue;
+			if (!l2map_read(path, fd.cFileName, &g_saveMap)) continue;
+			if ((found = save_is_on(&g_saveMap))) { lstrcpynA(g_saveMap.rel, fd.cFileName, sizeof g_saveMap.rel); break; }
+			free(g_saveMap.data);
+			memset(&g_saveMap, 0, sizeof g_saveMap);
+		} while (FindNextFileA(f, &ff));
+		FindClose(f);
+	} while (!found && FindNextFileA(h, &fd));
+	FindClose(h);
+	return found;
+}
+// While a save is read: its cells are in, its minimap comes next (h_mini_load). (Not in a multiplayer game: every player must have the
+// same map there, and the players' mods are compared.)
+static void maps_for_save(void)
+{
+	maps_save_clear();
+	int slot = *(int *)0x0053f034 - L2MAP_FIRST;
+	if (slot < 0 || slot >= L2MAP_SLOTS || *(int *)0x00553030 || !maps_on() || save_is_on(&g_maps[slot])) return;
+	BOOL found = FALSE;
+	for (int i = 0; i < L2MAP_SLOTS && !found; i++) {
+		if (!save_is_on(&g_maps[i])) continue;
+		g_saveMap = g_maps[i];
+		g_saveMap.data = malloc(L2MAP_BIN);
+		if (!g_saveMap.data) { memset(&g_saveMap, 0, sizeof g_saveMap); return; }
+		memcpy(g_saveMap.data, g_maps[i].data, L2MAP_BIN);
+		found = TRUE;
+	}
+	if (!found && !maps_save_find()) {
+		if (g_maps[slot].data) logf_("maps: this save is not on %s, the map in its slot %d now, and its own isn't in mods", g_maps[slot].name, L2MAP_FIRST + slot);
+		return;
+	}
+	g_saveSlot = slot;
+	maps_save_names(slot);
+	logf_("maps: this save is on %s (%s): used for it in slot %d", g_saveMap.name, g_saveMap.rel, L2MAP_FIRST + slot);
 }
 
 // After the game made its map list (FUN_0046a101: the slots whose mapNN.pl8 exists, at 0x50a460, how many at

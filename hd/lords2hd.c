@@ -4080,6 +4080,7 @@ typedef void (__cdecl *mini_load_t)(unsigned);
 static mini_load_t o_mini_load;
 static void __cdecl h_mini_load(unsigned which)
 {
+	if (g_mapsReading) { g_mapsReading = FALSE; maps_for_save(); }   // (a save being read, its cells are in: its own map)
 	o_mini_load(which);
 	free(g_miniHD);
 	g_miniHD = NULL;
@@ -17536,6 +17537,7 @@ static map_list_t o_map_list;
 static void __cdecl h_map_list(void)
 {
 	if (!o_map_list) return;   // (maps_mp_sync calls it too)
+	maps_save_clear();         // (a new game: the slots' own maps again)
 	o_map_list();
 	int before = *(int *)0x00554018;
 	maps_list_filter();
@@ -29441,7 +29443,10 @@ static int g_loadMapBuilt;   // loads after which the map was built (the log's)
 static int __cdecl h_save_read(const char *name)
 {
 	ev_load_in();
+	g_mapsReading = TRUE;   // (h_mini_load: the game reads the minimap, also the one clicks go by, inside this)
 	int r = o_save_read(name);
+	if (g_mapsReading && r == 0) maps_for_save();
+	g_mapsReading = FALSE;
 	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
 		g_buildCostMap();
 		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
@@ -32058,6 +32063,7 @@ static const char *game_dir(char *dir, int size)
 }
 
 #include "run_as_admin.h"   // Run as administrator off: the game restarts as the player
+#include "weblink.h"        // a map from a link on the map editor's site
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 {
@@ -32067,7 +32073,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	snprintf(g_iniPath, sizeof g_iniPath, "%s\\lords2hd.ini", g_gameDir);
 	snprintf(g_logPath, sizeof g_logPath, "%s\\lords2hd.log", g_gameDir);
 	BOOL restarted = run_as_admin_restarted();   // restarted by an administrator copy (run_as_admin.h)
-	if (!restarted) DeleteFileA(g_logPath);      // (the restarted game adds to its administrator copy's log)
+	BOOL link = link_from_command_line(GetCommandLineA());   // started by a map link on the web (weblink.h)
+	if (!restarted && !(link && link_game_running())) DeleteFileA(g_logPath);   // (the restarted game adds to its administrator copy's log)
 	InitializeCriticalSection(&g_lock);
 	InitializeCriticalSection(&g_composeLock);
 	InitializeCriticalSection(&g_recentLock);
@@ -32078,6 +32085,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	logf_("Lords of the Realm II HD, %04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 	if (dirHow) logf_("game folder: its name has letters outside the Windows code page, so the patch uses %s (%s)", dirHow, g_gameDir);
 	if (run_as_admin_arm(restarted)) return TRUE;   // started as administrator: the game restarts as the player's account
+	if (link && link_arm()) return TRUE;            // the map first, then the patch's setup (the mods are read there)
 	mod_start();
 	return TRUE;
 }
