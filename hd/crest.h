@@ -423,30 +423,30 @@ static void crest_pick_text(char *v, int n)
 	for (char *p = b; *p; p++) if (*p < 32 || *p > 126) *p = '-';
 	snprintf(v, n, "%s%s", b, g_crestMissing ? " (not found)" : g_crestBad ? " (no usable PNG)" : "");
 }
-// Opens the folder in Explorer (made if it isn't there); on a thread of its own: Explorer may take its time.
-static DWORD WINAPI crest_open_thread(LPVOID arg)
+// Opens a folder of the player's in Explorer (made if it isn't there); on a thread of its own: Explorer may take its time.
+static DWORD WINAPI folder_open_thread(LPVOID arg)
 {
-	(void)arg;
-	char dir[MAX_PATH];
-	crest_dir(dir, sizeof dir);
+	char *dir = arg;
 	HMODULE sh = LoadLibraryA("shell32.dll");
 	HINSTANCE (WINAPI *run)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT) = sh ? (void *)GetProcAddress(sh, "ShellExecuteA") : NULL;
-	if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 0;
-	INT_PTR r = run ? (INT_PTR)run(NULL, "open", dir, NULL, NULL, SW_SHOWNORMAL) : 0;
-	if (r <= 32) logf_("coat of arms: %s did not open (%d)", dir, (int)r);
-	CoUninitialize();
+	if (SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
+		INT_PTR r = run ? (INT_PTR)run(NULL, "open", dir, NULL, NULL, SW_SHOWNORMAL) : 0;
+		if (r <= 32) logf_("folder: %s did not open (%d)", dir, (int)r);
+		CoUninitialize();
+	}
+	free(dir);
 	return 0;
 }
-static void crest_open_folder(void)
+static void folder_open(const char *dir)
 {
-	char dir[MAX_PATH];
-	crest_dir(dir, sizeof dir);
-	if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) logf_("coat of arms: %s can't be made (error %lu)", dir, GetLastError());
-	logf_("coat of arms: opening %s", dir);
+	if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) logf_("folder: %s can't be made (error %lu)", dir, GetLastError());
+	logf_("folder: opening %s", dir);
 	if (g_remote) return;   // (a hidden test copy shows nothing on the desktop)
-	HANDLE t = CreateThread(NULL, 0, crest_open_thread, NULL, 0, NULL);
-	if (t) CloseHandle(t);
+	char *own = _strdup(dir);
+	HANDLE t = own ? CreateThread(NULL, 0, folder_open_thread, own, 0, NULL) : NULL;
+	if (t) CloseHandle(t); else free(own);
 }
+static void crest_open_folder(void) { char dir[MAX_PATH]; crest_dir(dir, sizeof dir); folder_open(dir); }
 // Our own picture read again when another is chosen or its file changes. TRUE: the shield is another now.
 static BOOL crest_own_tick(void)
 {

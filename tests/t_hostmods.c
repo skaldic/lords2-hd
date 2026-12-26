@@ -82,6 +82,8 @@ TEST(host_mods_panel_says_who_decides)
 	menu_reset_jen(); CHECK_EQ(g_jenResMul, 3);
 	BOOL mud = g_moatMud; menu_change(M_MOATMUD); CHECK_EQ(g_moatMud, mud);
 	menu_value(M_MOATMUD, v, sizeof v, &rs); CHECK(!strcmp(v, "Host: Off"));
+	BOOL mercs = g_fixMercs; menu_change(M_MERCS); CHECK_EQ(g_fixMercs, mercs);   // the mercenary fix: the host's too
+	menu_value(M_MERCS, v, sizeof v, &rs); CHECK(!strncmp(v, "Host: ", 6));
 	t_hm_lobby(TRUE, TRUE, FALSE);                             // the host before the start: its own, to change
 	menu_value(M_JEN_RESMUL, v, sizeof v, &rs); CHECK(!strcmp(v, "3x"));
 	menu_change(M_JEN_RESMUL); CHECK_EQ(g_jenResMul, 4);

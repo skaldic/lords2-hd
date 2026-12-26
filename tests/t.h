@@ -67,12 +67,17 @@ static int t_run(const char *filter)
 {
 	static PVOID veh;
 	if (!veh) veh = AddVectoredExceptionHandler(1, t_crash_handler);
-	int ran = 0, failed = 0;
+	int ran = 0, failed = 0, part = 0, parts = 0;
+	/* "@2/6": every sixth test from the second (run.ps1 runs the six parts at the same time) */
+	if (filter && sscanf(filter, "@%d/%d", &part, &parts) == 2 && parts > 0 && part >= 1 && part <= parts) filter = NULL;
+	else parts = 0;
 	for (int i = 0; i < t_ncases; i++) {
+		if (parts && i % parts != part - 1) continue;
 		if (filter && *filter && !strstr(t_cases[i].name, filter)) continue;
 		t_current = t_cases[i].name;
 		t_failed_now = 0;
 		t_reset();
+		DWORD began = GetTickCount();
 		t_thread = GetCurrentThreadId();
 		if (__builtin_setjmp(t_jmp) == 0) {
 			t_armed = 1;
@@ -87,6 +92,7 @@ static int t_run(const char *filter)
 		ran++;
 		if (t_failed_now) { failed++; printf("FAIL %s\n", t_cases[i].name); }
 		else printf("ok   %s\n", t_cases[i].name);
+		if (GetTickCount() - began > 3000) printf("    slow: %.1f s\n", (GetTickCount() - began) / 1000.0);
 	}
 	printf("\n%d tests, %d failed\n", ran, failed);
 	return failed;

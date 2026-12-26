@@ -851,6 +851,38 @@ static int t_town_bound(const void *buf) // the mark of the set the buffer holds
 	return 0;
 }
 static int t_town_bind(const char *name, const void *buf) { sprites_loaded(name, buf); return t_town_bound(buf); }
+TEST(town_center_art_of_1_9_0)
+{
+	static BYTE a, b, c;
+	BOOL wasTiles = g_hdTiles, wasSeasons = g_seasons, wasDark = g_darkTown, was190 = g_town190;
+	int wasSeason = *(int *)0x0057c934;
+	g_hdTiles = TRUE; g_seasons = TRUE; g_darkTown = TRUE; g_town190 = FALSE;
+	*(int *)0x0057c934 = 4;
+	t_town_file("vill", 1); t_town_file("vill_190", 11); t_town_file("vill_winter", 2); t_town_file("vill_winter_190", 12);
+	t_town_file("vill_winter_dark", 3); t_town_file("vill_winter_dark_190", 13);
+	t_town_file("misc_cty", 5); t_town_file("misc_cty_190", 15); t_town_file("misc_cty_seasonal", 6);
+	t_town_file("misc_cty_seasonal_dark", 7); t_town_file("misc_cty_seasonal_dark_190", 17);
+	t_town_file("castle1", 8);                  // (a file the older art doesn't have)
+	CHECK_EQ(t_town_bind("vill.pl8", &a), 3);
+	CHECK_EQ(t_town_bind("misc_cty.pl8", &b), 7);
+	g_town190 = TRUE; seasons_rebind();
+	CHECK_EQ(t_town_bound(&b), 17);             // the peasants at once, the rest at the next visit
+	CHECK_EQ(t_town_bind("vill.pl8", &a), 13);
+	CHECK_EQ(t_town_bind("castle1.pl8", &c), 8);
+	g_darkTown = FALSE;
+	CHECK_EQ(t_town_bind("vill.pl8", &a), 12);
+	g_seasons = FALSE; seasons_rebind();
+	CHECK_EQ(t_town_bind("vill.pl8", &a), 11);
+	CHECK_EQ(t_town_bound(&b), 15);
+	g_town190 = FALSE; seasons_rebind();
+	CHECK_EQ(t_town_bind("vill.pl8", &a), 1);
+	CHECK_EQ(t_town_bound(&b), 5);
+	for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].data) sprite_set_free(i);
+	DeleteFileA("lords2hd\\sprites\\misc_cty_seasonal_dark_190.bin"); DeleteFileA("lords2hd\\sprites\\misc_cty_190.bin");
+	*(int *)0x0057c934 = wasSeason;
+	g_hdTiles = wasTiles; g_seasons = wasSeasons; g_darkTown = wasDark; g_town190 = was190;
+}
+
 TEST(town_center_darker_look_files)
 {
 	static BYTE a, b, c;                        // three of the game's buffers: the picture, misc_cty, another file

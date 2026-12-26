@@ -264,29 +264,15 @@ TEST(county_views_keys_only_on_the_map)
 TEST(county_views_f10_tab)
 {
 	t_co_setup();
-	g_menuMods = g_menuBattle = FALSE;
-	CHECK(menu_tab_shown(TAB_COUNTY));         // on F10's panel, after Experimental
+	CHECK(menu_tab_shown(TAB_COUNTY));         // in the window's County map section
 	CHECK(!strcmp(kMenuTab[TAB_COUNTY], "County map"));
-	CHECK_EQ(menu_tab_count(TAB_COUNTY), 3);
+	CHECK_EQ(menu_tab_count(TAB_COUNTY), 4);
 	CHECK_EQ(kMenuTabItems[TAB_COUNTY][0], M_CO_VIEW);
-	g_menuMods = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuMods = FALSE;
-	g_menuBattle = TRUE; CHECK(!menu_tab_shown(TAB_COUNTY)); g_menuBattle = FALSE;
+	CHECK_EQ(menu_section_of(TAB_COUNTY), SEC_COUNTY); CHECK_EQ(menu_section_of(TAB_ALERTS), SEC_COUNTY);
 	char v[96]; BOOL rs;
 	menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Off"));
 	menu_change(M_CO_VIEW); menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Happiness")); CHECK(!rs);
 	menu_change(M_CO_HOVER); CHECK(g_coHover); CHECK_EQ(GetPrivateProfileIntA("Display", "CountyHover", -1, g_iniPath), 1);
 	menu_change(M_CO_KEYS); CHECK(g_coKeys); CHECK_EQ(GetPrivateProfileIntA("Display", "CountyLedger", -1, g_iniPath), 1);
 	t_co_done();
-}
-
-TEST(menu_tabs_on_two_lines)   // F10's six tabs don't fit the scroll's line: two lines, as even as can be
-{
-	int six[6] = { 50, 85, 105, 45, 90, 80 };   // Display, Performance, Quality of life, System, Experimental, County map (about)
-	CHECK_EQ(menu_tab_split(six, 6, 8), 3);    // 240 + 16 against 215 + 16
-	int even[4] = { 40, 40, 40, 40 };
-	CHECK_EQ(menu_tab_split(even, 4, 8), 2);
-	int lop[3] = { 200, 10, 10 };              // one wide tab: alone on the first line
-	CHECK_EQ(menu_tab_split(lop, 3, 8), 1);
-	int two[2] = { 10, 300 };
-	CHECK_EQ(menu_tab_split(two, 2, 8), 1);
 }

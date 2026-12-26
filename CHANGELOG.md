@@ -3,6 +3,23 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.4
+
+- **One settings window:** F10, F9 and F11 open the same window, with its sections on the left, in place of three panels. Values
+  step both ways, numbers can be typed, and every line says what it does, when it counts and whether the host decides it.
+- **Profiles** (F10 → Profiles): the game rules, unit stats, castles and battle settings under a name, each a small file in the
+  `profiles` folder to share. Original game and Recommended are always there. Display, sound and keys are in no profile.
+- **Maps from a link:** a link such as `lords2hd://map/four-tress-06ea0d` starts the game, which asks first, then downloads that
+  map from Korvus's community maps, checks it and adds it to the map list. In multiplayer, every player opens the same link before
+  the game. The installer registers these links; the zip doesn't.
+- **Town Center art** (F10 → Display): Sharper (new) or Softer (1.9.0), for the town, its peasants and its workers in every season.
+- **Enemy castle upgrades** (F9 → Castles, off by default; single player): computer lords rebuild a castle as a better one
+  once they have the crowns for it. In the original they never improve a castle they have.
+- **Mercenary fix is now a choice** (F10 → General), off by default. 1.10.3 had it on for everyone; turn it on again if you
+  liked it. In `lords2hd.ini` it is `MercenariesHiredOnce`; the old `MercenaryFix` line does nothing.
+- **Unit stats and costs** go up and down by 1 with the arrows, or take a typed number.
+- County map zoom-out is on the County map page now.
+
 ## New in 1.10.3
 
 - **Experimental: a tilted battlefield** (F10 → Experimental, off by default; turning it on needs a restart): with 2.5D battlefield

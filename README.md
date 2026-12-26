@@ -4,8 +4,8 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.3** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.3](https://github.com/skaldic/lords2-hd/releases/download/v1.10.3/lords2hd-1.10.3.mp4) ·
+Current version: **1.10.4** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.10.4](https://github.com/skaldic/lords2-hd/releases/download/v1.10.4/lords2hd-1.10.4.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -32,7 +32,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.3-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.4-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,7 +46,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.3.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.4.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -58,16 +58,15 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.3
+## New in 1.10.4
 
-- **Experimental: a tilted battlefield** (F10 → Experimental → 2.5D battlefield and Tilted view; off by default):
-  field battles seen from a camera tilted back over the field; sieges stay as they are. Work in progress.
-- **Multiplayer:** all of the F11 mods and your own garrison sizes now follow the host. Every player needs 1.10.3,
-  or everyone plays the original rules.
-- **New choices:** no raiding parties and neutral defenders as spearmen (F11 → Units), and sieges that go on after
-  the flag is taken (F9 → Castles).
-- **Enemy catapults** on Legendary shoot from their full range instead of walking up to the wall.
-- **Fixed:** a band of mercenaries could be hired again after its army joined another.
+- **One settings window** on F10 for everything, with a line of help for each setting. Any number can be typed.
+- **Profiles:** keep your own sets of rules and battle settings under a name, switch between them, and share them as
+  files (F10 → Profiles).
+- **Maps from a link:** a `lords2hd://map/...` link brings a map from Korvus's community maps into the game.
+- **Town Center art:** the newer, sharper pictures or the softer ones of 1.9.0 (F10 → Display).
+- **New choice:** computer lords that rebuild their castles as better ones (F9 → Castles; off by default).
+- **Changed:** the mercenary fix of 1.10.3 is now a choice, off by default (F10 → General).
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -113,7 +112,8 @@ Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 - Troops outlined on the battle minimap, if you like (F9 → Battles)
 
 **Comfort**
-- An in-game settings panel on F10, drawn as one of the game's scrolls; an FPS counter on Ctrl+F10
+- One settings window on F10, drawn as one of the game's scrolls, with profiles for your own sets of rules; an
+  FPS counter on Ctrl+F10
 - An army scroll beside the side panel while one of your armies is selected
 - W, A, S, D scroll the map and the battlefield; `,` and `.` (or the `<` `>` buttons) jump between
   your counties, or your armies
@@ -133,12 +133,12 @@ Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
   videos included, and the hi-fi soundtrack if you add it (below)
 - Leaves the CPU mostly idle: the original redraws thousands of times a second; the patch runs it at
   120
-- Every feature can be switched off, in the F10 panel or in `lords2hd.ini`
+- Every feature can be switched off, in the F10 window or in `lords2hd.ini`
 
 ## Modern battle controls
 
 They're off by default. Turn them on with F9 → Battle screen → Battle controls → Modern, and they start
-with the next battle. F9's Controls tab shows this list in the game.
+with the next battle. The Controls page there shows this list in the game.
 
 <details>
 <summary><b>Every button and key</b></summary>
@@ -223,9 +223,16 @@ Bugs of the original game are fixed in single player, each with its own switch u
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
   at the end of the turn, or as soon as it's given an order
-- **Mercenaries hired twice** (`MercenaryFix`): when an army with mercenaries joins another, or strengthens a
-  garrison, the band stays hired. The original put it up for hire again while its men stayed in the army. Found by
-  the open-lords2 project (B309). Multiplayer: the host decides
+
+Two more are choices, off unless you turn them on:
+
+- **Mercenary fix** (`MercenariesHiredOnce`, F10 → General): when an army with mercenaries joins another, or strengthens a
+  garrison, the band can't be hired again. The original puts it up for hire again while its men stay in the army. Found by
+  the open-lords2 project (B309). Multiplayer: the host decides. (1.10.3 had this on, as `MercenaryFix`; that line does
+  nothing now.)
+- **Enemy castle upgrades** (`CastleUpgrades`, F9 → Castles; single player): computer lords rebuild a castle as a better one
+  once they have the crowns for it, one at a time, by the crowns the game itself asks of each lord. In the original they
+  never improve a castle they have.
 
 Not a fix but a choice: **Enemy tactics** (`BattleAI`, F9 → Battles). Normal is the game's own battle AI.
 On Hard, in field battles, the computer picks attack or defence once instead of switching every few
@@ -285,6 +292,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.3.
 - **1.10.0 and 1.10.1 players can play together**, but then everyone plays the original rules with
@@ -368,6 +377,20 @@ read from mods yet.
 
 **Multiplayer:** every player needs the same mods, see [Multiplayer](#multiplayer).
 
+### Maps from a link
+
+A link of the form `lords2hd://map/four-tress-06ea0d` puts a map from Korvus's
+[community maps](https://lord-editor.200.work/maps/) into the game and starts it. The last part is the map's
+name in its address on the site. The installer registers these links with Windows; the zip doesn't.
+
+- The game asks first, then downloads the map (about 80 KB), checks that it is one, and puts it in the
+  new game's map list, right after YinYang. Such a link can only bring a map from that site.
+- Each map goes into a folder of its own in `mods\` (`web-` and its name). Only the last link's map is on. To have
+  several, set their lines to 1 under `[Mods]` in `lords2hd.ini`.
+- A single player campaign on an earlier link's map still loads with its own map, as long as that folder is there.
+- **Multiplayer:** every player opens the same link before the game, also before going on with a saved one.
+- With the game already running, the map is added and shows after the next start.
+
 ### Your own coat of arms
 
 1. Get a PNG picture of one: Korvus's [coat of arms page](https://lord-editor.200.work/crest/) makes them, and
@@ -446,24 +469,46 @@ as they are.
 
 ## Settings
 
-Press **F10** in the game: a scroll lists the settings on seven tabs, Display, Performance, Quality
-of life, System, Experimental, Alerts and County map, on two lines (Tab switches them). **F9** opens the battle settings on a scroll of their own, with four
-tabs, Battles, Battle screen, Movement and Castles; with the Modern battle controls on, a fifth, Controls,
-lists their mouse buttons and keys on four pages (Previous and Next, the arrow keys or the mouse wheel
-turn them). The line at the bottom of the F10 scroll opens it
-too, and F10 goes back. Click a line (or use the arrow keys
-and Enter) to change it, right-click to close. Most changes apply at once; those marked * (widescreen,
-battle zoom-out, drawing on the graphics card or the processor, run as administrator) after a restart, and the battle fixes,
-the battle controls, A* routes, group speed and the waits after chokes from the next battle. A switch
-that was off when the game started says "(restart to apply)" when turned on. **Ctrl+F10** switches the FPS
-counter: off, frames a second, or detailed timings.
+Press **F10** in the game: one window holds every setting. Its sections are on the left: Profiles, Display,
+General, County map, Battles, Castles, Game rules, Unit stats, System and Experimental; some have a few pages,
+named at the top (Tab goes to the next one). **F9** goes straight to Battles and **F11** to Game rules.
 
-The same can be reached with the mouse from the menu bar at the top of the county map and battles,
-which reads File, Options, Help, **Mods**, **HD**: HD opens the scroll at Display, Performance,
-Quality of life or System, or the battle settings at Battles, and
-Mods (while Jen With a B's Mods is on) opens that panel at any of its groups. On the county map at 4:3
-the rival lords' shields leave room for four titles only: there Help is named Mods and its list starts
+- Click a line, or use the arrow keys and Enter, to change it; the arrows beside a value go forwards and back.
+- An underlined value is a number: click it, or type digits on the chosen line, and give any number you like.
+- What the chosen line does shows at the bottom, with when it counts and whether the host decides it in
+  multiplayer.
+- Most changes apply at once. Those marked * (widescreen, battle zoom-out, drawing on the graphics card or the
+  processor, run as administrator) wait for a restart, and most battle settings for the next battle. A value with a
+  red * is waiting for a restart.
+- Right-click, Esc or a click outside closes the window. **Ctrl+F10** switches the FPS counter: off, frames a
+  second, or detailed timings.
+- With the Modern battle controls on, Battles has a Controls page listing their mouse buttons and keys.
+
+The menu bar at the top of the county map and battles has it too: File, Options, Help, **Mods**, **HD**. HD opens
+the window at any of its sections, and Mods (while Jen With a B's Mods is on) at any page of the rules. On the county
+map at 4:3 the rival lords' shields leave room for four titles only: there Help is named Mods and its list starts
 with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
+
+### Profiles
+
+A profile keeps a whole set of rules under a name, to switch between them in one click (F10, **Profiles**).
+
+- **Original game** and **Recommended** are always there: all of these rules and battle settings off, as in 1996, and what the
+  patch installs with. The bug fixes that only `lords2hd.ini` switches (wheat, stuck armies and the others under
+  Game fixes) are in no profile and stay as you have them.
+- **Save as new** saves what is set now and lets you name it. **Load**, **Save over it**, **Rename** and **Delete**
+  work on the chosen one (Enter loads, F2 renames, Del deletes). Loading asks first when what is set now isn't
+  saved. After a start with the battle fixes off, some of them wait for the next start; the window says so.
+- A profile holds Game rules, Unit stats, Castles, the mercenary fix, and the Battles settings that change how battles play: enemy
+  tactics, sieges, the fixes and the Movement page. Your display, sound, keys, battle controls, battle screen, zoom, alerts and the
+  Experimental page stay as they are.
+- The window's second line says which profile is in use, and "(changed)" once a setting differs from it.
+- Each profile is a small text file in the `profiles` folder of the game. To share one, send the file; to use a
+  friend's, put it there (**Open the folder**) and open the window again. Numbers outside the limits are brought
+  back inside them, and nothing else in the file is read.
+- Names are up to 24 plain letters, digits and spaces.
+- In multiplayer the host's rules count for everyone: load the profile before the game starts. During one,
+  profiles can't be loaded.
 
 <details>
 <summary><b>Every setting: its tab, choices, default and ini key</b></summary>
@@ -475,23 +520,23 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Display | Sharp lettering | On, Off | On | `SharpText` |
 | Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
-| Display | County map zoom-out | On, Off | On | `CountyZoom` |
 | (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
 | (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
 | Display | Seasons: town, battles | On, Off (original) | On | `Seasons` |
 | Display | Darker Town Center | On, Off | On | `DarkTownCenter` |
+| Display | Town Center art | Sharper (new), Softer (1.9.0) | Sharper | `TownCenterArt` |
 | Performance | Upscaling | AMD FSR 1 (sharpest), Catmull-Rom (sharp), Bilinear (soft) | AMD FSR 1 | `Upscale` |
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
 | Performance | Frame limit | 120 a second, Off (as the original) | 120 a second | `FrameLimit` |
 | Performance | FPS counter | Off, Simple, Detailed | Off | `FpsCounter` |
-| Quality of life | Tutorial scrolls | Off, Once, Every time | Once | `TutorialOnce` |
-| Quality of life | WASD scrolling | On, Off | On | `WASD` |
-| Quality of life | Arrow key scrolling | On, Off | On | `ArrowKeys` |
-| Quality of life | , and . cycle | On, Off | On | `CycleKeys` |
-| Quality of life | Army panel | On, Off | On | `ArmyPanel` |
-| Quality of life | Fresh letters | On, Off | On | `Letters` |
-| Quality of life | Lords2Resounded | On, Off | On | `Resounded` |
-| Quality of life | Jen With a B's Mods | On (F11: its panel), Off | On | `JenMods` |
+| General | Tutorial scrolls | Off, Once, Every time | Once | `TutorialOnce` |
+| General | WASD scrolling | On, Off | On | `WASD` |
+| General | Arrow key scrolling | On, Off | On | `ArrowKeys` |
+| General | , and . cycle | On, Off | On | `CycleKeys` |
+| General | Army panel | On, Off | On | `ArmyPanel` |
+| General | Fresh letters | On, Off | On | `Letters` |
+| General | Lords2Resounded | On, Off | On | `Resounded` |
+| General | Mercenary fix | Off (original), On (a band can't be hired again after its army joins another) | Off | `MercenariesHiredOnce` |
 | System | Run as administrator * | On, Off | On | `RunAsAdmin` |
 | System | Mods | Lists the mods that are on (see [Mods](#mods)) | None | its own section, [Mods] |
 | Battles | Enemy tactics | Normal, Hard, Legendary | Normal | `BattleAI` |
@@ -523,6 +568,8 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Castles | Garrison of | Wooden palisade, Motte and bailey, Norman keep, Stone castle, Royal castle | Wooden palisade | (the castle the row below sets) |
 | Castles | Its garrison | 100 to 2000 men (originals 150, 200, 200, 400, 600) | 150 | `<Castle>Garrison`; a change sets Own sizes |
 | Castles | Flag ends the siege | On (original), Off (a siege goes on until one side has no men left; single player) | On | `FlagVictory` |
+| Castles | Enemy castle upgrades | Off (original), On (computer lords rebuild castles as better ones; single player) | Off | `CastleUpgrades` |
+| Game | Jen With a B's Mods | On, Off | On | `JenMods` |
 | Game | Weather wrecks fields | On (original), Off | On | `FieldDestruction` |
 | Game | Uncapped game speed | Off (original), On | Off | `UncappedSpeed` |
 | Game | Black Death | On (original), Milder, Off | On | `BlackDeath` |
@@ -544,16 +591,16 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
 | Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
 | Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
-| Unit stats | Melee strength | half to three times the original (1 to 100) | Original | `<Unit>MeleeStrength` in `[Units]` |
-| Unit stats | Ranged defence | half to three times the original (0 to 100) | Original | `<Unit>RangedDefence` in `[Units]` |
-| Unit stats | Auto-calc strength | half to three times the original (0 to 100) | Original | `<Unit>AutoCalcStrength` in `[Units]` |
-| Unit stats | Ranged strength | half to three times the original (0 to 1000) | Original | `<Unit>RangedStrength` in `[Units]` |
-| Unit stats | Attack range | half to three times the original (0 to 50 cells) | Original | `<Unit>AttackRange` in `[Units]` |
+| Unit stats | Melee strength | 1 to 100, by 1 or typed | Original | `<Unit>MeleeStrength` in `[Units]` |
+| Unit stats | Ranged defence | 0 to 100, by 1 or typed | Original | `<Unit>RangedDefence` in `[Units]` |
+| Unit stats | Auto-calc strength | 0 to 100, by 1 or typed | Original | `<Unit>AutoCalcStrength` in `[Units]` |
+| Unit stats | Ranged strength | 0 to 1000, by 1 or typed | Original | `<Unit>RangedStrength` in `[Units]` |
+| Unit stats | Attack range | 0 to 50 cells, by 1 or typed | Original | `<Unit>AttackRange` in `[Units]` |
 | Unit stats | Attack speed | 25, 50, 100 (the time between shots) | Original | `<Unit>AttackSpeed` in `[Units]` |
 | Unit costs | Costs of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
-| Unit costs | Wood cost | half to three times the original (0 to 10000) | Original | `<Unit>WoodCost` in `[Units]` |
-| Unit costs | Iron cost | half to three times the original (0 to 10000) | Original | `<Unit>IronCost` in `[Units]` |
-| Unit costs | Sell price | half to three times the original (1 to 10000) | Original | `<Unit>SellPrice` in `[Units]` |
+| Unit costs | Wood cost | 0 to 10000, by 1 or typed | Original | `<Unit>WoodCost` in `[Units]` |
+| Unit costs | Iron cost | 0 to 10000, by 1 or typed | Original | `<Unit>IronCost` in `[Units]` |
+| Unit costs | Sell price | 1 to 10000, by 1 or typed | Original | `<Unit>SellPrice` in `[Units]` |
 | Unit costs | Buy price | Original (sell price + the merchant's share), or a price (never below the sell price) | Original | `<Unit>BuyPrice` in `[Units]` |
 | Fixes | Food ration fix | On, Off | On | `RationFix` |
 | Fixes | Multiplayer messages | On, Off | On | `MpMessageFix` |
@@ -574,6 +621,7 @@ with **Mod Menu**, as in Jen's Mod Manager, with the game's help below it.
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
+| County map | County map zoom-out | On, Off | On | `CountyZoom` |
 | Coats of arms | Your coat of arms | None, or a picture in the `crests` folder | None | `Crest` in `[Display]` |
 | Coats of arms | Open the crests folder | (opens it in Windows) | click | |
 | Coats of arms | Show coats of arms | On, Mine only, Off | On | `Crests` in `[Display]` |
@@ -649,11 +697,10 @@ player has another version, the original game or another multiplayer DLL, everyo
 So one game can play the fixes and the next the original rules, with the same versions: that is the host's choice
 (each player's `lords2hd-mp` folder notes it in `session.txt`), not a desync. Once the game starts, no one can join.
 
-The Game, Economy, Buildings, Units, Unit stats, Unit costs and Fixes tabs are on a panel of their own, Jen With a B's Mods, grouped
-as on Jen's Mod Menu: F11 or the Mods title opens it while Quality of life → Jen With a B's Mods is On (or
-click the line under that tab's rows); F10 goes back to the HD settings. Pointing at a line shows what it
-does below the list, and Reset all to default puts every line back as the patch ships it.
-It holds the fixes and mods from Jen With a B's Lords II Mod Manager, rewritten for this patch with
+The Game, Economy, Buildings, Units, Unit stats, Unit costs and Fixes pages are Jen With a B's Mods, grouped as on
+Jen's Mod Menu: F11 or the Mods title opens them, and the first line of Game rules switches them all on or off.
+Reset all to default puts every line back as the patch ships it.
+They are the fixes and mods from Jen With a B's Lords II Mod Manager, rewritten for this patch with
 Jen's consent; with the switch Off the game is as without them. Its switches work at once. Weather
 wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy county destroy its
 fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
@@ -663,7 +710,7 @@ so it is harder to take; lords' armies don't change. The castle doors take that 
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
 by the original sizes. In a multiplayer game the host decides: all of the host's mods on these
-tabs, and the garrison sizes of F9 → Castles, are everyone's, fixed when the game starts, if every player has the
+tabs, and the garrison sizes of F10 → Castles, are everyone's, fixed when the game starts, if every player has the
 same version of the patch. With Uncapped game speed on at the host's, each player may set their own speed past 10; the
 game keeps to the slowest player. In `lords2hd.ini` the door and reclaim numbers can be anything
 from 1 to 100000 (doors) or 10000 (reclaim).
@@ -672,11 +719,11 @@ Uncapped game speed lets the game speed go past 10 (set back to 10 when turned o
 (Jen's 50% Reduced: about half as deadly) or off (it spares every county; the event still comes up). Population
 average steers each county's births towards that population in the long run, by Jen's formula. Uncapped resources
 lifts the cap of 999 on a season's wood, iron and stone, and the resource multiplier multiplies them (not the
-blacksmith's weapons); choosing 2x or more in the panel turns Uncapped resources on (in the ini, set both). Army size is the most men in an army; castle
+blacksmith's weapons); choosing 2x or more in the window turns Uncapped resources on (in the ini, set both). Army size is the most men in an army; castle
 garrisons set to Army size follow it, and Scaled army icons moves the two- and three-man army icons to 1/5 and
 2/5, 2/5 and 3/5, or 3/5 and 4/5 of it. Unit stats and Unit costs change one unit at a time: pick it on the first row, then click a
-stat to step through half to three times its original value (attack speed: 2x or 4x faster or slower; peasants
-have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
+stat's arrows to raise or lower it by 1, or on the number to type one (attack speed: 2x or 4x faster or slower;
+peasants have no ranged stats or price). The sell price applies at once in the game being played; a buy price replaces
 the merchant's sell price plus share for you and the computer lords, and is never below the sell price (so
 buying and selling back can't make crowns). Each unit's values are kept in `[Units]`
 in `lords2hd.ini` (a missing key is the original), where any value in the range is allowed.

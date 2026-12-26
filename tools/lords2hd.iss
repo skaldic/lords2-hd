@@ -51,6 +51,13 @@ Source: "..\dist\stage\lords2hd.ini"; DestDir: "{app}"; Flags: ignoreversion; Ch
 Source: "..\dist\stage\crests\*"; DestDir: "{app}\crests"; Flags: ignoreversion
 Source: "..\dist\stage\lords2hd\*"; DestDir: "{app}\lords2hd"; Flags: ignoreversion recursesubdirs
 
+[Registry]
+; "Play this map" links on the map editor's site (hd\weblink.h): Windows starts the game with them
+Root: HKLM; Subkey: "Software\Classes\lords2hd"; ValueType: string; ValueName: ""; ValueData: "URL:Lords of the Realm II HD map"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\lords2hd"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\lords2hd\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Lords2.exe"",0"
+Root: HKLM; Subkey: "Software\Classes\lords2hd\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Lords2.exe"" ""%1"""
+
 [UninstallDelete]
 Type: files; Name: "{app}\lords2hd.log"
 Type: files; Name: "{app}\lords2hd.ini"

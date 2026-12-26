@@ -33,6 +33,8 @@
 #include <sddl.h>
 
 static void mod_start(void);   // lords2hd.c: the patch's setup
+static void link_run(void);    // weblink.h: the map of a web link this copy was started with (none: nothing)
+static BOOL g_linkLater;       // weblink.h: da_entry_overlay runs it, then the patch's setup
 
 #define DA_STEAM_APPID L"397350"              // Lords of the Realm II on Steam
 #define DA_OFFER L"Local\\Lords2HD-RunAsAdmin"  // the administrator copy's offer, while it restarts the game and waits
@@ -475,6 +477,7 @@ static void __stdcall da_entry(void)
 	DWORD code;
 	if (da_restart(&code)) ExitProcess(code);
 	logf_("RunAsAdmin: the game runs as administrator, as without the patch");
+	link_run();
 	mod_start();   // (DllMain left it for the restarted copy)
 	((void (*)(void))g_daEntry)();
 	ExitProcess(0);
@@ -503,6 +506,7 @@ static void __stdcall da_entry_overlay(void)
 		if (ok) logf_("RunAsAdmin: Steam's overlay loaded");
 	}
 	else logf_("RunAsAdmin: no Steam overlay");
+	if (g_linkLater) { link_run(); mod_start(); }
 	((void (*)(void))g_daEntry)();
 	ExitProcess(0);
 }

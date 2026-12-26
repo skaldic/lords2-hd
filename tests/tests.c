@@ -80,6 +80,8 @@ static void t_reset(void)
 	t_battle_reset();
 }
 
+/* A settings row's value; TRUE: a change waits for the next start (the window marks it with a *). */
+static BOOL t_value_waits(int i, char *v, int n) { BOOL r; menu_value(i, v, n, &r); return r; }
 #include "t_core.c"
 #include "t_battle.c"
 #include "t_lanes.c"      /* (after t_battle.c: its stand-in formation step) */
@@ -94,6 +96,7 @@ static void t_reset(void)
 #include "t_alerts.c"
 #include "t_countylooks.c"
 #include "t_settings.c"
+#include "t_profiles.c"      /* (after t_settings.c: its helpers) */
 #include "t_hostmods.c"      /* (after t_settings.c: its helpers) */
 #include "t_iniupdate.c"   /* (after t_settings.c: its helpers) */
 #include "t_input.c"
@@ -120,6 +123,7 @@ static void t_reset(void)
 #include "t_retreat.c"        /* (after t_hooks.c: its setting test installs the hooks) */
 #include "t_screenfix.c"      /* (after t_hooks.c: its install test uses its helpers) */
 #include "t_mods.c"           /* (after t_hooks.c: its install test uses its helpers) */
+#include "t_weblink.c"
 #include "t_smallfixes.c"
 #include "t_crest.c"
 #include "t_record.c"         /* (after t_hooks.c and t_settings.c: their helpers; last: its install tests
@@ -137,6 +141,7 @@ __declspec(dllexport) int run_tests(const char *filter, void *gameLo, void *game
 	char tmp[MAX_PATH];
 	GetTempPathA(sizeof tmp, tmp);
 	snprintf(t_root, sizeof t_root, "%sl2hd-tests-%lu", tmp, GetCurrentProcessId());
+	t_rmtree(t_root);          // (a failed run's, with the same process number)
 	CreateDirectoryA(t_root, NULL);
 	snprintf(g_logPath, sizeof g_logPath, "%s\\lords2hd.log", t_root);   // the patch's log lines, for a failing test
 	InitializeCriticalSection(&g_lock);

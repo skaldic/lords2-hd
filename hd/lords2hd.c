@@ -269,6 +269,7 @@ static double gpu_ms(void);     // the card's time for a recent frame
 static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing overlay (perf_draw)
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
+static BOOL g_town190; // [Display] TownCenterArt=0: the Town Center art of 1.9.0, softer (<file>_190; sprite_set_bind)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
 // The AI map art off (HDTiles=0) with the shore waves or the seasons on, at the start: of the map's tiles only the county's
 // ground (base1*) is loaded, for where the coast's foam goes, and the map keeps its original pixels under the foam
@@ -289,7 +290,7 @@ static BOOL g_perfLogOn;       // [Debug] PerfLog: every picture's timings to lo
 static volatile LONG g_menuOpen; // the settings panel (F10) is up
 static BOOL g_menuEatRUp;       // it was closed by a right-click: its release is not the game's
 static BOOL menu_key(int vk);
-static void menu_click(int wx, int wy, int gx, int gy);
+static void menu_click(int gx, int gy);
 
 // The log stays open and is flushed per line, so it is complete if the game crashes.
 // [S 123.456] = the multiplayer session clock: the host's time since it opened the session, the same on every
@@ -383,6 +384,7 @@ static void read_settings(void)
 	g_abReport = GetPrivateProfileIntA("Display", "BattleReport", 1, g_iniPath) != 0;
 	if (g_abBar || g_abGauge || g_abReport) logf_("battle display: army bar %d, strength gauge %d, battle report %d", g_abBar, g_abGauge, g_abReport);
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
+	g_town190 = GetPrivateProfileIntA("Display", "TownCenterArt", 1, g_iniPath) == 0;
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
@@ -3162,6 +3164,16 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 		for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == buffer) g_spriteSets[i].buf = NULL;
 		return;
 	}
+	// <the file chosen above>_190.bin: that same picture as in 1.9.0 (TownCenterArt=0; only the Town Center has them,
+	// 1.10.0 and 1.10.2 redrew it sharper). A mod's own HD version of the file stays.
+	if (g_town190 && frame < 0) {
+		char mod[MAX_PATH];
+		snprintf(path, sizeof path, "%s\\lords2hd\\sprites\\%s.bin", g_gameDir, file);
+		if (!mods_hd_file(path, mod, sizeof mod)) {
+			snprintf(path, sizeof path, "%s\\lords2hd\\sprites\\%s_190.bin", g_gameDir, file);
+			if (aexists(path)) lstrcatA(file, "_190");
+		}
+	}
 	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
 	else lstrcpynA(key, name, sizeof key);
@@ -3217,7 +3229,7 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 
 static void sprites_loaded(const char *name, const void *buffer) { sprite_set_bind(name, -1, buffer); }
 
-// The Seasons or DarkTownCenter switch changed (F10): the files the game keeps loaded all game long that have a
+// The Seasons, DarkTownCenter or TownCenterArt switch changed (F10): the files the game keeps loaded all game long that have a
 // _seasonal version (misc_cty: the Town Center's peasants and the side panel's slider) take the
 // other version at once; the Town Center's own files follow at its next visit (season_name).
 static void seasons_rebind(void)
@@ -4080,6 +4092,7 @@ typedef void (__cdecl *mini_load_t)(unsigned);
 static mini_load_t o_mini_load;
 static void __cdecl h_mini_load(unsigned which)
 {
+	if (g_mapsReading) { g_mapsReading = FALSE; maps_for_save(); }   // (a save being read, its cells are in: its own map)
 	o_mini_load(which);
 	free(g_miniHD);
 	g_miniHD = NULL;
@@ -6004,8 +6017,11 @@ static BYTE g_shown8[MAX_W * GAME_H];
 // the conveniences the patch adds to the game. (F8 is the game's own: it goes back to the last turn.)
 static int g_menuSel, g_menuTab;
 static BOOL g_showScreens = TRUE, g_showTiles = TRUE; // the AI art shown (loaded only if on at start)
-#define MENU_TABS 20
-static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox, g_menuLink; // in game coordinates, as last drawn
+#define MENU_TABS 21
+#define PROF_NAME_MAX 25   // a profile name's letters and its 0 (what fits the window)
+static RECT g_menuRow[16], g_menuTabRect[MENU_TABS], g_menuBox; // in game coordinates, as last drawn
+static int g_menuDir = 1;   // a change goes to the next choice, or (-1: a row's left arrow, the Left key) the one before
+static int menu_turn(int v, int n) { return (v + (g_menuDir < 0 ? n - 1 : 1)) % n; }   // of the choices 0 to n - 1
 static int g_menuRows;
 static BOOL g_wantWideSet, g_battleZoomSet;
 // The Battles tab's fixes: g_bfSet[] is the panel's choice, taken at the next battle's start (battle_reset),
@@ -6023,7 +6039,7 @@ static const char *const kAiLevel[AI_LEVELS] = { "Normal", "Hard", "Legendary" }
 // many times its garrison (2 or 3; 0 = Off, the game's own sieges). See lsiege_on.
 #define LSIEGE_FACTOR 2   // the factor F9 offers first (the user's choice, 2026-12-05: 3x left the computer almost no sieges)
 static int g_lsiegeSet; static BOOL g_lsiegeOk;   // (0 = Any army, the default: the user's choice, 2026-12-05, every Enemy tactics level; g_lsiegeOk: its hooks went in)
-static int lsiege_next(int f) { return f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x the garrison, Any army
+static int lsiege_next(int f) { return g_menuDir < 0 ? (f == 2 ? 0 : f == 3 ? 2 : 3) : f == 2 ? 3 : f == 3 ? 0 : 2; }   // the F9 row: 2x, 3x the garrison, Any army
 // Jen With a B's Mods ([Game] JenMods, on by default): the fixes and mods from Jen With a B's Lords II Mod Manager,
 // rewritten here. On, they work (each by its own switch) and their own F10 tab shows; off, the game is as
 // without them. Every one of them takes effect at once.
@@ -6113,6 +6129,11 @@ static BOOL neutral_hook(void)
 	*(DWORD *)(mine + 1) = (DWORD)h_raise_defence - (NEUTRAL_CALL + 5);
 	return !memcmp((const void *)NEUTRAL_CALL, mine, 5) || (!memcmp((const void *)NEUTRAL_CALL, kCall, 5) && code_put(NEUTRAL_CALL, mine, 5));
 }
+static BOOL g_fixMercs, g_canMercs;   // [Game] MercenariesHiredOnce (F10 > General; h_combine): off unless chosen (1.10.3's MercenaryFix, shipped on, isn't read)
+static BOOL mercs_ruled(void);        // the host's, in a multiplayer game
+static BOOL g_castleUp;   // [Game] CastleUpgrades (F9 > Castles): computer lords rebuild castles as better ones (castle_upgrade)
+static BOOL g_canCastleCap;
+static BOOL fix_on(BOOL fix);
 static BOOL g_flagWins = TRUE, g_flagOk, g_flagOffNow;   // the switch; its site held the game's code; what is in the code now
 // Castle doors in a siege (FUN_00483a88 and FUN_00484a0c, a blow on a door): the inner door gives way after
 // 5000 points of blows, the outer one after 20000 (cmp immediates).
@@ -6140,7 +6161,12 @@ static const int kReclaimWorkSteps[] = { 200, 400, 800, 1600, 3200 };
 static const int kReclaimMenSteps[] = { 100, 200, 400, 800 };
 static const int kPopSteps[] = { 0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000 };   // (0: the game's own)
 static const int kArmySteps[] = { 500, 1000, 1500, 2000, 3000, 5000, 10000 };
-static int step_next(int v, const int *s, int n) { for (int i = 0; i < n; i++) if (s[i] > v) return s[i]; return s[0]; }
+static int step_next(int v, const int *s, int n)   // the next of the steps, round to the first (g_menuDir: the one before)
+{
+	if (g_menuDir < 0) { for (int i = n - 1; i >= 0; i--) if (s[i] < v) return s[i]; return s[n - 1]; }
+	for (int i = 0; i < n; i++) if (s[i] > v) return s[i];
+	return s[0];
+}
 // Castle garrisons (Jen's Castle Garrison Limits): how many men each kind of castle holds, DAT_004d8a10 (150, 200,
 // 200, 400, 600), read wherever a castle's room counts (an army going in, the castle screen, the AI). On: every
 // castle holds as many as an army may (the game's army limit, the cmp at 0x4a97c1: 1500). The AI's garrison
@@ -6344,38 +6370,10 @@ static struct { int plague, uncap, army, icon1, icon2, unit[UNITS][US_COUNT], se
 static volatile LONG g_liveSpeed, g_liveResMul = 1, g_liveUncap, g_livePop, g_liveBuy[16];
 static int unit_orig(int u, int s) { return kUnitGame[u][s]; }
 static int unit_value(int u, int s) { return g_unitSet[u][s] >= 0 ? g_unitSet[u][s] : unit_orig(u, s); }
-// The panel's choices for a unit's stat, ascending, its original among them: half to three times it (for an original
-// 0, a few small ones); attack speed 25, 50 or 100 (Jen's); the buy price the game's own (0), then from the sell price (as
-// set now) up to six times it, round twice it (never below it: l2hd_buy_price holds it there).
-static int unit_steps(int u, int s, int *out)
-{
-	static const int kPct[] = { 50, 75, 100, 125, 150, 200, 300 }, kFromZero[] = { 0, 5, 10, 25, 50 };
-	static const int kSpeed[] = { 25, 50, 100 };
-	int n = 0, o = unit_orig(u, s);
-	if (!unit_has(u, s)) return 0;
-	if (s == US_SPEED) { for (int i = 0; i < 3; i++) out[n++] = kSpeed[i]; return n; }
-	if (s == UC_BUY) { out[n++] = 0; o = 2 * unit_value(u, UC_SELL); }
-	for (int i = 0; i < (o ? 7 : 5); i++) {
-		int v = o ? (o * kPct[i] + 50) / 100 : kFromZero[i];
-		v = max(kStatMin[s], min(kStatMax[s], v));
-		if (n && out[n - 1] >= v) continue;
-		out[n++] = v;
-	}
-	return n;
-}
 static void unit_write_ini(int u, int s)
 {
 	char key[48], v[16]; snprintf(key, sizeof key, "%s%s", kUnitKey[u], kStatKey[s]); snprintf(v, sizeof v, "%d", g_unitSet[u][s]);
 	WritePrivateProfileStringA("Units", key, g_unitSet[u][s] < 0 ? NULL : v, g_iniPath);
-}
-static void unit_step(int u, int s) // the next choice up, round to the first
-{
-	int st[8], n = unit_steps(u, s, st), cur = s == UC_BUY ? max(g_unitSet[u][s], 0) : unit_value(u, s), v;
-	if (!n) return;
-	v = st[0];
-	for (int i = 0; i < n; i++) if (st[i] > cur) { v = st[i]; break; }
-	g_unitSet[u][s] = s == UC_BUY ? (v > 0 ? v : -1) : v == unit_orig(u, s) ? -1 : v;
-	unit_write_ini(u, s);
 }
 static int unit_clean(int u, int s, int v) // a value from the ini (or the host): within bounds, -1 = the game's own
 {
@@ -6383,6 +6381,22 @@ static int unit_clean(int u, int s, int v) // a value from the ini (or the host)
 	v = max(kStatMin[s], min(kStatMax[s], v));
 	if (s == US_SPEED) v = v < 38 ? 25 : v < 75 ? 50 : 100;   // (Jen's three)
 	return v == unit_orig(u, s) && s != UC_BUY ? -1 : v;
+}
+// A stat's arrows: one up or down (g_menuDir) within its bounds, no wrapping round (a player's wish; a typed number goes
+// further at once). The attack speed has Jen's three. The buy price: below the sell price only the game's own (0).
+static void unit_step(int u, int s)
+{
+	static const int kSpeed[] = { 25, 50, 100 };
+	int by = g_menuDir < 0 ? -1 : 1, v;
+	if (!unit_has(u, s)) return;
+	if (s == US_SPEED) v = step_next(unit_value(u, s), kSpeed, 3);
+	else if (s == UC_BUY) {
+		int now = max(g_unitSet[u][s], 0), sell = unit_value(u, UC_SELL);
+		v = by < 0 ? (now > sell ? now - 1 : 0) : max(now + 1, sell);
+	}
+	else v = max(kStatMin[s], unit_value(u, s) + by);   // (unit_clean holds the top)
+	g_unitSet[u][s] = unit_clean(u, s, v);
+	unit_write_ini(u, s);
 }
 static void unit_read_ini(void)
 {
@@ -6808,8 +6822,8 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_DARKTOWN, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
+	M_COUNTY, M_SEASONS, M_DARKTOWN, M_TOWNART, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, M_MERCS, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6822,11 +6836,11 @@ static BOOL menu_unit_row(int i) { return (i >= M_JEN_STAT && i <= M_JEN_STAT_LA
 static int menu_unit_stat(int i) { return i <= M_JEN_STAT_LAST ? i - M_JEN_STAT : UNIT_STATS + i - M_JEN_COST; }
 static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_LAST; }
 #define MENU_ROWS 8 // the most rows a tab has: the panel's height
-// Three panels share the tabs: F10's, the patch's own settings (tabs 0 to TAB_SYSTEM); F9's, the battle settings (TAB_BATTLES to
-// TAB_CONTROLS; also the link on the HD panel and HD > Battles on the menu bar); and the Jen With a B's Mods panel (F11,
-// Mods > Mod Menu on the menu bar, or the link on Quality of life while Jen With a B's Mods is on), with its mods in
-// the groups of Jen's Mod Menu - Game, Economy, Building and Unit Mods - and its fixes (MODS_TAB0 on).
-#define TAB_SYSTEM 3     // F10's last: Run as administrator, with why (kSystemNote)
+// One window for every setting: its sections stand on the left (kSection), a section's pages in a line over the rows. A page
+// is one of these tabs, with at most MENU_ROWS rows. F10 opens the window where it was left, F9 at Battles, F11 at Game
+// rules (Jen With a B's Mods, in the groups of Jen's Mod Menu, and his fixes: MODS_TAB0 on; only the first of them while
+// the mods are off, with their switch).
+#define TAB_SYSTEM 3     // Run as administrator, with why (kSystemNote)
 #define TAB_BATTLES 4
 #define TAB_BSCREEN 5
 #define TAB_MOVEMENT 6
@@ -6840,33 +6854,28 @@ static BOOL menu_design(int i) { return i >= M_JEN_DESIGN && i <= M_JEN_DESIGN_L
 #define TAB_STATS 13
 #define TAB_COSTS 14
 #define TAB_FIXES 15
-#define TAB_DEBUG 16   // F10's Experimental tab: the 2.5D battlefield (work in progress) and the saves (save_*), after the Mods panel's in the list
-#define TAB_ALERTS 17  // F10's campaign alerts (alerts_*), after Experimental in the list
+#define TAB_DEBUG 16   // Experimental: the 2.5D battlefield (work in progress) and the saves (save_*)
+#define TAB_ALERTS 17  // campaign alerts (alerts_*)
 static BOOL g_saveKeys;     // [Game] QuickSaveKeys: F6 quicksaves, F7 twice quickloads (single player)
 static BOOL g_saveBattle;   // [Game] BattleSave: a save as each battle starts (single player)
 static BOOL g_saveOk;       // the game's save and load routines are where they should be (save_*)
-#define TAB_COUNTY 18  // F10's County map: the overlay, the hover box and the ledger (co_*), after Alerts in the list
-#define TAB_CREST 19   // F10's Coats of arms (crest.h), the last
-static BOOL g_menuMods;   // the open panel is the Jen With a B's Mods one
-static BOOL g_menuBattle; // the open panel is the battle settings one (F9: tabs TAB_BATTLES to TAB_CONTROLS)
-#define PANEL_HD 0
-#define PANEL_MODS 1
-#define PANEL_BATTLE 2
-static int menu_panel(void) { return g_menuMods ? PANEL_MODS : g_menuBattle ? PANEL_BATTLE : PANEL_HD; }
-static const char *menu_title(void) { return g_menuMods ? "Jen With a B's Mods" : g_menuBattle ? "Battle  settings" : "Lords II HD  " L2HD_VERSION; }   // (short: the whole name and a version fill the scroll)
-static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "Quality of life", "System", "Battles", "Battle screen",
-	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map", "Coats of arms" };
+#define TAB_COUNTY 18  // the overlay, the hover box and the ledger (co_*)
+#define TAB_CREST 19   // coats of arms (crest.h)
+#define TAB_PROFILES 20   // the saved profiles (profiles.h): a list and its buttons, no rows (menu_prof_*)
+static const char *menu_title(void) { return "Lords II HD  " L2HD_VERSION; }   // (short: the whole name and a version fill the scroll)
+static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "General", "System", "Battles", "Battle screen",
+	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map", "Coats of arms", "Profiles" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
-	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_COUNTY, M_SEASONS, M_DARKTOWN, -1 },
+	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_SEASONS, M_DARKTOWN, M_TOWNART, -1 },
 	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
-	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_JEN, -1 },
+	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_MERCS, -1 },
 	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
 	{ M_BCTRL, M_ABAR, M_AGAUGE, M_AREPORT, M_BSKEYS, M_MINIPOP, M_MOREFIG, -1 },
 	{ M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, -1 },
-	{ M_GARRISON, M_GKIND, M_GMEN, M_FLAG, -1 },
+	{ M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, -1 },
 	{ -1 },   // (Controls: kHelp)
-	{ M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
+	{ M_JEN, M_JEN_FIELDS, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, -1 },
 	{ M_JEN_WORK, M_JEN_MEN, M_JEN_UNCAP, M_JEN_RESMUL, -1 },
 	{ M_JEN_GARRISON, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_DESIGN, M_JEN_DESIGN + 1, M_JEN_DESIGN + 2, M_JEN_DESIGN + 3, M_JEN_DESIGN + 4, -1 },
 	{ M_JEN_PILLAGE, M_JEN_ARMY, M_JEN_ICONS, M_JEN_NEUTRAL, -1 },
@@ -6875,50 +6884,127 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
 	{ M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, M_CAPTAINS, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
-	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, -1 },
+	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_COUNTY, -1 },
 	{ M_CREST_PICK, M_CREST_DIR, M_CREST, -1 },
+	{ -1 },   // (Profiles: menu_prof_draw)
 };
-// What the Jen With a B's Mods panel says under its rows about the chosen one (two lines).
+// What the window says under the rows about the chosen one (two lines of up to about 57 letters: they fit the page).
+#define DESC_HOST "Multiplayer: the host decides"
+static const char *const kMenuDesc[M_COUNT][2] = {
+	[M_UPSCALE] = { "How the picture is made as large as your screen.", "FSR 1 is the sharpest" },
+	[M_SCREENS] = { "Sharper full-screen paintings: the Town Center, the", "castle, the merchant and the rest" },
+	[M_TILES] = { "Sharper map, armies, soldiers and buildings", "" },
+	[M_TEXT] = { "The game's own lettering, drawn at your screen's size", "" },
+	[M_WAVES] = { "Foam moves along the coasts of the county map", "" },
+	[M_LIMIT] = { "The most pictures a second. Off draws as many as it", "can and only makes the PC work harder" },
+	[M_TUTORIAL] = { "The game's own help scrolls: never, once each, or", "every time" },
+	[M_WASD] = { "W, A, S and D scroll the map and the battlefield", "" },
+	[M_CYCLE] = { "The comma and full stop keys go through your armies", "on the county map" },
+	[M_WIDE] = { "Shows more of the map and battlefield at the sides.", "After a restart" },
+	[M_ZOOM] = { "Battles show four times as much of the field.", "After a restart" },
+	[M_ARMY] = { "What an army is made of, on a scroll when you choose it", "" },
+	[M_MERCS] = { "On: a hired band can't be hired twice once its army has", "joined another. " DESC_HOST },
+	[M_LETTERS] = { "New wording for the letters the lords send you", "" },
+	[M_RESOUND] = { "The game's voices, restored to sound clearer", "" },
+	[M_RENDERER] = { "What draws the picture. Processor is slower: use it only", "if the graphics card gives trouble. After a restart" },
+	[M_FPS] = { "Pictures a second, in a corner. Ctrl+F10 switches it too", "" },
+	[M_MINIPOP] = { "Outlines the troops on the battle's small map, so they", "are easier to see" },
+	[M_ARROWS] = { "The arrow keys scroll the map and the battlefield", "" },
+	[M_WHEEL] = { "The mouse wheel zooms in on a battle", "" },
+	[M_COUNTY] = { "The mouse wheel zooms the county map out", "" },
+	[M_SEASONS] = { "The town and the battlefields follow the season,", "from the next town visit or battle" },
+	[M_TOWNART] = { "The Town Center's pictures: the newer, sharper ones or", "1.9.0's softer ones, from the next visit" },
+	[M_DARKTOWN] = { "A deeper, less washed-out Town Center, from the next", "visit" },
+	[M_ABAR] = { "Your groups as cards at the foot of the battle", "" },
+	[M_AGAUGE] = { "How the two armies compare, at the top of the battle", "" },
+	[M_AREPORT] = { "Who fell and who fought, after the battle", "" },
+	[M_BF_PATH] = { "Soldiers find their way around rocks, trees and walls.", "From the next battle. Single player" },
+	[M_BF_GROUP] = { "A group keeps together on the march.", "From the next battle. Single player" },
+	[M_BF_ENGAGE] = { "Soldiers near a fight join it instead of standing by.", "From the next battle. Single player" },
+	[M_BF_MOPUP] = { "On Mop-Up your troops go on until the last enemy.", "From the next battle. Single player" },
+	[M_AI] = { "How well the computer fights. Normal is the original.", "From the next battle. Single player" },
+	[M_BSKEYS] = { "Plus and minus change the battle's speed.", "Single player" },
+	[M_BCTRL] = { "Modern: drag to select, right-click to give orders (its", "keys are on the Controls page). From the next battle" },
+	[M_ASTAR] = { "Shorter ways around walls, rivers and woods.", "From the next battle. Single player" },
+	[M_GSPEED] = { "A group marches at the pace of its slowest men.", "From the next battle. Single player" },
+	[M_LANES] = { "Groups march side by side instead of through each", "other. Single player" },
+	[M_CHOKE] = { "A group waits for its last men after a bridge or a gate.", "From the next battle. Single player" },
+	[M_CATSTOP] = { "Catapults stop as soon as their target is in range.", "Single player" },
+	[M_ENGWAIT] = { "Siege towers and rams wait until the moat is filled.", "Single player" },
+	[M_MOATMUD] = { "A filled moat shows as mud and slows the men on it.", DESC_HOST },
+	[M_MUARCH] = { "On Mop-Up your archers shoot instead of charging in.", "Single player" },
+	[M_MOREFIG] = { "More: large armies show more figures on the field.", "From the next battle. Single player" },
+	[M_LSIEGE] = { "How strong a computer army must be before it attacks", "a castle, against the men inside. Single player" },
+	[M_GARRISON] = { "Own sizes: each kind of castle holds as many men as you", "set below. " DESC_HOST },
+	[M_GKIND] = { "The kind of castle the row below changes", "" },
+	[M_GMEN] = { "The most men this kind of castle holds; never more than", "an army. " DESC_HOST },
+	[M_FLAG] = { "Off: a siege goes on until one side has no men left,", "even with the flag taken. Single player" },
+	[M_CASTLEUP] = { "On: computer lords rebuild a castle as a better one when", "they have the crowns for it. Single player" },
+	[M_DBG_25D] = { "Work in progress: the battlefield drawn anew, with", "height and shadows. From the next battle" },
+	[M_DBG_TILT] = { "Work in progress: the field seen at an angle. Needs", "the 2.5D battlefield. From the next battle" },
+	[M_DBG_HG] = { "Work in progress: men on high ground fight better.", "Needs the 2.5D battlefield. Single player" },
+	[M_CLOOKS] = { "Work in progress: rich and poor counties look it on the", "county map. Needs Widescreen" },
+	[M_CREST_PICK] = { "The picture on your lord's shields and banner: each", "click takes the next PNG in the crests folder" },
+	[M_CREST_DIR] = { "Opens the folder: put PNG pictures of your own in it", "" },
+	[M_CREST] = { "Mine only: you see yours, not the other players'.", "Choose yours before a multiplayer game starts" },
+	[M_AL_GOTO] = { "G, or a click on the county's name, goes to the county", "a letter is about" },
+	[M_AL_HIST] = { "H opens the letters and warnings you have had", "" },
+	[M_AL_ENEMY] = { "Warns you when an enemy army enters one of your", "counties" },
+	[M_AL_REPORT] = { "Right-click an enemy army in your land to see its", "strength. Single player" },
+	[M_AL_FOOD] = { "Warns you a season before one of your counties runs", "out of food" },
+	[M_AL_TIPFIX] = { "The game's tip about invasions, which it often lost,", "shows once the other tip is closed" },
+	[M_AL_PAUSE] = { "The game waits while a warning is up.", "Single player" },
+	[M_CO_VIEW] = { "Marks your counties by one of their figures.", "O goes to the next one. Food: the seasons it lasts" },
+	[M_CO_HOVER] = { "Point at one of your counties to see its figures", "" },
+	[M_CO_KEYS] = { "L opens a list of all your counties; a click on one", "goes there. O changes the overlay" },
+	[M_QSAVE] = { "F6 saves, F7 twice loads, on the county map.", "Single player" },
+	[M_BSAVE] = { "Saves the game as each battle starts.", "Single player" },
+	[M_CAPTAINS] = { "A named captain leads each army and rises with its", "battles. No bonuses yet. Single player" },
+	[M_RUNASADMIN] = { "After a restart", "" },
+	[M_MODS] = { "The mods that are on. They are switched in lords2hd.ini,", "under [Mods] (see the README)" },
+	[M_JEN] = { "The rules on these pages, from Lords II Mod Manager by", "Jen With a B. Off: the game as without them" },
+	[M_JEN_RATION] = { "A food that runs out is made up from the other (the", "original fed the full ration). " DESC_HOST },
+	[M_JEN_MPMSG] = { "In a multiplayer game, messages stay up until you close", "them (the original closed most of them at once)" },
+	[M_JEN_FIELDS] = { "On: droughts and storms destroy fields (the original).", "Off: they don't. " DESC_HOST },
+	[M_JEN_PILLAGE] = { "No raiding parties: no peasant bands sent to wreck crops.", "Off: nor passing armies. " DESC_HOST },
+	[M_JEN_DOOR_IN] = { "Blows a castle's inner door takes before it gives way", "in a siege (original 5000). " DESC_HOST },
+	[M_JEN_DOOR_OUT] = { "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). " DESC_HOST },
+	[M_JEN_WORK] = { "Work to reclaim one destroyed field (original 800).", DESC_HOST },
+	[M_JEN_MEN] = { "The most work a season puts into reclaiming a field", "(original 200). " DESC_HOST },
+	[M_JEN_GARRISON] = { "Original: castles hold 150 to 600 men by their kind.", "Army size: as an army. " DESC_HOST },
+	[M_JEN_SPEED] = { "On: the game speed goes past 10; any speed past 10 runs", "as fast as the PC can. " DESC_HOST },
+	[M_JEN_PLAGUE] = { "Milder: the Black Death takes about half as many people.", "Off: it spares every county. " DESC_HOST },
+	[M_JEN_POP] = { "Steers each county's births towards this population", "in the long run (Jen's). " DESC_HOST },
+	[M_JEN_UNCAP] = { "On: an industry's output a season isn't capped at 999", "(wood, iron and stone). " DESC_HOST },
+	[M_JEN_RESMUL] = { "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. " DESC_HOST },
+	[M_JEN_ARMY] = { "The most men in an army (original 1500); castle", "garrisons follow it. " DESC_HOST },
+	[M_JEN_ICONS] = { "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). " DESC_HOST },
+	[M_JEN_NEUTRAL] = { "Spearmen: unarmed defenders get spears, so a neutral", "county is harder to take. " DESC_HOST },
+	[M_JEN_UNIT] = { "The unit the rows below change (each has its own)", "" },
+	[M_JEN_STAT + US_MELEE] = { "Its strength in close combat.", DESC_HOST },
+	[M_JEN_STAT + US_RDEF] = { "How well it stands up to arrows and bolts.", DESC_HOST },
+	[M_JEN_STAT + US_AUTO] = { "Its strength when a battle is worked out without being", "fought. " DESC_HOST },
+	[M_JEN_STAT + US_RSTR] = { "The strength of its arrows or bolts. Archers and", "crossbowmen only. " DESC_HOST },
+	[M_JEN_STAT + US_RANGE] = { "How far it shoots, in cells. Archers and", "crossbowmen only. " DESC_HOST },
+	[M_JEN_STAT + US_SPEED] = { "The time between its shots (faster: shorter). Archers", "and crossbowmen only. " DESC_HOST },
+	[M_JEN_UNIT_C] = { "The unit the rows below change (each has its own)", "" },
+	[M_JEN_COST + UC_WOOD - UNIT_STATS] = { "Wood the blacksmith uses to make one.", DESC_HOST },
+	[M_JEN_COST + UC_IRON - UNIT_STATS] = { "Iron the blacksmith uses to make one.", DESC_HOST },
+	[M_JEN_COST + UC_SELL - UNIT_STATS] = { "What the merchant pays for one (it asks for that plus", "a share, or the buy price). " DESC_HOST },
+	[M_JEN_COST + UC_BUY - UNIT_STATS] = { "What the merchant asks for one (never below its sell", "price) from you and the AI. " DESC_HOST },
+};
 static const char *menu_desc(int i, int line)
 {
-	static const char *const kDesc[][2] = {
-		{ "A food that runs out is made up from the other (the", "original fed the full ration). Multiplayer: the host decides" }, // M_JEN_RATION
-		{ "In a multiplayer game, messages stay up until you close", "them (the original closed most of them at once)" },          // M_JEN_MPMSG
-		{ "On: droughts and storms destroy fields (the original).", "Off: they don't. Multiplayer: the host decides" },           // M_JEN_FIELDS
-		{ "No raiding parties: no peasant bands sent to wreck crops.", "Off: passing armies don't either. Multiplayer: host decides" },       // M_JEN_PILLAGE
-		{ "Blows a castle's inner door takes before it gives way", "in a siege (original 5000). Multiplayer: host decides" },       // M_JEN_DOOR_IN
-		{ "Blows a castle's outer door takes before it gives way", "in a siege (original 20000). Multiplayer: host decides" },      // M_JEN_DOOR_OUT
-		{ "Work to reclaim one destroyed field (original 800).", "Multiplayer: the host decides" },                                // M_JEN_WORK
-		{ "The most work a season puts into reclaiming a field", "(original 200). Multiplayer: the host decides" },                     // M_JEN_MEN
-		{ "Original: castles hold 150 to 600 men by their kind.", "Army size: as an army. Multiplayer: the host decides" },      // M_JEN_GARRISON
-	};   // (lines of up to about 57 letters fit the scroll)
-	static const char *const kDesc2[][2] = {
-		{ "On: the game speed goes past 10; any speed past 10 runs as", "fast as the PC can. Multiplayer: the host decides" },       // M_JEN_SPEED
-		{ "Milder: the Black Death takes about half as many people.", "Off: it spares every county. Multiplayer: host decides" },     // M_JEN_PLAGUE
-		{ "Steers each county's births towards this population", "in the long run (Jen's). Multiplayer: the host decides" },       // M_JEN_POP
-		{ "On: an industry's output a season isn't capped at 999", "(wood, iron and stone). Multiplayer: the host decides" },       // M_JEN_UNCAP
-		{ "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. Multiplayer: the host decides" },   // M_JEN_RESMUL
-		{ "The most men in an army (original 1500); castle", "garrisons follow it. Multiplayer: the host decides" },              // M_JEN_ARMY
-		{ "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). Multiplayer: the host decides" },  // M_JEN_ICONS
-		{ "Spearmen: unarmed defenders get spears, so a neutral", "county is harder to take. Multiplayer: the host decides" },   // M_JEN_NEUTRAL
-		{ "The unit the rows below change (each has its own).", "Click for the next one" },                                     // M_JEN_UNIT
-		{ "Its strength in close combat.", "Multiplayer: the host decides" },                                                       // US_MELEE
-		{ "How well it stands up to arrows and bolts.", "Multiplayer: the host decides" },                                          // US_RDEF
-		{ "Its strength when a battle is worked out without being", "fought. Multiplayer: the host decides" },                     // US_AUTO
-		{ "The strength of its arrows or bolts.", "Archers and crossbowmen only. Multiplayer: host decides" },                  // US_RSTR
-		{ "How far it shoots, in cells.", "Archers and crossbowmen only. Multiplayer: host decides" },                          // US_RANGE
-		{ "The time between its shots (faster: shorter).", "Archers and crossbowmen only. Multiplayer: host decides" },         // US_SPEED
-		{ "The unit the rows below change (each has its own).", "Click for the next one" },                                     // M_JEN_UNIT_C
-		{ "Wood the blacksmith uses to make one.", "Multiplayer: the host decides" },                                               // UC_WOOD
-		{ "Iron the blacksmith uses to make one.", "Multiplayer: the host decides" },                                               // UC_IRON
-		{ "What the merchant pays for one (it asks for that plus", "a share, or the buy price). Multiplayer: the host decides" }, // UC_SELL
-		{ "What the merchant asks for one (never below its sell", "price) from you and the AI. Multiplayer: the host decides" },        // UC_BUY
-	};
-	if (i >= M_JEN_SPEED && i <= M_JEN_COST_LAST) return kDesc2[i - M_JEN_SPEED][line != 0];
 	if (menu_design(i)) return line ? "skirmish castles, from the next siege. Multiplayer: the host's" : "The map its sieges are fought on: its own or one of the";
-	return i >= M_JEN_RATION && i < M_JEN_DESIGN ? kDesc[i - M_JEN_RATION][line != 0] : NULL;
+	return i >= 0 && i < M_COUNT ? kMenuDesc[i][line != 0] : NULL;
 }
-static int menu_tab_count(int tab) { int n = 0; while (n < MENU_ROWS && kMenuTabItems[tab][n] >= 0) n++; return n; }
+static int menu_tab_count(int tab)
+{
+	int n = 0;
+	if (tab == TAB_GAME && !g_jenMods) return 1;   // (Jen With a B's Mods off: only their switch)
+	while (n < MENU_ROWS && kMenuTabItems[tab][n] >= 0) n++;
+	return n;
+}
 // The Controls tab: Modern's mouse and keys (bc_command, bc_char, bc_key, h_bc_box), what to press and what it does,
 // on pages of a few well-spaced lines (an empty first column goes on with the line above).
 #define HELP_ROWS 6
@@ -6953,32 +7039,43 @@ static const struct { const char *head, *row[HELP_ROWS][2]; } kHelp[] = {
 };
 #define HELP_PAGES ((int)(sizeof kHelp / sizeof kHelp[0]))
 static int g_helpPage;                        // the page shown
-static RECT g_helpBtn[2], g_helpBtnW[2];      // Previous and Next (scroll, plain panel)
+static RECT g_helpBtn[2];                     // Previous and Next
 static int help_rows(int page) { int n = 0; while (n < HELP_ROWS && kHelp[page].row[n][1]) n++; return n; }
 static void help_turn(int by) { g_helpPage = ((g_helpPage + by) % HELP_PAGES + HELP_PAGES) % HELP_PAGES; }
 static BOOL controls_tab_on(void);   // (below, by the Modern controls)
-static BOOL menu_tab_shown(int tab) // the open panel's
+static BOOL menu_tab_shown(int tab)
 {
-	if (tab == TAB_CONTROLS && !controls_tab_on()) return FALSE;
-	return g_menuMods ? tab >= MODS_TAB0 && tab < TAB_DEBUG : g_menuBattle ? tab >= TAB_BATTLES && tab < MODS_TAB0
-		: tab < TAB_BATTLES || tab == TAB_DEBUG || tab == TAB_ALERTS || tab == TAB_COUNTY || tab == TAB_CREST;
+	if (tab == TAB_CONTROLS) return controls_tab_on();
+	return g_jenMods || tab <= TAB_GAME || tab >= TAB_DEBUG;   // (Jen With a B's Mods off: of theirs only Game, with the switch)
 }
-static int menu_tabs_shown(void) { int n = 0; for (int k = 0; k < MENU_TABS; k++) n += menu_tab_shown(k); return n; }
-// Tabs too wide for one line (widths w[0..m-1], gaps of at least gap): how many go on the first of two, so that the
-// wider line is as narrow as it can be (on a tie, the fewer on the first).
-static int menu_tab_split(const int *w, int m, int gap)
+// The window's sections, in their order on the left, and each one's pages.
+enum { SEC_PROFILES, SEC_DISPLAY, SEC_GENERAL, SEC_COUNTY, SEC_BATTLES, SEC_CASTLES, SEC_RULES, SEC_UNITS, SEC_SYSTEM, SEC_EXPERIMENTAL, SECTIONS };
+#define SEC_PAGES 4
+static const struct { const char *name; signed char page[SEC_PAGES + 1]; } kSection[SECTIONS] = {   // (-1 ends the pages)
+	{ "Profiles", { TAB_PROFILES, -1 } },
+	{ "Display", { 0, 1, TAB_CREST, -1 } },
+	{ "General", { 2, -1 } },
+	{ "County map", { TAB_COUNTY, TAB_ALERTS, -1 } },
+	{ "Battles", { TAB_BATTLES, TAB_MOVEMENT, TAB_BSCREEN, TAB_CONTROLS, -1 } },
+	{ "Castles", { TAB_CASTLES, TAB_BUILDINGS, -1 } },
+	{ "Game rules", { TAB_GAME, TAB_ECONOMY, TAB_UNITS, TAB_FIXES, -1 } },
+	{ "Unit stats", { TAB_STATS, TAB_COSTS, -1 } },
+	{ "System", { TAB_SYSTEM, -1 } },
+	{ "Experimental", { TAB_DEBUG, -1 } },
+};
+static int menu_section_of(int tab)
 {
-	int best = m, bestW = 0x7fffffff;
-	for (int s = 1; s < m; s++) {
-		int a = (s - 1) * gap, b = (m - s - 1) * gap;
-		for (int i = 0; i < m; i++) { if (i < s) a += w[i]; else b += w[i]; }
-		if (max(a, b) < bestW) { bestW = max(a, b); best = s; }
-	}
-	return best;
+	for (int s = 0; s < SECTIONS; s++) for (int p = 0; kSection[s].page[p] >= 0; p++) if (kSection[s].page[p] == tab) return s;
+	return SEC_DISPLAY;
+}
+static int menu_section_pages(int s, int *out)   // its pages shown now
+{
+	int n = 0;
+	for (int p = 0; kSection[s].page[p] >= 0; p++) if (menu_tab_shown(kSection[s].page[p])) out[n++] = kSection[s].page[p];
+	return n;
 }
 static BOOL menu18_row(int i) { return (i >= M_ABAR && i <= M_AREPORT) || (i >= M_BSKEYS && i <= M_MOREFIG); }   // (1.8.0's, and More figures)
 static BOOL alerts_row(int i) { return i >= M_AL_GOTO && i <= M_AL_PAUSE; }
-static BOOL menu_new(int i) { return menu18_row(i) || alerts_row(i); } // marked "new"
 static void alerts_value(int i, char *v, int n);   // (below, with the alerts)
 static void alerts_change(int i);
 static void menu18_value(int i, char *v, int n, BOOL *restart);   // (below, by their switches)
@@ -6991,7 +7088,7 @@ static BOOL jen_row_shared(int i)
 	return (i >= M_JEN_FIELDS && i <= M_JEN_NEUTRAL) || menu_unit_row(i) || i == M_GARRISON || i == M_GMEN;
 }
 // A row that a click can't change now: in a multiplayer game it would do nothing.
-static BOOL menu_mp_locked(int i) { return jen_mp_state() == 2 && (jen_row_shared(i) || i == M_MOATMUD); }
+static BOOL menu_mp_locked(int i) { return jen_mp_state() == 2 && (jen_row_shared(i) || i == M_MOATMUD || i == M_MERCS); }
 static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *restart);
 static void menu_value(int i, char *v, int n, BOOL *restart)
 {
@@ -7000,7 +7097,7 @@ static void menu_value(int i, char *v, int n, BOOL *restart)
 	*restart = FALSE;
 	if (st == 2 && jen_row_shared(i)) jen_shared_now(&j); else jen_shared_own(&j);
 	menu_value_own(i, &j, v, n, restart);
-	if (st != 2 || !(i == M_MOATMUD || jen_row_shared(i)) || !strcmp(v, "-")) return;
+	if (st != 2 || !(i == M_MOATMUD || i == M_MERCS || jen_row_shared(i)) || !strcmp(v, "-")) return;
 	char t[96];
 	snprintf(t, sizeof t, "Host: %s", v);
 	char *b = strstr(t, " (");
@@ -7064,6 +7161,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
 	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
 	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
+	case M_TOWNART: snprintf(v, n, "%s", g_town190 ? "Softer (1.9.0)" : "Sharper (new)"); break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
 		int f = i - M_BF_PATH;
@@ -7080,7 +7178,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CREST_PICK: crest_pick_text(v, n); break;
 	case M_CREST_DIR: snprintf(v, n, "click"); break;
 	case M_CLOOKS: snprintf(v, n, "%s%s", kClName[g_countyLooks >= 0 && g_countyLooks <= 2 ? g_countyLooks : 0], g_countyLooks && g_clNoWide ? " (needs widescreen: Wide=1)" : g_countyLooks && !g_hdTiles ? " (needs the AI art: map)" : ""); break;
-	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On (F11: its panel)" : "Off"); break;
+	case M_JEN: snprintf(v, n, "%s", g_jenMods ? "On" : "Off"); break;
 	case M_JEN_RATION: snprintf(v, n, "%s", !g_fixRation ? "Off" : g_rationHooked ? "On" : "On (unavailable)"); break;
 	case M_JEN_MPMSG: snprintf(v, n, "%s", g_mpMsgFix ? "On" : "Off"); break;
 	case M_JEN_FIELDS: snprintf(v, n, "%s%s", !js->fieldOff ? "On (original)" : "Off", g_jcOk[JC_FIELD] ? "" : " (unavailable)"); break;
@@ -7114,6 +7212,8 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 		break;
 	}
 	case M_FLAG: snprintf(v, n, "%s%s", g_flagWins || *(int *)0x00553030 ? "On (original)" : "Off", g_flagOk ? "" : " (unavailable)"); break;
+	case M_MERCS: snprintf(v, n, "%s%s", (jen_mp_state() == 2 ? mercs_ruled() : g_fixMercs) ? "On" : "Off (original)", g_canMercs ? "" : " (unavailable)"); break;
+	case M_CASTLEUP: snprintf(v, n, "%s%s", fix_on(g_castleUp) ? "On" : "Off (original)", g_canCastleCap ? "" : " (unavailable)"); break;
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", js->speed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", js->plague == 2 ? "Off" : js->plague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
 	case M_JEN_POP:
@@ -7136,14 +7236,6 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CAPTAINS: snprintf(v, n, "%s", *(const int *)0x00553030 ? "Off in multiplayer" : !g_capSet ? "Off" : g_capOn ? "On" : "On (unavailable)"); break;
 	}
 }
-// An item's value as the panel shows it: a change that waits for the next start says so. TRUE = it waits.
-static BOOL menu_value_shown(int i, char *v, int n)
-{
-	BOOL restart;
-	menu_value(i, v, n, &restart);
-	if (restart) strncat(v, " (restart to apply)", n - strlen(v) - 1);
-	return restart;
-}
 // Under the System tab's row: why it matters.
 static const char *const kSystemNote[] = {   // (the scroll's lines: 50 letters at most, or they touch its edges)
 	"Running as administrator can be insecure,",
@@ -7158,11 +7250,11 @@ static const char *const kSystemNoWrite[] = {   // and after it, when Off can't 
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center",
+	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center", "Town Center art",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "Enemy castle upgrades", "Mercenary fix", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7209,13 +7301,15 @@ static void menu_change(int i)
 	if (menu18_row(i)) { menu18_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	if (alerts_row(i)) { alerts_change(i); logf_("settings panel: %s changed", kMenuLabel[i]); return; }
 	switch (i) {
-	case M_UPSCALE: g_upscaleCR = (g_upscaleCR + 1) % 3; WritePrivateProfileStringA("Display", "Upscale", g_upscaleCR == 2 ? "fsr" : g_upscaleCR ? "catmullrom" : "bilinear", g_iniPath); break;
+	case M_UPSCALE: g_upscaleCR = menu_turn(g_upscaleCR, 3); WritePrivateProfileStringA("Display", "Upscale", g_upscaleCR == 2 ? "fsr" : g_upscaleCR ? "catmullrom" : "bilinear", g_iniPath); break;
 	case M_SCREENS: g_showScreens = !g_showScreens; ini_set("Display", "HDScreens", g_showScreens); break;
 	case M_TILES: g_showTiles = !g_showTiles; ini_set("Display", "HDTiles", g_showTiles); break;
 	case M_TEXT: g_hdText = !g_hdText; ini_set("Display", "SharpText", g_hdText); break;
 	case M_WAVES: g_shoreWaves = !g_shoreWaves; ini_set("Display", "ShoreWaves", g_shoreWaves); break;
 	case M_LIMIT: g_frameLimit = g_frameLimit ? 0 : 120; ini_set("Display", "FrameLimit", g_frameLimit); break;
-	case M_TUTORIAL: // Off (the game's own tutorial option, 0x53f24c, saved in lords2.inf) -> Once -> Every time
+	case M_TUTORIAL:
+		if (g_menuDir < 0) { g_menuDir = 1; menu_change(i); menu_change(i); g_menuDir = -1; return; }   // (back: two on, of three)
+		// Off (the game's own tutorial option, 0x53f24c, saved in lords2.inf) -> Once -> Every time
 		if (!*(int *)0x0053f24c) { *(int *)0x0053f24c = 1; g_tutorialOnce = TRUE; ((void (__cdecl *)(void))0x00476a5d)(); } // on, as the game's own switch does (its marks cleared)
 		else if (g_tutorialOnce) g_tutorialOnce = FALSE;
 		else { *(int *)0x0053f24c = 0; g_tutorialOnce = TRUE; }
@@ -7244,35 +7338,36 @@ static void menu_change(int i)
 		g_gpuWantedSet = !g_gpuWantedSet;
 		WritePrivateProfileStringA("Display", "Renderer", g_gpuWantedSet ? "gpu" : "cpu", g_iniPath);
 		break;
-	case M_FPS: InterlockedExchange(&g_statsOn, (g_statsOn + 1) % 3); ini_set("Display", "FpsCounter", g_statsOn); break;
+	case M_FPS: InterlockedExchange(&g_statsOn, menu_turn(g_statsOn, 3)); ini_set("Display", "FpsCounter", g_statsOn); break;
 	case M_MINIPOP: g_miniPop = !g_miniPop; ini_set("Display", "MinimapPop", g_miniPop); break;
 	case M_WHEEL:   // 2x -> 4x -> off (the whole field again) -> 2x; down to 2x from further in: shown at 2x
-		g_wheelZoom = (g_wheelZoom + 1) % 3; ini_set("Display", "WheelZoom", g_wheelZoom);
+		g_wheelZoom = menu_turn(g_wheelZoom, 3); ini_set("Display", "WheelZoom", g_wheelZoom);
 		if (g_wzLevel > wz_top()) InterlockedExchange(&g_wzLevel, wz_top());
 		break;
 	case M_COUNTY:   // off: the county map at its normal size again at once
 		g_countyZoom = !g_countyZoom; ini_set("Display", "CountyZoom", g_countyZoom);
 		if (!g_countyZoom) InterlockedExchange(&g_czOut, 0);
 		break;
-	case M_CO_VIEW: g_coView = (g_coView + 1) % CO_VIEWS; ini_set("Display", "CountyOverlay", g_coView); break;
+	case M_CO_VIEW: g_coView = menu_turn(g_coView, CO_VIEWS); ini_set("Display", "CountyOverlay", g_coView); break;
 	case M_CO_HOVER: g_coHover = !g_coHover; ini_set("Display", "CountyHover", g_coHover); break;
 	case M_CO_KEYS: g_coKeys = !g_coKeys; ini_set("Display", "CountyLedger", g_coKeys); break;
 	case M_SEASONS: g_seasons = !g_seasons; ini_set("Display", "Seasons", g_seasons); seasons_rebind(); break; // the Town Center from its next visit (season_name), its peasants at once
+	case M_TOWNART: g_town190 = !g_town190; ini_set("Display", "TownCenterArt", !g_town190); seasons_rebind(); break; // likewise
 	case M_DARKTOWN: g_darkTown = !g_darkTown; ini_set("Display", "DarkTownCenter", g_darkTown); seasons_rebind(); break; // likewise
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: {
 		int f = i - M_BF_PATH;
 		g_bfSet[f] = !g_bfSet[f]; ini_set("Game", kBfKey[f], g_bfSet[f]);
 		break;
 	}
-	case M_AI: g_aiLevelSet = (g_aiLevelSet + 1) % AI_LEVELS; ini_set("Game", "BattleAI", g_aiLevelSet); break;
+	case M_AI: g_aiLevelSet = menu_turn(g_aiLevelSet, AI_LEVELS); ini_set("Game", "BattleAI", g_aiLevelSet); break;
 	case M_LSIEGE: g_lsiegeSet = lsiege_next(g_lsiegeSet); ini_set("Game", "EnemySieges", g_lsiegeSet); break;
 	case M_DBG_25D: g_b25dSet = !g_b25dSet; ini_set("Experimental", "Battle25D", g_b25dSet); break;   // (from the next battle: battle_reset)
 	case M_DBG_TILT: g_tiltSet = !g_tiltSet; ini_set("Experimental", "Battle25DTilt", g_tiltSet); break;   // (from the next battle too)
 	case M_DBG_HG: g_hgSet = !g_hgSet; ini_set("Experimental", "Battle25DHighGround", g_hgSet); break;
 	case M_CREST_PICK: crest_next(); crest_tick(TRUE); g_layerGen++; break;
 	case M_CREST_DIR: crest_open_folder(); break;
-	case M_CREST: g_crests = (g_crests + 1) % 3; ini_set("Display", "Crests", g_crests); g_layerGen++; break;   // (each shield from its next drawing; the others' and ours in a multiplayer game: crest_tick)
-	case M_CLOOKS: g_countyLooks = (g_countyLooks + 1) % 3; ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
+	case M_CREST: g_crests = menu_turn(g_crests, 3); ini_set("Display", "Crests", g_crests); g_layerGen++; break;   // (each shield from its next drawing; the others' and ours in a multiplayer game: crest_tick)
+	case M_CLOOKS: g_countyLooks = menu_turn(g_countyLooks, 3); ini_set("Experimental", "CountyLooks", g_countyLooks); cl_forget(); g_layerGen++; break;   // (the map is stamped again)
 	case M_JEN: // (the menu bar's Mods title comes or goes: the county bar drawn again, FUN_00419c78's flag)
 		g_jenMods = !g_jenMods; ini_set("Game", "JenMods", g_jenMods); mpmsg_apply(g_jenMods && g_mpMsgFix);
 		*(int *)0x0056d6a0 = 1;
@@ -7280,7 +7375,7 @@ static void menu_change(int i)
 	case M_JEN_RATION: g_fixRation = !g_fixRation; ini_set("Game", "RationFix", g_fixRation); break; // (read at each county's food step)
 	case M_JEN_MPMSG: g_mpMsgFix = !g_mpMsgFix; ini_set("Game", "MpMessageFix", g_mpMsgFix); mpmsg_apply(g_jenMods && g_mpMsgFix); break;
 	case M_JEN_FIELDS: g_jenFieldLoss = !g_jenFieldLoss; ini_set("Game", "FieldDestruction", g_jenFieldLoss); break;
-	case M_JEN_PILLAGE: g_jenPillage = (g_jenPillage + 1) % 3; ini_set("Game", "Pillaging", g_jenPillage); break;
+	case M_JEN_PILLAGE: g_jenPillage = menu_turn(g_jenPillage, 3); ini_set("Game", "Pillaging", g_jenPillage); break;
 	case M_JEN_DOOR_IN: g_jenDoorIn = step_next(g_jenDoorIn, kDoorInSteps, (int)ARRAYSIZE(kDoorInSteps)); ini_set("Game", "InnerDoor", g_jenDoorIn); break;
 	case M_JEN_DOOR_OUT: g_jenDoorOut = step_next(g_jenDoorOut, kDoorOutSteps, (int)ARRAYSIZE(kDoorOutSteps)); ini_set("Game", "OuterDoor", g_jenDoorOut); break;
 	case M_JEN_WORK: g_jenWork = step_next(g_jenWork, kReclaimWorkSteps, 5); ini_set("Game", "ReclaimWork", g_jenWork); break;
@@ -7288,32 +7383,86 @@ static void menu_change(int i)
 	case M_JEN_GARRISON: g_jenGarrison = g_jenGarrison == GAR_ARMY ? GAR_ORIGINAL : GAR_ARMY; ini_set("Game", "GarrisonLimits", g_jenGarrison); break;
 	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
 	case M_FLAG: g_flagWins = !g_flagWins; ini_set("Game", "FlagVictory", g_flagWins); break;
-	case M_GKIND: g_garSel = (g_garSel + 1) % 5; break;
+	case M_MERCS: g_fixMercs = !g_fixMercs && g_canMercs; ini_set("Game", "MercenariesHiredOnce", g_fixMercs); break;
+	case M_CASTLEUP: g_castleUp = !g_castleUp; ini_set("Game", "CastleUpgrades", g_castleUp); break;   // (their next turn)
+	case M_GKIND: g_garSel = menu_turn(g_garSel, 5); break;
 	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
 		g_garMen[g_garSel] = step_next(g_garMen[g_garSel], kGarSteps, GAR_STEPS); ini_set("Game", kGarKey[g_garSel], g_garMen[g_garSel]);
 		if (!g_garOwn) { g_garOwn = TRUE; ini_set("Game", "OwnGarrisons", 1); }
 		break;
 	case M_JEN_SPEED: g_jenSpeed = !g_jenSpeed; ini_set("Game", "UncappedSpeed", g_jenSpeed); break;
-	case M_JEN_PLAGUE: g_jenPlague = (g_jenPlague + 1) % 3; ini_set("Game", "BlackDeath", g_jenPlague); break;
+	case M_JEN_PLAGUE: g_jenPlague = menu_turn(g_jenPlague, 3); ini_set("Game", "BlackDeath", g_jenPlague); break;
 	case M_JEN_POP: g_jenPop = step_next(g_jenPop, kPopSteps, 9); ini_set("Game", "PopulationTarget", g_jenPop); break;
 	case M_JEN_UNCAP: g_jenUncap = !g_jenUncap; ini_set("Game", "UncappedResources", g_jenUncap); break;
 	case M_JEN_RESMUL: // (2x and more: Uncapped resources on, as Jen's)
-		g_jenResMul = g_jenResMul % RESMUL_MAX + 1; ini_set("Game", "ResourceMultiplier", g_jenResMul);
+		g_jenResMul = menu_turn(g_jenResMul - 1, RESMUL_MAX) + 1; ini_set("Game", "ResourceMultiplier", g_jenResMul);
 		if (g_jenResMul > 1 && !g_jenUncap) { g_jenUncap = TRUE; ini_set("Game", "UncappedResources", 1); }
 		break;
 	case M_JEN_ARMY: g_jenArmy = step_next(g_jenArmy, kArmySteps, 7); ini_set("Game", "ArmySize", g_jenArmy); break;
 	case M_JEN_NEUTRAL: g_jenSpear = !g_jenSpear; ini_set("Game", "NeutralSpearmen", g_jenSpear); break;
-	case M_JEN_ICONS: g_jenIcons = (g_jenIcons + 1) % 4; ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
-	case M_JEN_UNIT: case M_JEN_UNIT_C: g_unitSel = (g_unitSel + 1) % UNITS; break;
+	case M_JEN_ICONS: g_jenIcons = menu_turn(g_jenIcons, 4); ini_set("Game", "ScaledArmyIcons", g_jenIcons); break;
+	case M_JEN_UNIT: case M_JEN_UNIT_C: g_unitSel = menu_turn(g_unitSel, UNITS); break;
 	}
 	if (menu_unit_row(i)) unit_step(g_unitSel, menu_unit_stat(i));
 	if (menu_design(i)) { // Original -> its skirmish castles -> Original (read at the next siege)
 		int k = i - M_JEN_DESIGN;
-		g_jenDesign[k] = (g_jenDesign[k] + 1) % (cd_count(k) + 1);
+		g_jenDesign[k] = menu_turn(g_jenDesign[k], cd_count(k) + 1);
 		WritePrivateProfileStringA("Game", kCdKey[k], g_jenDesign[k] ? kCdName[kCdChoices[k][g_jenDesign[k] - 1]] : "Original", g_iniPath);
 	}
 	if ((i >= M_JEN && i < M_MODS) || (i >= M_GARRISON && i <= M_FLAG)) jen_sync();   // (in at once; the host's in a multiplayer game)
 	logf_("settings panel: %s changed", kMenuLabel[i]);
+}
+// The rows whose value is a number: a click on it, or a digit typed on the chosen row, and a number of the player's own
+// goes in, within what lords2hd.ini may hold. TRUE: i is one that can be changed now; what it holds, from lo to hi.
+static BOOL menu_num(int i, int *lo, int *hi, int *now)
+{
+	int l, h, v;
+	if (menu_mp_locked(i)) return FALSE;
+	if (menu_unit_row(i)) {
+		int s = menu_unit_stat(i);
+		if (s == US_SPEED || !unit_has(g_unitSel, s)) return FALSE;   // (the attack speed: Jen's three only)
+		l = kStatMin[s]; h = kStatMax[s]; v = s == UC_BUY ? max(g_unitSet[g_unitSel][s], 0) : unit_value(g_unitSel, s);
+	}
+	else switch (i) {
+	case M_JEN_DOOR_IN: l = 1; h = DOOR_MAX; v = g_jenDoorIn; break;
+	case M_JEN_DOOR_OUT: l = 1; h = DOOR_MAX; v = g_jenDoorOut; break;
+	case M_JEN_WORK: l = 1; h = RECLAIM_MAX; v = g_jenWork; break;
+	case M_JEN_MEN: l = 1; h = RECLAIM_MAX; v = g_jenMen; break;
+	case M_JEN_POP: l = POP_MIN; h = POP_MAX; v = g_jenPop; break;   // (0: the original)
+	case M_JEN_RESMUL: l = 1; h = RESMUL_MAX; v = g_jenResMul; break;
+	case M_JEN_ARMY: l = ARMY_MIN; h = ARMY_MAX; v = g_jenArmy; break;
+	case M_GMEN: l = 1; h = GARRISON_MAX; v = g_garMen[g_garSel]; break;
+	default: return FALSE;
+	}
+	*lo = l; *hi = h; *now = v;
+	return TRUE;
+}
+static BOOL menu_num_set(int i, int v)
+{
+	int lo, hi, now;
+	if (!menu_num(i, &lo, &hi, &now)) return FALSE;
+	BOOL orig = v <= 0 && (i == M_JEN_POP || (menu_unit_row(i) && menu_unit_stat(i) == UC_BUY));   // (0 there: the game's own)
+	v = orig ? 0 : max(lo, min(hi, v));
+	if (menu_unit_row(i)) { int s = menu_unit_stat(i); g_unitSet[g_unitSel][s] = unit_clean(g_unitSel, s, v); unit_write_ini(g_unitSel, s); }
+	else switch (i) {
+	case M_JEN_DOOR_IN: g_jenDoorIn = v; ini_set("Game", "InnerDoor", v); break;
+	case M_JEN_DOOR_OUT: g_jenDoorOut = v; ini_set("Game", "OuterDoor", v); break;
+	case M_JEN_WORK: g_jenWork = v; ini_set("Game", "ReclaimWork", v); break;
+	case M_JEN_MEN: g_jenMen = v; ini_set("Game", "ReclaimPerSeason", v); break;
+	case M_JEN_POP: g_jenPop = v / 100 * 100; ini_set("Game", "PopulationTarget", g_jenPop); break;   // (in hundreds, Jen's)
+	case M_JEN_RESMUL:
+		g_jenResMul = v; ini_set("Game", "ResourceMultiplier", v);
+		if (v > 1 && !g_jenUncap) { g_jenUncap = TRUE; ini_set("Game", "UncappedResources", 1); }
+		break;
+	case M_JEN_ARMY: g_jenArmy = v; ini_set("Game", "ArmySize", v); break;
+	case M_GMEN:
+		g_garMen[g_garSel] = v; ini_set("Game", kGarKey[g_garSel], v);
+		if (!g_garOwn) { g_garOwn = TRUE; ini_set("Game", "OwnGarrisons", 1); }
+		break;
+	}
+	jen_sync();
+	logf_("settings panel: %s typed: %d", kMenuLabel[i], v);
+	return TRUE;
 }
 // Reset All To Default (as on Jen's Mod Menu): every row of the Jen With a B's Mods panel back to what the patch
 // ships with - the mods the original game's, the two fixes on. The JenMods switch itself stays.
@@ -7347,41 +7496,130 @@ static volatile LONG g_menuGen; // bumped at every change: the scroll is drawn a
 static void menu_scroll_keep(void);
 // at once, not at the game's next frame (the main menu shows few)
 static void menu_redraw(void) { InterlockedIncrement(&g_menuGen); menu_scroll_keep(); InterlockedExchange(&g_forcePresent, 1); mark_dirty(); }
-static int g_tabOf[3] = { 0, MODS_TAB0, TAB_BATTLES };   // the tab each panel was last left on (menu_show_panel)
+static int g_secPage[SECTIONS] = { TAB_PROFILES, 0, 2, TAB_COUNTY, TAB_BATTLES, TAB_CASTLES, TAB_GAME, TAB_STATS, TAB_SYSTEM, TAB_DEBUG };   // the page each section was last left on
+static int menu_section(void) { return menu_section_of(g_menuTab); }
+
+// What is being typed in the window: a row's number, or a profile's new name. Its first letter replaces what is there.
+enum { MT_NONE, MT_NUMBER, MT_NAME };
+static struct { int mode, item, n; BOOL fresh; char s[PROF_NAME_MAX]; } g_mt;
+static void menu_type_stop(void) { memset(&g_mt, 0, sizeof g_mt); }
+
+// ---- the Profiles page: the built-in ones and the player's own (profiles.h, below), and buttons for the chosen one
+static int prof_count(void);                       // the list's lines
+static const char *prof_name(int k);               // a line's name
+static BOOL prof_mine(int k);                      // one of the player's own (a file)
+static void menu_prof_open(void);                  // the page comes up: the folder read again
+static void menu_prof_do(int button);
+static void menu_prof_named(void);                 // a name typed: given
+static const char *prof_now(BOOL *changed);        // the one in use, and whether a setting was changed since
+static BOOL prof_locked(void);                     // a multiplayer game's rules: the host's
+enum { PB_LOAD, PB_NEW, PB_FOLDER, PB_SAVE, PB_RENAME, PB_DELETE, PROF_BUTTONS };
+#define PROF_ROWS 7                                // lines shown at a time
+static RECT g_profBtn[PROF_BUTTONS];
+static int g_profTop, g_profAsk = -1;              // the first line shown; the button that asks for a second click
+static char g_profMsg[80];                         // what the last button did
+static void menu_prof_quiet(void) { g_profAsk = -1; g_profMsg[0] = 0; }
+static void menu_prof_pick(int k)
+{
+	int n = prof_count();
+	menu_prof_quiet();
+	g_menuSel = max(0, min(n - 1, k));
+	if (g_menuSel < g_profTop) g_profTop = g_menuSel;
+	if (g_menuSel >= g_profTop + PROF_ROWS) g_profTop = g_menuSel - PROF_ROWS + 1;
+	g_profTop = max(0, min(max(0, n - PROF_ROWS), g_profTop));
+}
+
 static void menu_toggle(void)
 {
-	if (g_menuOpen) g_tabOf[menu_panel()] = g_menuTab;
+	menu_type_stop(); menu_prof_quiet();
 	if (!g_menuOpen) {
 		g_wantWideSet = GetPrivateProfileIntA("Display", "Wide", 1, g_iniPath) != 0;
 		g_battleZoomSet = GetPrivateProfileIntA("Display", "BattleZoom", 1, g_iniPath) != 0;
+		if (g_menuTab == TAB_PROFILES) menu_prof_open();
 	}
 	InterlockedExchange(&g_menuOpen, !g_menuOpen);
 	if (!g_menuOpen) g_menuHist = FALSE;   // (the message history, alerts: closed with it)
 	if (g_menuOpen) InterlockedExchange(&g_ovl[0].on, 0); // the army scroll goes while the panel is up (army_panel_keep)
 	menu_redraw();
 }
-static void menu_set_tab(int tab) // (Tab / Shift+Tab step over a tab that isn't shown)
+// Turns to a page; one that isn't shown now: the first of its section that is, or Display.
+static void menu_set_tab(int tab)
 {
-	int step = tab < g_menuTab ? -1 : 1;
-	tab = (tab + MENU_TABS) % MENU_TABS;
-	while (!menu_tab_shown(tab)) tab = (tab + step + MENU_TABS) % MENU_TABS;
+	if (tab < 0 || tab >= MENU_TABS) tab = 0;
+	if (!menu_tab_shown(tab)) {
+		int p[SEC_PAGES], n = menu_section_pages(menu_section_of(tab), p);
+		tab = n ? p[0] : 0;
+	}
+	menu_type_stop(); menu_prof_quiet();
 	g_menuTab = tab; g_menuSel = 0;
+	g_secPage[menu_section_of(tab)] = tab;
+	if (tab == TAB_PROFILES) menu_prof_open();
 }
-// Shows one of the three panels (PANEL_HD, PANEL_MODS, PANEL_BATTLE; opening it if closed), each back at the tab
-// it was last left on.
-static void menu_show_panel(int panel)
+static void menu_set_section(int s)   // where it was left; one with no page now (Unit stats without Jen's mods): not at all
 {
-	if (g_menuOpen) g_tabOf[menu_panel()] = g_menuTab;
-	g_menuHist = FALSE;   // (from the message history: the settings)
-	if (panel < PANEL_HD || panel > PANEL_BATTLE) panel = PANEL_HD;
-	if (menu_panel() != panel) g_menuSel = 0;
-	g_menuMods = panel == PANEL_MODS; g_menuBattle = panel == PANEL_BATTLE;
-	g_menuTab = g_tabOf[panel];
-	if (!menu_tab_shown(g_menuTab)) { g_menuTab = panel == PANEL_MODS ? MODS_TAB0 : panel == PANEL_BATTLE ? TAB_BATTLES : 0; g_menuSel = 0; }
+	int p[SEC_PAGES];
+	if (menu_section_pages(s, p)) menu_set_tab(g_secPage[s]);
+}
+// Tab and Shift+Tab: the next page or the one before, through every section and round.
+static void menu_step_tab(int by)
+{
+	int all[MENU_TABS], n = 0, at = 0;
+	for (int s = 0; s < SECTIONS; s++) n += menu_section_pages(s, all + n);
+	for (int i = 0; i < n; i++) if (all[i] == g_menuTab) at = i;
+	menu_set_tab(all[(at + by + n) % n]);
+}
+static void menu_step_section(int by)   // Page Up and Page Down
+{
+	int s = menu_section(), p[SEC_PAGES];
+	do s = (s + by + SECTIONS) % SECTIONS; while (!menu_section_pages(s, p));
+	menu_set_section(s);
+}
+static void menu_show(int tab)   // the window at that page (opened if it is closed, or shows the message history)
+{
+	g_menuHist = FALSE;
+	menu_set_tab(tab);
 	if (!g_menuOpen) menu_toggle(); else menu_redraw();
 }
-// A key while the panel is open (or F10 to open it). TRUE: it was the panel's.
 static const char *upscale_name(void) { return g_upscaleCR == 2 ? "FSR 1" : g_upscaleCR ? "Catmull-Rom" : "bilinear"; }
+
+// ---- typing in it
+static void menu_type_number(int item)
+{
+	int lo, hi, now;
+	if (!menu_num(item, &lo, &hi, &now)) return;
+	menu_type_stop();
+	g_mt.mode = MT_NUMBER; g_mt.item = item; g_mt.fresh = TRUE;
+	g_mt.n = snprintf(g_mt.s, sizeof g_mt.s, "%d", now);
+}
+static void menu_type_name(const char *name)
+{
+	menu_type_stop();
+	g_mt.mode = MT_NAME; g_mt.fresh = TRUE;
+	lstrcpynA(g_mt.s, name, sizeof g_mt.s);
+	g_mt.n = lstrlenA(g_mt.s);
+}
+static void menu_type_give(void)   // Enter, or for a number a click elsewhere
+{
+	if (g_mt.mode == MT_NAME) { menu_prof_named(); return; }
+	if (g_mt.mode == MT_NUMBER && g_mt.n) menu_num_set(g_mt.item, atoi(g_mt.s));
+	menu_type_stop();
+}
+static int menu_row_item(void) { return g_menuSel < menu_tab_count(g_menuTab) ? kMenuTabItems[g_menuTab][g_menuSel] : -1; }
+// A typed character (WM_CHAR) while the window is open. TRUE: it was the window's.
+static BOOL menu_char(int ch)
+{
+	if (!g_menuOpen || g_menuHist) return FALSE;
+	if (!g_mt.mode && ch >= '0' && ch <= '9' && menu_row_item() >= 0) menu_type_number(menu_row_item());   // (on a row's number: starts it)
+	if (!g_mt.mode || ch < 32) return TRUE;   // (Enter, Esc and Backspace: menu_key)
+	if (g_mt.mode == MT_NUMBER ? ch < '0' || ch > '9' : ch > 126 || strchr("\\/:*?\"<>|", ch) != NULL) return TRUE;
+	if (g_mt.fresh) { g_mt.n = 0; g_mt.fresh = FALSE; }
+	if (g_mt.n < (g_mt.mode == MT_NUMBER ? 6 : PROF_NAME_MAX - 1)) g_mt.s[g_mt.n++] = (char)ch;
+	g_mt.s[g_mt.n] = 0;
+	menu_redraw();
+	return TRUE;
+}
+static void menu_change_by(int item, int dir) { g_menuDir = dir; menu_change(item); g_menuDir = 1; }
+// A key while the window is open (or one that opens it). TRUE: it was the window's.
 static BOOL menu_key(int vk)
 {
 	if (vk == VK_F10 && mod_down(VK_CONTROL)) { // Ctrl+F10: the FPS counter, off / simple / detailed
@@ -7392,255 +7630,102 @@ static BOOL menu_key(int vk)
 		InterlockedExchange(&g_forcePresent, 1); mark_dirty();
 		return TRUE;
 	}
-	// F10: the patch's settings; F9: the battle settings; F11: Jen With a B's Mods (while on). Another panel's key
-	// switches to it; its own closes it. (The game has no F9: none of its key handlers reads 0x78.)
-	if (vk == VK_F10) { if (g_menuOpen && menu_panel() == PANEL_HD && !g_menuHist) menu_toggle(); else menu_show_panel(PANEL_HD); return TRUE; }
-	if (vk == VK_F9 && !mod_down(VK_CONTROL)) { if (g_menuOpen && g_menuBattle) menu_toggle(); else menu_show_panel(PANEL_BATTLE); return TRUE; }
-	if (vk == VK_F11 && (g_jenMods || (g_menuOpen && g_menuMods))) { if (g_menuOpen && g_menuMods) menu_toggle(); else menu_show_panel(PANEL_MODS); return TRUE; }
+	if (g_menuOpen && g_mt.mode) {   // typing: every key is its own
+		if (vk == VK_RETURN || vk == VK_TAB) menu_type_give();
+		else if (vk == VK_ESCAPE) menu_type_stop();
+		else if (vk == VK_BACK || vk == VK_DELETE) { if (g_mt.n) g_mt.s[--g_mt.n] = 0; g_mt.fresh = FALSE; }
+		else return TRUE;
+		menu_redraw();
+		return TRUE;
+	}
+	// F10: the window where it was left; F9: Battles; F11: Game rules (while Jen With a B's Mods is on). The same key again
+	// closes it, F10 from anywhere. (The game has no F9: none of its key handlers reads 0x78.)
+	int sec = menu_section();
+	BOOL up = g_menuOpen && !g_menuHist;
+	if (vk == VK_F10) { if (up) menu_toggle(); else menu_show(g_menuTab); return TRUE; }
+	if (vk == VK_F9 && !mod_down(VK_CONTROL)) { if (up && sec == SEC_BATTLES) menu_toggle(); else menu_show(g_secPage[SEC_BATTLES]); return TRUE; }
+	if (vk == VK_F11 && (g_jenMods || g_menuOpen)) { if (up && sec == SEC_RULES) menu_toggle(); else menu_show(g_secPage[SEC_RULES]); return TRUE; }
 	if (!g_menuOpen) return FALSE;
 	if (g_menuHist) { if (vk == VK_ESCAPE || vk == 'H') menu_toggle(); return TRUE; }   // the message history: H or Esc closes it
-	int n = menu_tab_count(g_menuTab);
+	int n = menu_tab_count(g_menuTab), step = vk == VK_UP || vk == VK_LEFT ? -1 : 1;
 	switch (vk) {
 	case VK_ESCAPE: menu_toggle(); break;
-	case VK_TAB: menu_set_tab(g_menuTab + (mod_down(VK_SHIFT) ? -1 : 1)); break;
-	case VK_UP: if (n) g_menuSel = (g_menuSel + n - 1) % n; else help_turn(-1); break;   // (the Controls tab has no rows: its pages)
-	case VK_DOWN: if (n) g_menuSel = (g_menuSel + 1) % n; else help_turn(1); break;
-	case VK_PRIOR: if (!n) help_turn(-1); break;
-	case VK_NEXT: if (!n) help_turn(1); break;
-	case VK_RETURN: case VK_SPACE: case VK_LEFT: case VK_RIGHT:
-		if (g_menuSel < n) menu_change(kMenuTabItems[g_menuTab][g_menuSel]);
-		else if (!n) help_turn(vk == VK_LEFT ? -1 : 1);
+	case VK_TAB: menu_step_tab(mod_down(VK_SHIFT) ? -1 : 1); break;
+	case VK_PRIOR: menu_step_section(-1); break;
+	case VK_NEXT: menu_step_section(1); break;
+	case VK_UP: case VK_DOWN:
+		if (g_menuTab == TAB_PROFILES) menu_prof_pick(g_menuSel + step);
+		else if (n) g_menuSel = (g_menuSel + n + step) % n;
+		else help_turn(step);   // (the Controls page has no rows: its own pages)
 		break;
+	case VK_RETURN: case VK_SPACE: case VK_LEFT: case VK_RIGHT:
+		if (g_menuTab == TAB_PROFILES) { if (vk == VK_RETURN) menu_prof_do(PB_LOAD); }
+		else if (n) menu_change_by(menu_row_item(), step);
+		else help_turn(step);
+		break;
+	case VK_DELETE: if (g_menuTab == TAB_PROFILES) menu_prof_do(PB_DELETE); break;
+	case VK_F2: if (g_menuTab == TAB_PROFILES) menu_prof_do(PB_RENAME); break;
 	}
 	menu_redraw();
 	return TRUE;
 }
-// Where the panel is drawn as a game scroll (menu_scroll_keep): everywhere but in battles, which have
-// a drawing layer of their own; there it is the plain panel, drawn over the picture (menu_draw).
-static BOOL menu_as_scroll(void) { return TRUE; }
 static int g_msDrawn; // the scroll is up (menu_scroll_keep)
-static RECT g_menuRowW[16], g_menuTabRectW[MENU_TABS], g_menuBoxW, g_menuLinkW; // the plain panel's, in window coordinates
-static RECT g_menuReset, g_menuResetW; // the Jen With a B's Mods panel's Reset All To Default line (scroll, plain panel)
+static RECT g_menuNav[SECTIONS], g_menuLeft[16], g_menuRight[16], g_menuVal[16];   // the sections; each row's arrows and its value
+static RECT g_menuReset; // Reset all to default, on Jen With a B's Mods' pages
 static const char kResetLink[] = "Reset all to default";
-// The line under Quality of life's rows that opens the Jen With a B's Mods panel (while Jen With a B's Mods is on).
-static BOOL menu_link_shown(void) { return !g_menuMods && g_menuTab == 2 && g_jenMods; }
-static const char kModsLink[] = "Jen With a B's Mods: press F11 or click here";
-// The line on the HD panel's tabs that opens the battle settings panel.
-static RECT g_menuBattleLink, g_menuBattleLinkW;   // (scroll, plain panel)
-static const char kBattleLink[] = "Battle settings: press F9 or click here";
-// A click while the panel is open: window and game coordinates.
-static void menu_click(int wx, int wy, int gx, int gy)
+static BOOL menu_reset_shown(void) { return g_jenMods && g_menuTab >= MODS_TAB0 && g_menuTab <= TAB_FIXES; }
+// Has the row other choices to step through (its arrows)? Not a list or a button, nor one the host decides.
+static BOOL menu_steps(int i) { return i != M_CREST_DIR && i != M_MODS && !menu_mp_locked(i); }
+// A click while the window is open, in game coordinates.
+static void menu_click(int gx, int gy)
 {
+	POINT p = { gx, gy };
 	if (g_menuHist) { if (!g_msDrawn || !al_hist_click(gx, gy)) menu_toggle(); return; }   // the message history: outside closes it
-	BOOL sc = g_msDrawn;
-	POINT p = { sc ? gx : wx, sc ? gy : wy };
-	const RECT *tabs = sc ? g_menuTabRect : g_menuTabRectW, *rows = sc ? g_menuRow : g_menuRowW, *box = sc ? &g_menuBox : &g_menuBoxW;
-	if (menu_link_shown() && PtInRect(sc ? &g_menuLink : &g_menuLinkW, p)) { menu_show_panel(PANEL_MODS); return; }
-	if (menu_panel() == PANEL_HD && PtInRect(sc ? &g_menuBattleLink : &g_menuBattleLinkW, p)) { menu_show_panel(PANEL_BATTLE); return; }
-	if (g_menuMods && PtInRect(sc ? &g_menuReset : &g_menuResetW, p)) { menu_reset_jen(); menu_redraw(); return; }
+	if (g_mt.mode == MT_NUMBER) menu_type_give();   // (a number being typed: given; a name: left as it was)
+	else if (g_mt.mode) menu_type_stop();
+	for (int s = 0; s < SECTIONS; s++) if (PtInRect(&g_menuNav[s], p)) { menu_set_section(s); menu_redraw(); return; }
+	for (int k = 0; k < MENU_TABS; k++) if (PtInRect(&g_menuTabRect[k], p)) { if (k != g_menuTab) menu_set_tab(k); menu_redraw(); return; }
+	if (PtInRect(&g_menuReset, p)) { menu_reset_jen(); menu_redraw(); return; }
 	if (g_menuTab == TAB_CONTROLS)
-		for (int k = 0; k < 2; k++) if (PtInRect(sc ? &g_helpBtn[k] : &g_helpBtnW[k], p)) { help_turn(k ? 1 : -1); menu_redraw(); return; }
-	for (int k = 0; k < MENU_TABS; k++) if (PtInRect(&tabs[k], p)) { if (k != g_menuTab) menu_set_tab(k); menu_redraw(); return; }
-	for (int i = 0; i < g_menuRows; i++)
-		if (PtInRect(&rows[i], p)) { g_menuSel = i; menu_change(kMenuTabItems[g_menuTab][i]); menu_redraw(); return; }
-	if (!PtInRect(box, p)) menu_toggle(); // outside closes it
+		for (int k = 0; k < 2; k++) if (PtInRect(&g_helpBtn[k], p)) { help_turn(k ? 1 : -1); menu_redraw(); return; }
+	if (g_menuTab == TAB_PROFILES) {
+		for (int b = 0; b < PROF_BUTTONS; b++) if (PtInRect(&g_profBtn[b], p)) { menu_prof_do(b); menu_redraw(); return; }
+		for (int i = 0; i < g_menuRows; i++) if (PtInRect(&g_menuRow[i], p)) { menu_prof_pick(g_profTop + i); menu_redraw(); return; }
+	}
+	else for (int i = 0; i < g_menuRows; i++) {
+		if (!PtInRect(&g_menuRow[i], p)) continue;
+		int item = kMenuTabItems[g_menuTab][i], lo, hi, now;
+		g_menuSel = i;
+		if (PtInRect(&g_menuLeft[i], p)) menu_change_by(item, -1);
+		else if (PtInRect(&g_menuVal[i], p) && menu_num(item, &lo, &hi, &now)) menu_type_number(item);
+		else menu_change_by(item, 1);
+		menu_redraw();
+		return;
+	}
+	if (PtInRect(&g_menuBox, p)) menu_redraw();
+	else menu_toggle(); // outside closes it
 }
-// The wheel while the panel is open: the Controls tab's pages, one a notch (down: the next).
+// The wheel while the window is open, one step a notch (down: the next): the Controls page's pages, the profiles.
 static void menu_wheel(int delta)
 {
 	static int sum;
-	if (g_menuTab != TAB_CONTROLS) { sum = 0; return; }
+	if (g_menuHist || g_mt.mode || (g_menuTab != TAB_CONTROLS && g_menuTab != TAB_PROFILES)) { sum = 0; return; }
 	if ((sum < 0) != (delta < 0)) sum = 0;    // (turned back: what was left of a notch doesn't count against it)
 	sum += delta;                             // (fine wheels send parts of a notch)
 	int by = -(sum / WHEEL_DELTA);
 	if (!by) return;
 	sum %= WHEEL_DELTA;
-	help_turn(by);
+	if (g_menuTab == TAB_CONTROLS) help_turn(by); else menu_prof_pick(g_menuSel + by);
 	menu_redraw();
 }
-// The mouse over a row chooses it (on the Jen With a B's Mods panel its description shows): game coordinates.
+// The mouse over a row chooses it (what it does shows below): game coordinates. Not while typing, nor on the Profiles page,
+// whose buttons act on the chosen line.
 static void menu_hover(int gx, int gy)
 {
 	POINT p = { gx, gy };
-	if (!g_msDrawn) return;
+	if (!g_msDrawn || g_mt.mode || g_menuHist || g_menuTab == TAB_PROFILES) return;
 	for (int i = 0; i < g_menuRows; i++)
 		if (PtInRect(&g_menuRow[i], p)) { if (i != g_menuSel) { g_menuSel = i; menu_redraw(); } return; }
-}
-// The plain panel, where the game's colours are not the county map's (menus, battles): onto a DC
-// holding the picture (vw x vh), at window offset ox, oy.
-static void menu_draw(HDC dc, int vw, int vh, int ox, int oy)
-{
-	int fh = max(16, vh / 34), pad = fh, rowH = fh * 3 / 2, labelW = fh * 10, valueW = fh * 12;
-	{ // the label column: wide enough for the open tab's longest label
-		HFONT f = CreateFontA(fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
-		HGDIOBJ o = SelectObject(dc, f);
-		for (int i = 0; i < menu_tab_count(g_menuTab); i++) {
-			const char *s = kMenuLabel[kMenuTabItems[g_menuTab][i]]; SIZE sz;
-			if (GetTextExtentPoint32A(dc, s, lstrlenA(s), &sz)) labelW = max(labelW, sz.cx + fh);
-		}
-		SelectObject(dc, o); DeleteObject(f);
-	}
-	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
-	int tabs = menu_tabs_shown();
-	int bw = max(pad * 2 + labelW + valueW, pad * 2 + tabs * fh * 8 + (tabs - 1) * (fh / 2)), bh = pad * 2 + rowH * (MENU_ROWS + 6);
-	int bx = (vw - bw) / 2, by = (vh - bh) / 2;
-	COLORREF cPaper = RGB(222, 196, 140), cHi = RGB(244, 226, 180), cLine = RGB(120, 80, 40);
-	HBRUSH paper = CreateSolidBrush(cPaper), edge = CreateSolidBrush(RGB(92, 52, 24)), hi = CreateSolidBrush(cHi);
-	HBRUSH back = CreateSolidBrush(RGB(200, 172, 118)), line = CreateSolidBrush(cLine);
-	RECT r = { bx - fh / 4, by - fh / 4, bx + bw + fh / 4, by + bh + fh / 4 };
-	FillRect(dc, &r, edge);
-	r = (RECT){ bx, by, bx + bw, by + bh };
-	FillRect(dc, &r, paper);
-	SetRect(&g_menuBoxW, ox + r.left, oy + r.top, ox + r.right, oy + r.bottom);
-	HFONT title = CreateFontA(fh * 3 / 2, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
-	HFONT font = CreateFontA(fh, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
-	HFONT bold = CreateFontA(fh, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
-	HFONT small = CreateFontA(fh * 4 / 5, 0, 0, 0, FW_NORMAL, TRUE, 0, 0, ANSI_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Georgia");
-	HGDIOBJ old = SelectObject(dc, title);
-	SetBkMode(dc, TRANSPARENT);
-	SetTextColor(dc, RGB(120, 20, 10));
-	RECT t = { bx, by + pad / 2, bx + bw, by + pad / 2 + rowH * 3 / 2 };
-	DrawTextA(dc, menu_title(), -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-	// the tabs, on a line across the panel; the open one joins the paper below it
-	int ty = by + pad / 2 + rowH * 2, th = rowH * 5 / 4, tw = fh * 8, gap = fh / 2, tx0 = bx + (bw - tabs * tw - (tabs - 1) * gap) / 2, lw = max(1, fh / 12);
-	RECT ln = { bx + pad / 2, ty + th - lw, bx + bw - pad / 2, ty + th };
-	FillRect(dc, &ln, line);
-	for (int k = 0, slot = 0; k < MENU_TABS; k++) {
-		if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRectW[k]); continue; }
-		RECT tr = { tx0 + slot * (tw + gap), ty, tx0 + slot * (tw + gap) + tw, ty + th };
-		slot++;
-		SetRect(&g_menuTabRectW[k], ox + tr.left, oy + tr.top, ox + tr.right, oy + tr.bottom);
-		if (k == g_menuTab) {
-			RECT o = { tr.left - lw, tr.top - lw, tr.right + lw, tr.bottom };
-			FillRect(dc, &o, line);
-			RECT in = { tr.left, tr.top, tr.right, tr.bottom + lw };
-			FillRect(dc, &in, hi);
-			SelectObject(dc, bold);
-			SetTextColor(dc, RGB(120, 20, 10));
-		}
-		else {
-			RECT in = { tr.left, tr.top, tr.right, tr.bottom - lw };
-			FillRect(dc, &in, back);
-			SelectObject(dc, font);
-			SetTextColor(dc, RGB(110, 80, 45));
-		}
-		DrawTextA(dc, kMenuTab[k], -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-	}
-	int n = menu_tab_count(g_menuTab);
-	if (g_menuSel >= n) g_menuSel = 0;
-	g_menuRows = n;
-	for (int i = 0; i < n; i++) {
-		int item = kMenuTabItems[g_menuTab][i];
-		int y = ty + th + rowH / 2 + rowH * i;
-		RECT row = { bx + pad / 2, y, bx + bw - pad / 2, y + rowH };
-		if (i == g_menuSel) FillRect(dc, &row, hi);
-		SetRect(&g_menuRowW[i], ox + row.left, oy + row.top, ox + row.right, oy + row.bottom);
-		char v[96];
-		BOOL restart = menu_value_shown(item, v, sizeof v);
-		SelectObject(dc, font);
-		SetTextColor(dc, RGB(40, 24, 10));
-		RECT a = { bx + pad, y, bx + pad + labelW, y + rowH };
-		DrawTextA(dc, kMenuLabel[item], -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		SetTextColor(dc, restart ? RGB(150, 60, 20) : RGB(20, 60, 20));
-		RECT b = { bx + pad + labelW, y, bx + bw - pad, y + rowH };
-		DrawTextA(dc, v, -1, &b, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		if (menu_new(item)) {
-			SelectObject(dc, small);
-			SetTextColor(dc, RGB(120, 20, 10));
-			DrawTextA(dc, "new", -1, &b, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-		}
-	}
-	SetRectEmpty(&g_helpBtnW[0]); SetRectEmpty(&g_helpBtnW[1]);
-	if (g_menuTab == TAB_SYSTEM) { // the rows' room under its two rows: why (one paragraph, rows 3 to 5)
-		char note[400] = "";
-		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNote[k]); }
-		int top = ty + th + rowH / 2 + rowH * 2;
-		RECT r = { bx + pad, top, bx + bw - pad, top + rowH * 3 };
-		SelectObject(dc, small);
-		SetTextColor(dc, RGB(80, 56, 30));
-		DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
-		if (menu_system_cant_apply()) { // rows 6 to 8: why Off does nothing here
-			note[0] = 0;
-			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) { if (k) strcat(note, " "); strcat(note, kSystemNoWrite[k]); }
-			OffsetRect(&r, 0, rowH * 3);
-			SetTextColor(dc, RGB(150, 60, 20));
-			DrawTextA(dc, note, -1, &r, DT_CENTER | DT_WORDBREAK);
-		}
-	}
-	if (g_menuTab == TAB_CONTROLS) { // a page of Modern's controls, as the rows, and the way to the others
-		int top = ty + th + rowH / 2, kw = 0;
-		SelectObject(dc, font);
-		for (int p = 0; p < HELP_PAGES; p++)
-			for (int i = 0; i < help_rows(p); i++) { SIZE sz; if (GetTextExtentPoint32A(dc, kHelp[p].row[i][0], lstrlenA(kHelp[p].row[i][0]), &sz)) kw = max(kw, sz.cx); }
-		SelectObject(dc, bold);
-		SetTextColor(dc, RGB(120, 20, 10));
-		RECT hr = { bx, top, bx + bw, top + rowH };
-		DrawTextA(dc, kHelp[g_helpPage].head, -1, &hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SelectObject(dc, font);
-		SetTextColor(dc, RGB(40, 24, 10));
-		for (int i = 0; i < help_rows(g_helpPage); i++) {
-			int y = top + (i + 1) * rowH;
-			RECT a = { bx + pad, y, bx + pad + kw, y + rowH }, b = { bx + pad + kw + 2 * fh, y, bx + bw - pad, y + rowH };
-			DrawTextA(dc, kHelp[g_helpPage].row[i][0], -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-			DrawTextA(dc, kHelp[g_helpPage].row[i][1], -1, &b, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		}
-		char pg[32];
-		snprintf(pg, sizeof pg, "Page %d of %d", g_helpPage + 1, HELP_PAGES);
-		int py = by + bh - pad / 2 - 2 * rowH;
-		RECT c = { bx, py, bx + bw, py + rowH }, l = { bx + pad, py, bx + pad + fh * 6, py + rowH }, n2 = { bx + bw - pad - fh * 6, py, bx + bw - pad, py + rowH };
-		DrawTextA(dc, pg, -1, &c, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SetTextColor(dc, RGB(120, 20, 10));
-		DrawTextA(dc, "< Previous", -1, &l, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-		DrawTextA(dc, "Next >", -1, &n2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-		SetRect(&g_helpBtnW[0], ox + l.left, oy + l.top, ox + l.right, oy + l.bottom);
-		SetRect(&g_helpBtnW[1], ox + n2.left, oy + n2.top, ox + n2.right, oy + n2.bottom);
-	}
-	SelectObject(dc, small);
-	SetTextColor(dc, RGB(80, 56, 30));
-	SetRectEmpty(&g_menuLinkW);
-	SetRectEmpty(&g_menuResetW);
-	if (g_menuMods) { // the chosen row's description, and Reset All To Default
-		int item = kMenuTabItems[g_menuTab][g_menuSel];
-		char d[160];
-		snprintf(d, sizeof d, "%s %s", menu_desc(item, 0) ? menu_desc(item, 0) : "", menu_desc(item, 1) ? menu_desc(item, 1) : "");
-		RECT f0 = { bx, by + bh - pad / 2 - 3 * rowH, bx + bw, by + bh - pad / 2 - 2 * rowH };
-		DrawTextA(dc, d, -1, &f0, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
-		SetTextColor(dc, RGB(120, 20, 10));
-		DrawTextA(dc, kResetLink, -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SetRect(&g_menuResetW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom);
-		SetTextColor(dc, RGB(80, 56, 30));
-	}
-	else if (g_menuTab == 0 || g_menuTab == TAB_BATTLES || g_menuTab == TAB_BSCREEN || g_menuTab == TAB_MOVEMENT || g_menuTab == TAB_CASTLES || g_menuTab == TAB_DEBUG || g_menuTab == TAB_COUNTY || g_menuTab == TAB_CREST || menu_link_shown()) {
-		RECT f1 = { bx, by + bh - pad / 2 - 2 * rowH, bx + bw, by + bh - pad / 2 - rowH };
-		if (menu_link_shown()) { SetTextColor(dc, RGB(120, 20, 10)); SetRect(&g_menuLinkW, ox + f1.left, oy + f1.top, ox + f1.right, oy + f1.bottom); }
-		DrawTextA(dc, menu_link_shown() ? kModsLink
-			: g_menuTab == TAB_BATTLES ? "* after a restart; the fixes from the next battle, off in multiplayer games"
-			: g_menuTab == TAB_BSCREEN ? "Controls from the next battle, the rest at once; speed keys single player only"
-			: g_menuTab == TAB_MOVEMENT ? "Routes, speed and waits from the next battle; all off in multiplayer games"
-			: g_menuTab == TAB_CASTLES ? "At once, for you and the computer lords; multiplayer: the host's sizes, the flag as in the original"
-			: g_menuTab == TAB_DEBUG ? "2.5D: next battle, or after a restart if the row says so; County looks: at once"
-			: g_menuTab == TAB_CREST ? "PNG pictures in the crests folder; in multiplayer, choose before the game starts"
-			: g_menuTab == TAB_COUNTY ? "Your own counties only; O cycles the overlay, L opens the ledger"
-			: "* after a restart; seasons and the darker look from the next Town Center visit; the rest at once", -1, &f1, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SetTextColor(dc, RGB(80, 56, 30));
-	}
-	SetRectEmpty(&g_menuBattleLinkW);
-	if (menu_panel() == PANEL_HD) { // the way to the battle settings panel
-		RECT f0 = { bx, by + bh - pad / 2 - 3 * rowH, bx + bw, by + bh - pad / 2 - 2 * rowH };
-		SetTextColor(dc, RGB(120, 20, 10));
-		DrawTextA(dc, kBattleLink, -1, &f0, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-		SetRect(&g_menuBattleLinkW, ox + f0.left, oy + f0.top, ox + f0.right, oy + f0.bottom);
-		SetTextColor(dc, RGB(80, 56, 30));
-	}
-	RECT f = { bx, by + bh - pad / 2 - rowH, bx + bw, by + bh - pad / 2 };
-	DrawTextA(dc, g_menuMods ? "Tab switches tabs  -  Click or Enter to change  -  F11 or Esc to close, F10 for the HD settings"
-		: g_menuTab == TAB_CONTROLS ? "Arrow keys or the mouse wheel turn the page  -  Tab switches tabs  -  F9 or Esc to close"
-		: g_menuBattle ? "Tab switches tabs  -  Click or Enter to change  -  F9 or Esc to close, F10 for the HD settings"
-		: "Tab switches tabs  -  Click or Enter to change  -  F10 or Esc to close", -1, &f, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-	SelectObject(dc, old);
-	DeleteObject(title); DeleteObject(font); DeleteObject(bold); DeleteObject(small);
-	DeleteObject(paper); DeleteObject(edge); DeleteObject(hi); DeleteObject(back); DeleteObject(line);
 }
 
 
@@ -8395,7 +8480,6 @@ static void put_picture(HDC dc, const RECT *v, const DWORD *src, int sw, int sh,
 	perf_mark(PS_SCALE);
 	if (sharpen && !fsr_rcas(tmp, vw, g_outBits, vw, vh, vw)) memcpy(g_outBits, tmp, (size_t)vw * vh * 4);
 	perf_mark(PS_SHARPEN);
-	if (menu && !menu_as_scroll()) menu_draw(g_outDC, vw, vh, v->left, v->top);
 	if (stats) perf_draw(g_outDC, vw, vh);
 	if (note) bspeed_note_draw(g_outDC, vw, vh);
 	if (al) alerts_overlay_draw(g_outDC, vw, vh);
@@ -15181,6 +15265,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		CallWindowProcA(g_gameProc, hwnd, WM_KEYDOWN, wp, 1);
 		return CallWindowProcA(g_gameProc, hwnd, WM_KEYUP, wp, 0xC0000001);
 	}
+	if (n == 28 && menu_char((int)wp)) return 0;   // (as window_proc)
 	if (n == 28) {   // a typed character (the game reads H and V so)
 		if (g_capUi) return 0;
 		if (bc_char(wp)) return 0;
@@ -15212,7 +15297,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	lp = MAKELPARAM((WORD)(short)fx, (WORD)(short)fy);
 	if (n == 2) g_lbDown = TRUE; else if (n == 3) { g_lbDown = FALSE; InterlockedExchange(&g_tlBox.tick, (LONG)(GetTickCount() - 1000)); InterlockedExchange(&g_forcePresent, 1); }   // (a tilted field's box ends)
 	if (n == 6 && g_menuEatRUp) { g_menuEatRUp = FALSE; return 0; }
-	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(-1, -1, fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
+	if (g_menuOpen) { if (n == 1) menu_hover(fx, fy); if (n == 2) menu_click(fx, fy); if (n == 5) { menu_toggle(); g_menuEatRUp = TRUE; } return 0; } // the scroll only
 	if (g_capUi) { if (n == 5) { cap_ui_close(); g_menuEatRUp = TRUE; } if (n == 2) cap_ui_click(fx, fy); return 0; }   // a captain's screen
 	if (n == 2 || n == 3) {   // the army bar's cards (the driver aims at the picture as a player does)
 		int px, py, pw;
@@ -16007,6 +16092,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	// The settings panel: F10 opens it; while open, keys and the mouse are its own.
 	if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && menu_key((int)wp)) return 0;
 	if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && wp == VK_F10) return 0; // not Windows' menu key
+	if (msg == WM_CHAR && menu_char((int)wp)) return 0;   // a number or a name typed in it
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
@@ -16040,7 +16126,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (g_menuOpen) {
 		if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR) return 0;
 		if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {
-			if (msg == WM_LBUTTONDOWN) { int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); client_to_game(&mx, &my); menu_click((short)LOWORD(lp), (short)HIWORD(lp), mx, my); }
+			if (msg == WM_LBUTTONDOWN) { int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); client_to_game(&mx, &my); menu_click(mx, my); }
 			if (msg == WM_MOUSEMOVE) { int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); client_to_game(&mx, &my); menu_hover(mx, my); }
 			if (msg == WM_MOUSEWHEEL) menu_wheel((short)HIWORD(wp));
 			if (msg == WM_RBUTTONDOWN) { menu_toggle(); g_menuEatRUp = TRUE; } // a right-click closes it, as the game's own menus
@@ -16421,6 +16507,7 @@ static void al_hist_toggle(void)
 	logf_("alerts: history %s (%d entries)", AL_HIST_OPEN ? "opened" : "closed", g_alHN);
 }
 #define AL_SCROLL_ROWS AL_HIST
+static void ms_line(int x0, int y0, int x1, int y1, int c);   // (below, with the scroll)
 // Its lines, newest first, in the scroll's small lettering: the season and year, then the letter or warning; red
 // (as the panel's links) where a click goes there. Called by menu_scroll_draw with the scroll's place and size.
 static void al_hist_draw(int x0, int y0, int w, int h)
@@ -16429,12 +16516,11 @@ static void al_hist_draw(int x0, int y0, int w, int h)
 	typedef void (__cdecl *ctext_t)(const char *, int, int, int, void *, int);
 	text_t text = (text_t)0x00402637;
 	ctext_t ctext = (ctext_t)0x004025d7;
-	void (__cdecl *line)(int, int, int, int, int) = (void *)0x00403a8f;
 	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
 	void *title = (void *)0x005b2fa0, *small = (void *)0x005c9a90;
 	const int ink = 0x3f, red = 0xf9;
 	ctext("Messages", x0, y0 + 18, w, title, ink);
-	line(x0 + 24, y0 + 52, x0 + w - 24, y0 + 52, ink);
+	ms_line(x0 + 24, y0 + 52, x0 + w - 24, y0 + 52, ink);
 	g_alHistRows = 0;
 	if (!g_alHN) ctext("No letters or warnings yet", x0, y0 + 74, w, small, ink);
 	int dw = 0, anyGo = 0;
@@ -17466,6 +17552,7 @@ static map_list_t o_map_list;
 static void __cdecl h_map_list(void)
 {
 	if (!o_map_list) return;   // (maps_mp_sync calls it too)
+	maps_save_clear();         // (a new game: the slots' own maps again)
 	o_map_list();
 	int before = *(int *)0x00554018;
 	maps_list_filter();
@@ -17768,13 +17855,13 @@ _Static_assert(sizeof(bar_title_t) == 16 && sizeof(bar_item_t) == 12, "the game'
 // closer titles that reached into the next one; + 1 still holds the text with room to spare.
 #define BAR_BOX_ADD 0x0040c677
 static bar_title_t g_bar[BAR_TITLES];
-#define MODS_LINES 7 // the Mods list: one line for each tab of the Jen With a B's Mods panel
-#define HD_LINES 5   // the HD list: one line for each F10 tab, then Battles (the F9 panel)
+#define MODS_LINES 7 // the Mods list: one line for each of Jen With a B's Mods' pages
+#define HD_LINES 8   // the HD list: the window's sections but Jen With a B's Mods' (kHdLine)
 static bar_item_t g_helpItems[8], g_hdItems[HD_LINES], g_modsItems[MODS_LINES];
 static bar_title_t g_barFile, g_barOptions, g_barHelp, g_barMods, g_barHd; // the titles the layouts take from
 static BOOL g_barOk, g_helpAsMods;
 static int g_barShown = BAR_TITLES; // titles in the layout drawn last
-static volatile LONG g_menuPending; // a panel the menu bar asked for: 1 to HD_LINES the HD list's lines, ASK_MOD_MENU
+static volatile LONG g_menuPending; // a page the menu bar asked for: 1 to HD_LINES the HD list's lines, ASK_MOD_MENU
                                     // the Mods panel, then its tabs
 #define ASK_MOD_MENU (HD_LINES + 1)
 static int g_menuPendingWait;
@@ -17790,6 +17877,10 @@ static void __cdecl bar_hd1(void) { menu_ask(2); }
 static void __cdecl bar_hd2(void) { menu_ask(3); }
 static void __cdecl bar_hd3(void) { menu_ask(4); }
 static void __cdecl bar_hd4(void) { menu_ask(5); }
+static void __cdecl bar_hd5(void) { menu_ask(6); }
+static void __cdecl bar_hd6(void) { menu_ask(7); }
+static void __cdecl bar_hd7(void) { menu_ask(8); }
+static const signed char kHdLine[HD_LINES] = { SEC_PROFILES, SEC_DISPLAY, SEC_GENERAL, SEC_COUNTY, SEC_BATTLES, SEC_CASTLES, SEC_SYSTEM, SEC_EXPERIMENTAL };
 static void __cdecl bar_mods0(void) { menu_ask(ASK_MOD_MENU + 1); }
 static void __cdecl bar_mods1(void) { menu_ask(ASK_MOD_MENU + 2); }
 static void __cdecl bar_mods2(void) { menu_ask(ASK_MOD_MENU + 3); }
@@ -17805,7 +17896,7 @@ static const char *menu_bar_text(int group, int index)
 	if (group == TXT_HELP && index == 0 && g_helpAsMods) return "Mods";
 	if (group == TXT_HELP && index == TXT_MOD_MENU) return "Mod Menu";
 	if (group == TXT_MODS) return index >= 1 && index <= MODS_LINES ? kModsLine[index - 1] : "Mods";
-	if (group == TXT_HD) return index >= 1 && index <= HD_LINES ? kMenuTab[index - 1] : "HD";
+	if (group == TXT_HD) return index >= 1 && index <= HD_LINES ? kSection[kHdLine[index - 1]].name : "HD";
 	return NULL;
 }
 typedef void (__cdecl *text_lookup_t)(int, int, int, int, void *, int);
@@ -17858,12 +17949,10 @@ static void menu_pending_tick(void)
 	InterlockedExchange(&g_menuPending, 0);
 	if (what >= ASK_MOD_MENU) {
 		if (!g_jenMods) return;
-		if (what > ASK_MOD_MENU) g_tabOf[1] = MODS_TAB0 + what - ASK_MOD_MENU - 1;
-		menu_show_panel(PANEL_MODS);
+		menu_show(what > ASK_MOD_MENU ? MODS_TAB0 + what - ASK_MOD_MENU - 1 : g_secPage[SEC_RULES]);
 	}
-	else if (what - 1 >= TAB_BATTLES) { g_tabOf[PANEL_BATTLE] = what - 1; menu_show_panel(PANEL_BATTLE); }   // (Battles: its own panel)
-	else { g_tabOf[PANEL_HD] = what - 1; menu_show_panel(PANEL_HD); }
-	logf_("menu bar: %s", what == ASK_MOD_MENU ? "Mod Menu" : what > ASK_MOD_MENU ? kModsLine[what - ASK_MOD_MENU - 1] : kMenuTab[what - 1]);
+	else menu_show(g_secPage[kHdLine[what - 1]]);
+	logf_("menu bar: %s", what == ASK_MOD_MENU ? "Mod Menu" : what > ASK_MOD_MENU ? kModsLine[what - ASK_MOD_MENU - 1] : kSection[kHdLine[what - 1]].name);
 }
 static void menu_bar_install(void)
 {
@@ -17884,7 +17973,7 @@ static void menu_bar_install(void)
 	g_helpItems[0] = (bar_item_t){ 0, TXT_MOD_MENU, bar_mod_menu, 0 };
 	memcpy(g_helpItems + 1, (const void *)0x004dc3d0, 7 * sizeof *g_helpItems);
 	for (int i = 1; i < 8; i++) g_helpItems[i].y = (short)(i * 20);
-	void (__cdecl *const hd[HD_LINES])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3, bar_hd4 };
+	void (__cdecl *const hd[HD_LINES])(void) = { bar_hd0, bar_hd1, bar_hd2, bar_hd3, bar_hd4, bar_hd5, bar_hd6, bar_hd7 };
 	for (int i = 0; i < HD_LINES; i++) g_hdItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), hd[i], 0 };
 	void (__cdecl *const mods[MODS_LINES])(void) = { bar_mods0, bar_mods1, bar_mods2, bar_mods3, bar_mods4, bar_mods5, bar_mods6 };
 	for (int i = 0; i < MODS_LINES; i++) g_modsItems[i] = (bar_item_t){ (short)(i * 20), (short)(i + 1), mods[i], 0 };
@@ -18529,8 +18618,8 @@ static void army_panel_keep(void)
 // The settings panel (F10) as one of the game's scrolls: drawn with its own scroll frame and
 // lettering into its picture, like the army scroll, before every flush that would show the place
 // without it. What it covered is kept and put back when it closes.
-#define MS_W (28 * 16) // (wide enough for the tabs side by side: with six or seven the small lettering)
-#define MS_H (18 * 16) // (tall enough for the Jen With a B's Mods panel's eight rows, two lines of description and Reset)
+#define MS_W (39 * 16) // (the sections, the widest label and its value: nearly the whole of a 4:3 picture)
+#define MS_H (23 * 16) // (ten sections; eight rows, what the chosen one does and the keys)
 static BYTE g_msSnap[MS_W * MS_H], g_msUnder[MS_W * MS_H];
 static int g_msX, g_msY, g_msGen = -1;
 // The HD sprite layer under it, kept with g_msUnder: the scroll's own stamps replace it, and a picture
@@ -18573,188 +18662,257 @@ static BOOL ms_region(BYTE *buf, int op) // 0 compare, 1 save, 2 put back
 	}
 	return TRUE;
 }
+// The game drew over the open window (a new season's map, a letter of its own): that is what goes back when it closes.
+// now: the picture where the window is, snap: the window as it was last drawn, under: what goes back; take: which cells
+// changed hands. Only when a good part of it was drawn over at once: a flag or a cart that moves under it stays out, or
+// it would leave marks (the game puts back what it found there, the window). Returns the cells taken.
+static int ms_drawn_over(const BYTE *now, int pitch, const BYTE *snap, BYTE *under, BYTE *take, int w, int h)
+{
+	int n = 0, taken = 0;
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) n += take[y * w + x] = now[y * pitch + x] != snap[y * w + x];
+	if (n < w * h * 15 / 100) return 0;
+	for (int by = 0; by < h; by += 8) for (int bx = 0; bx < w; bx += 8) {   // (a cell the game drew in the window's own colour: by those around it)
+		int k = 0, x1 = min(bx + 8, w), y1 = min(by + 8, h);
+		for (int y = by; y < y1; y++) for (int x = bx; x < x1; x++) k += take[y * w + x] == 1;
+		if (2 * k < (x1 - bx) * (y1 - by)) continue;
+		for (int y = by; y < y1; y++) for (int x = bx; x < x1; x++) {
+			int by_it = 0;
+			if (take[y * w + x]) continue;
+			for (int v = max(y - 1, 0); v <= min(y + 1, h - 1); v++) for (int u = max(x - 1, 0); u <= min(x + 1, w - 1); u++) by_it += take[v * w + u] == 1;
+			if (by_it >= 3) take[y * w + x] = 2;
+		}
+	}
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (take[y * w + x]) { under[y * w + x] = now[y * pitch + x]; taken++; }
+	return taken;
+}
+static void ms_note_drawn(void)
+{
+	static BYTE take[MS_W * MS_H];
+	if (!ms_drawn_over(g_back->bits + g_msY * g_back->pitch + g_back->org + g_msX, g_back->pitch, g_msSnap, g_msUnder, take, MS_W, MS_H)) return;
+	int fx = g_msX + g_back->org;
+	if (!g_msLayerKept || !g_sprLayer || fx < 0 || fx + MS_W > MAX_W || g_msY < 0 || g_msY + MS_H > GAME_H) return;
+	for (int r = 0; r < MS_H; r++) for (int c = 0; c < MS_W; c++) {   // (and its HD art)
+		if (!take[r * MS_W + c]) continue;
+		int fy = g_msY + r;
+		for (int k = 0; k < 2; k++) memcpy(g_msLayer + (size_t)(2 * r + k) * (2 * MS_W) + 2 * c, g_sprLayer + (size_t)(2 * fy + k) * (2 * MAX_W) + 2 * (fx + c), 8);
+		g_msShadow[r * MS_W + c] = g_sprShadow[(size_t)fy * MAX_W + fx + c];
+		g_msValid[r * MS_W + c] = g_sprValid[(size_t)fy * MAX_W + fx + c];
+	}
+}
+typedef void (__cdecl *ms_text_t)(const char *, int, int, void *, int);
+typedef void (__cdecl *ms_ctext_t)(const char *, int, int, int, void *, int);
+#define MS_TEXT ((ms_text_t)0x00402637)     // (text, x, y, lettering, colour)
+#define MS_CTEXT ((ms_ctext_t)0x004025d7)   // (text, x, y, width, lettering, colour): centred
+#define MS_LINE ms_line
+#define MS_WIDTH ((int (__cdecl *)(const char *, void *))0x004014f0)
+#define MS_SMALL ((void *)0x005c9a90)
+#define MS_INK 0x3f
+#define MS_RED 0xf9   // the game's black and its red (the side panel's changed rations)
+#define MS_NAV 136    // the sections' column
+#define MS_PAGE 144   // the open page starts here
+#define MS_ROW 18     // from row to row
+// A level or upright line into the picture. (The game's own, FUN_00403a8f, stops at its screen's left edge and bottom,
+// which the scroll goes past on the wide map and in battles.)
+static void ms_line(int x0, int y0, int x1, int y1, int c)
+{
+	if (!g_back) return;
+	for (int y = min(y0, y1); y <= max(y0, y1); y++) for (int x = min(x0, x1); x <= max(x0, x1); x++) {
+		int fx = x + g_back->org;
+		if (fx >= 0 && fx < g_back->pitch && y >= 0 && y < g_back->h) g_back->bits[y * g_back->pitch + fx] = (BYTE)c;
+	}
+}
+static void ms_arrow(int x, int y, int dir, int c)   // a small triangle: its point at x, y towards dir
+{
+	for (int k = 0; k < 5; k++) MS_LINE(x - dir * k, y - k, x - dir * k, y + k, c);
+}
+static void ms_frame(int l, int t, int r, int b, int c) { MS_LINE(l, t, r, t, c); MS_LINE(l, b, r, b, c); MS_LINE(l, t, l, b, c); MS_LINE(r, t, r, b, c); }
+// Text no wider than room: a longer one loses the note in brackets, then letters.
+static void ms_fit(char *s, int room)
+{
+	if (MS_WIDTH(s, MS_SMALL) <= room) return;
+	char *b = strstr(s, " (");
+	if (b && b > s) *b = 0;
+	for (int n = lstrlenA(s); n > 3 && MS_WIDTH(s, MS_SMALL) > room; n--) lstrcpyA(s + n - 3, "..");
+}
+static int ms_button(RECT *r, const char *s, int x, int y)   // returns where the next one goes
+{
+	int w = MS_WIDTH(s, MS_SMALL);
+	MS_TEXT(s, x + 7, y, MS_SMALL, MS_RED);
+	ms_frame(x, y - 3, x + w + 13, y + 13, MS_INK);
+	SetRect(r, x, y - 3, x + w + 14, y + 14);
+	return x + w + 14 + 8;
+}
+static void menu_prof_draw(int px, int py, int right)
+{
+	int n = prof_count();
+	BOOL changed;
+	const char *now = prof_now(&changed);
+	if (g_menuSel >= n) menu_prof_pick(n - 1);
+	g_menuRows = min(PROF_ROWS, n - g_profTop);
+	for (int i = 0; i < g_menuRows; i++) {
+		int k = g_profTop + i, y = py + i * MS_ROW, c = k == g_menuSel ? MS_RED : MS_INK;
+		char s[PROF_NAME_MAX + 2];
+		if (k == g_menuSel) ms_arrow(px + 5, y + 5, 1, MS_RED);
+		if (k == g_menuSel && g_mt.mode == MT_NAME) {
+			snprintf(s, sizeof s, "%s_", g_mt.s);
+			ms_frame(px + 10, y - 3, px + 240, y + 13, MS_RED);
+		}
+		else snprintf(s, sizeof s, "%s", prof_name(k));
+		MS_TEXT(s, px + 14, y, MS_SMALL, c);
+		MS_TEXT(prof_mine(k) ? "yours" : "built in", px + 250, y, MS_SMALL, c);
+		if (now && !lstrcmpiA(now, prof_name(k))) MS_TEXT(changed ? "in use, changed" : "in use", px + 330, y, MS_SMALL, c);
+		SetRect(&g_menuRow[i], px, y - 3, right, y + MS_ROW - 3);
+	}
+	if (g_profTop > 0) MS_CTEXT("...", right - 30, py - 8, 30, MS_SMALL, MS_INK);   // (more of them above, below)
+	if (g_profTop + PROF_ROWS < n) MS_CTEXT("...", right - 30, py + (PROF_ROWS - 1) * MS_ROW, 30, MS_SMALL, MS_INK);
+	int y = py + PROF_ROWS * MS_ROW + 4, x = px + 14;
+	x = ms_button(&g_profBtn[PB_LOAD], g_profAsk == PB_LOAD ? "Click again: load it" : "Load", x, y);
+	x = ms_button(&g_profBtn[PB_NEW], "Save as new", x, y);
+	ms_button(&g_profBtn[PB_FOLDER], "Open the folder", x, y);
+	if (prof_mine(g_menuSel)) {
+		x = px + 14; y += 21;
+		x = ms_button(&g_profBtn[PB_SAVE], g_profAsk == PB_SAVE ? "Click again: save over it" : "Save over it", x, y);
+		x = ms_button(&g_profBtn[PB_RENAME], "Rename", x, y);
+		ms_button(&g_profBtn[PB_DELETE], g_profAsk == PB_DELETE ? "Click again: delete it" : "Delete", x, y);
+	}
+}
 static void menu_scroll_draw(void)
 {
-	typedef void (__cdecl *text_t)(const char *, int, int, void *, int);
-	typedef void (__cdecl *ctext_t)(const char *, int, int, int, void *, int);
-	typedef void (__cdecl *line_t)(int, int, int, int, int);
-	text_t text = (text_t)0x00402637;
-	ctext_t ctext = (ctext_t)0x004025d7;
-	line_t line = (line_t)0x00403a8f;
-	int (__cdecl *width)(const char *, void *) = (void *)0x004014f0;
-	void *title = (void *)0x005b2fa0, *body = (void *)0x005af8f0, *small = (void *)0x005c9a90;
-	const int ink = 0x3f, red = 0xf9; // the game's black and its red (the side panel's changed rations)
-	int x0 = g_msX, y0 = g_msY;
+	void *title = (void *)0x005b2fa0, *body = (void *)0x005af8f0;
+	int x0 = g_msX, y0 = g_msY, px = x0 + MS_PAGE, right = x0 + MS_W - 20;
 	g_ownScroll = TRUE; // its HD art whatever the screen's palette (stamp_sprite)
 	// the lettering engraved as on the map: the game's text routine (FUN_00402637) shades it with
 	// slots 0x36 / 0x2c on screens 0x1c and 0x1f (the main menu), grey in the map's colours
 	BYTE savedScreen = *(BYTE *)0x004eac50;
 	if (savedScreen == 0x1c || savedScreen == 0x1f) { g_scrollScreen = savedScreen; *(volatile BYTE *)0x004eac50 = 0; }
 	((void (__cdecl *)(int, int, int, int))0x004093e0)(x0, y0, MS_W / 16, MS_H / 16);
-	if (g_menuHist) { // the message history (alerts, H): its own lines on the same scroll, no tabs or rows
-		for (int k = 0; k < MENU_TABS; k++) SetRectEmpty(&g_menuTabRect[k]);
-		g_menuRows = 0;
-		SetRectEmpty(&g_menuLink); SetRectEmpty(&g_menuReset); SetRectEmpty(&g_menuBattleLink);
-		SetRectEmpty(&g_helpBtn[0]); SetRectEmpty(&g_helpBtn[1]);
-		al_hist_draw(x0, y0, MS_W, MS_H);
-		SetRect(&g_menuBox, x0, y0, x0 + MS_W, y0 + MS_H);
-		*(volatile BYTE *)0x004eac50 = savedScreen;
-		g_scrollScreen = 0;
-		g_ownScroll = FALSE;
-		return;
+	for (int k = 0; k < MENU_TABS; k++) SetRectEmpty(&g_menuTabRect[k]);
+	for (int k = 0; k < SECTIONS; k++) SetRectEmpty(&g_menuNav[k]);
+	for (int k = 0; k < PROF_BUTTONS; k++) SetRectEmpty(&g_profBtn[k]);
+	SetRectEmpty(&g_menuReset); SetRectEmpty(&g_helpBtn[0]); SetRectEmpty(&g_helpBtn[1]);
+	SetRect(&g_menuBox, x0, y0, x0 + MS_W, y0 + MS_H);
+	g_menuRows = 0;
+	if (g_menuHist) al_hist_draw(x0, y0, MS_W, MS_H);   // the message history (alerts, H): its own lines on the same scroll
+	else {
+	if (!menu_tab_shown(g_menuTab)) menu_set_tab(g_menuTab);
+	MS_CTEXT(menu_title(), x0, y0 + 16, MS_W, title, MS_INK);
+	{ // the profile in use
+		char s[80];
+		BOOL changed;
+		const char *now = prof_now(&changed);
+		if (prof_locked()) snprintf(s, sizeof s, "Multiplayer: the host's rules");
+		else if (now) snprintf(s, sizeof s, "Profile: %s%s", now, changed ? " (changed)" : "");
+		else snprintf(s, sizeof s, "Profile: your own settings, not saved");
+		MS_CTEXT(s, x0, y0 + 40, MS_W, MS_SMALL, MS_INK);
 	}
-	ctext(menu_title(), x0, y0 + 18, MS_W, title, ink);
-	if (!menu_tab_shown(g_menuTab)) menu_set_tab(0);
-	int sepY = y0 + 64;   // the line under the tabs
-	{ // the tabs side by side, spaced by their own widths; the open one red and underlined. With the
-	  // fifth (Jen With a B's Mods) they may not fit: the gaps shrink, then the small lettering is used; and when even
-	  // that is too wide (F10's seven, with Alerts and County map), they go on two lines, as even as their widths allow.
-		int tw[MENU_TABS], sum = 0, gap = 18, shown = menu_tabs_shown(), room = MS_W - 28;
-		void *tf = body;
-		for (int pass = 0; pass < 2; pass++) {
-			sum = 0;
-			for (int k = 0; k < MENU_TABS; k++) { tw[k] = menu_tab_shown(k) ? width(kMenuTab[k], tf) : 0; sum += tw[k]; }
-			gap = shown > 1 ? min(18, (room - sum) / (shown - 1)) : 18;
-			if (gap >= 8) break;
-			tf = small;
+	MS_LINE(x0 + 20, y0 + 56, right, y0 + 56, MS_INK);
+	int sec = menu_section(), pages[SEC_PAGES], n;
+	for (int s = 0; s < SECTIONS; s++) {   // the sections; one with nothing in it now isn't there
+		int y = y0 + 68 + s * 24;
+		if (!menu_section_pages(s, pages)) continue;
+		if (s == sec) ms_arrow(x0 + 24, y + 5, 1, MS_RED);
+		MS_TEXT(kSection[s].name, x0 + 30, y, MS_SMALL, s == sec ? MS_RED : MS_INK);
+		SetRect(&g_menuNav[s], x0 + 16, y - 7, x0 + MS_NAV, y + 17);
+	}
+	MS_LINE(x0 + MS_NAV, y0 + 56, x0 + MS_NAV, y0 + MS_H - 48, MS_INK);
+	n = menu_section_pages(sec, pages);
+	int rowY = y0 + 68;
+	if (n > 1) {   // its pages, when it has more than one
+		int tw[SEC_PAGES], sum = 0, gap = 22, tx;
+		for (int k = 0; k < n; k++) sum += tw[k] = MS_WIDTH(kMenuTab[pages[k]], body);
+		tx = px + max(0, (right - px - sum - (n - 1) * gap) / 2);
+		for (int k = 0; k < n; k++) {
+			BOOL on = pages[k] == g_menuTab;
+			MS_CTEXT(kMenuTab[pages[k]], tx - 4, y0 + 64, tw[k] + 8, body, on ? MS_RED : MS_INK);
+			if (on) MS_LINE(tx, y0 + 78, tx + tw[k], y0 + 78, MS_RED);
+			SetRect(&g_menuTabRect[pages[k]], tx - gap / 2, y0 + 59, tx + tw[k] + gap / 2, y0 + 82);
+			tx += tw[k] + gap;
 		}
-		int ws[MENU_TABS], m = 0;   // the shown tabs' widths, in order
-		for (int k = 0; k < MENU_TABS; k++) if (menu_tab_shown(k)) ws[m++] = tw[k];
-		int first = gap >= 8 ? m : menu_tab_split(ws, m, 8);   // how many on the first line
-		int lines = first < m ? 2 : 1;
-		if (lines == 2) sepY = y0 + 69;
-		for (int L = 0; L < lines; L++) {
-			int a = L ? first : 0, b = L ? m : first, lsum = 0;
-			for (int i = a; i < b; i++) lsum += ws[i];
-			int lg = b - a > 1 ? max(4, min(18, (room - lsum) / (b - a - 1))) : 18;
-			int ty = lines == 1 ? y0 + 44 : y0 + 39 + L * 15, ul = lines == 1 ? 13 : 12;
-			int tx = x0 + (MS_W - (lsum + (b - a - 1) * lg)) / 2;
-			for (int k = 0, slot = 0; k < MENU_TABS; k++) {
-				if (!menu_tab_shown(k)) { SetRectEmpty(&g_menuTabRect[k]); continue; }
-				int i = slot++;
-				if (i < a || i >= b) continue;
-				int w = tw[k], cx = tx + w / 2;
-				ctext(kMenuTab[k], cx - w / 2 - 4, ty, w + 8, tf, k == g_menuTab ? red : ink);
-				if (k == g_menuTab) {
-					line(cx - w / 2, ty + ul, cx + w / 2, ty + ul, red);
-					if (lines == 1) line(cx - w / 2, ty + ul + 1, cx + w / 2, ty + ul + 1, red);
-				}
-				SetRect(&g_menuTabRect[k], cx - w / 2 - lg / 2, ty - 2, cx + w / 2 + lg / 2, lines == 1 ? ty + 17 : ty + 13);
-				tx += w + lg;
-			}
-		}
+		rowY = y0 + 92;
 	}
-	line(x0 + 24, sepY, x0 + MS_W - 24, sepY, ink);
-	int n = menu_tab_count(g_menuTab);
-	if (g_menuSel >= n) g_menuSel = 0;
-	g_menuRows = n;
-	int vx = 190; // the values' column: clear of the tab's longest label
-	for (int i = 0; i < n; i++) vx = max(vx, 32 + width(kMenuLabel[kMenuTabItems[g_menuTab][i]], small) + 14);
-	for (int i = 0; i < n; i++) {
-		int item = kMenuTabItems[g_menuTab][i], y = y0 + 74 + i * 15, c = i == g_menuSel ? red : ink;
-		char v[96];
-		BOOL restart = menu_value_shown(item, v, sizeof v);
-		if (i == g_menuSel) // a pointer before the chosen line
-			for (int k = 0; k < 4; k++) line(x0 + 22 + k, y + 4 - (3 - k), x0 + 22 + k, y + 4 + (3 - k), red);
-		text(kMenuLabel[item], x0 + 32, y, small, c); // the small lettering: the body's is too large for a list
-		text(v, x0 + vx, y, small, restart ? red : c);
-		if (menu_new(item)) text("new", x0 + MS_W - 48, y, small, red);
-		SetRect(&g_menuRow[i], x0 + 16, y - 2, x0 + MS_W - 16, y + 13);
-	}
-	SetRectEmpty(&g_helpBtn[0]); SetRectEmpty(&g_helpBtn[1]);
-	if (g_menuTab == TAB_CONTROLS) { // a page of Modern's controls (6 lines at most, 20 apart: the last ends at y0 + 211),
-		// the second column in the same place on every page; under them the way to the others
-		int kx = 0, py = y0 + 226;
-		for (int p = 0; p < HELP_PAGES; p++) for (int i = 0; i < help_rows(p); i++) kx = max(kx, width(kHelp[p].row[i][0], small));
-		ctext(kHelp[g_helpPage].head, x0, y0 + 72, MS_W, small, red);
+	int descY = y0 + 265, item = -1, waits = 0;
+	if (g_menuTab == TAB_PROFILES) menu_prof_draw(px, rowY, right);
+	else if (g_menuTab == TAB_CONTROLS) { // a page of Modern's controls (6 lines at most, 20 apart), the second column in
+		// the same place on every page; under them the way to the others
+		int kx = 0, py = y0 + 240;
+		for (int p = 0; p < HELP_PAGES; p++) for (int i = 0; i < help_rows(p); i++) kx = max(kx, MS_WIDTH(kHelp[p].row[i][0], MS_SMALL));
+		MS_CTEXT(kHelp[g_helpPage].head, px, rowY, right - px, MS_SMALL, MS_RED);
 		for (int i = 0; i < help_rows(g_helpPage); i++) {
-			text(kHelp[g_helpPage].row[i][0], x0 + 32, y0 + 97 + i * 20, small, ink);
-			text(kHelp[g_helpPage].row[i][1], x0 + 32 + kx + 16, y0 + 97 + i * 20, small, ink);
+			MS_TEXT(kHelp[g_helpPage].row[i][0], px + 14, rowY + 24 + i * 20, MS_SMALL, MS_INK);
+			MS_TEXT(kHelp[g_helpPage].row[i][1], px + 14 + kx + 20, rowY + 24 + i * 20, MS_SMALL, MS_INK);
 		}
 		char pg[32];
 		snprintf(pg, sizeof pg, "Page %d of %d", g_helpPage + 1, HELP_PAGES);
-		ctext(pg, x0, py, MS_W, small, ink);
-		int lw = width("Previous", small), nw = width("Next", small), nx = x0 + MS_W - 44 - nw;
-		text("Previous", x0 + 44, py, small, red);
-		text("Next", nx, py, small, red);
-		for (int k = 0; k < 5; k++) { // an arrow before the one and after the other
-			line(x0 + 32 + k, py + 6 - k, x0 + 32 + k, py + 6 + k, red);
-			line(x0 + MS_W - 33 - k, py + 6 - k, x0 + MS_W - 33 - k, py + 6 + k, red);
+		MS_CTEXT(pg, px, py, right - px, MS_SMALL, MS_INK);
+		int lw = MS_WIDTH("Previous", MS_SMALL), nw = MS_WIDTH("Next", MS_SMALL), nx = right - 24 - nw;
+		MS_TEXT("Previous", px + 24, py, MS_SMALL, MS_RED);
+		MS_TEXT("Next", nx, py, MS_SMALL, MS_RED);
+		ms_arrow(px + 12, py + 6, -1, MS_RED);
+		ms_arrow(right - 12, py + 6, 1, MS_RED);
+		SetRect(&g_helpBtn[0], px + 4, py - 4, px + 24 + lw + 8, py + 18);
+		SetRect(&g_helpBtn[1], nx - 8, py - 4, right - 4, py + 18);
+	}
+	else { // the rows: a label, and its value between two arrows
+		n = g_menuRows = menu_tab_count(g_menuTab);
+		if (g_menuSel >= n) g_menuSel = 0;
+		int ax = px + 160, bx = right - 6;   // the arrows' points
+		for (int i = 0; i < n; i++) ax = max(ax, px + 14 + MS_WIDTH(kMenuLabel[kMenuTabItems[g_menuTab][i]], MS_SMALL) + 12);
+		for (int i = 0; i < n; i++) {
+			int it = kMenuTabItems[g_menuTab][i], y = rowY + i * MS_ROW, c = i == g_menuSel ? MS_RED : MS_INK, lo, hi, now;
+			char v[96];
+			BOOL restart, steps = menu_steps(it), typing = g_mt.mode == MT_NUMBER && g_mt.item == it;
+			menu_value(it, v, sizeof v, &restart);
+			waits |= restart;
+			if (typing) snprintf(v, sizeof v, "%s_", g_mt.s);
+			else if (restart) strncat(v, " *", sizeof v - strlen(v) - 1);
+			ms_fit(v, bx - ax - 28);
+			if (i == g_menuSel) ms_arrow(px + 5, y + 5, 1, MS_RED); // a pointer before the chosen line
+			MS_TEXT(kMenuLabel[it], px + 14, y, MS_SMALL, c); // the small lettering: the body's is too large for a list
+			int w = MS_WIDTH(v, MS_SMALL), mid = (ax + bx) / 2;
+			MS_CTEXT(v, ax + 12, y, bx - ax - 24, MS_SMALL, restart || typing ? MS_RED : c);
+			if (typing) ms_frame(mid - max(w / 2, 24) - 6, y - 3, mid + max(w / 2, 24) + 6, y + 13, MS_RED);
+			else if (menu_num(it, &lo, &hi, &now)) MS_LINE(mid - w / 2, y + 12, mid + w / 2, y + 12, c);   // (underlined: a click types it)
+			if (steps) { ms_arrow(ax, y + 5, -1, c); ms_arrow(bx, y + 5, 1, c); }
+			SetRect(&g_menuRow[i], px, y - 3, right, y + MS_ROW - 3);
+			SetRect(&g_menuLeft[i], steps ? ax - 6 : 0, steps ? y - 3 : 0, steps ? ax + 14 : 0, steps ? y + MS_ROW - 3 : 0);
+			SetRect(&g_menuRight[i], steps ? bx - 14 : 0, steps ? y - 3 : 0, steps ? right : 0, steps ? y + MS_ROW - 3 : 0);
+			SetRect(&g_menuVal[i], ax + 14, y - 3, bx - 14, y + MS_ROW - 3);
 		}
-		SetRect(&g_helpBtn[0], x0 + 24, py - 4, x0 + 44 + lw + 8, py + 18);
-		SetRect(&g_helpBtn[1], nx - 8, py - 4, x0 + MS_W - 24, py + 18);
+		item = menu_row_item();
 	}
-	if (g_menuTab == TAB_DEBUG) { // under its 7 rows (the last ends at y0 + 177)
-		ctext("2.5D: next battle, or a restart if the row says so", x0, y0 + 186, MS_W, small, ink);
-		ctext("County looks: at once, on the county map (needs Wide)", x0, y0 + 200, MS_W, small, ink);
-		ctext("Saves: single player; F6, F7 twice: on the county map", x0, y0 + 214, MS_W, small, ink);
+	if (g_menuTab == TAB_SYSTEM) { // under its two rows: why
+		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) MS_CTEXT(kSystemNote[k], px, y0 + 120 + k * 16, right - px, MS_SMALL, MS_INK);
+		if (menu_system_cant_apply()) // then why Off does nothing here
+			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) MS_CTEXT(kSystemNoWrite[k], px, y0 + 182 + k * 16, right - px, MS_SMALL, MS_RED);
 	}
-	if (g_menuTab == TAB_ALERTS) { // under its 6 rows (the last ends at y0 + 162)
-		ctext("On the county map: G goes there, H opens the history", x0, y0 + 188, MS_W, small, ink);
-		ctext("Own counties only. Reports, pause: single player only", x0, y0 + 202, MS_W, small, ink);
+	if (menu_reset_shown()) { // as on Jen's Mod Menu
+		int w = MS_WIDTH(kResetLink, MS_SMALL), mid = (px + right) / 2;
+		MS_CTEXT(kResetLink, px, y0 + 240, right - px, MS_SMALL, MS_RED);
+		SetRect(&g_menuReset, mid - w / 2 - 8, y0 + 237, mid + w / 2 + 8, y0 + 254);
 	}
-	if (g_menuTab == TAB_COUNTY) { // under its 3 rows (the last ends at y0 + 117)
-		ctext("Only your own counties' figures, as the game shows them", x0, y0 + 186, MS_W, small, ink);
-		ctext("Food: seasons the grain lasts at the current ration", x0, y0 + 200, MS_W, small, ink);
-		ctext("O cycles the overlay, L opens the ledger (a click goes there)", x0, y0 + 214, MS_W, small, ink);
+	// what the chosen row does; then what to know now
+	MS_LINE(px, descY - 8, right, descY - 8, MS_INK);
+	const char *d0 = "", *d1 = "", *d2 = "";
+	char num[80];
+	if (g_menuTab == TAB_PROFILES) {
+		d0 = g_menuSel == 0 ? "As in 1996: all these rules and battle settings off" : g_menuSel == 1 ? "What the patch installs with"
+			: "One of your own: a file in the profiles folder to share";
+		d1 = "Rules and battles only: display and keys stay as they are";
+		d2 = g_mt.mode == MT_NAME ? "Type a name: Enter keeps it, Esc leaves it" : g_profMsg;
 	}
-	if (g_menuTab == TAB_CREST) { // under its 3 rows (the last ends at y0 + 117)
-		ctext("Put PNG pictures in the folder: each click takes the next", x0, y0 + 134, MS_W, small, ink);
-		ctext("They show on your lord's shields and on your banner", x0, y0 + 148, MS_W, small, ink);
-		ctext("Multiplayer: the others see yours; choose before the start", x0, y0 + 176, MS_W, small, ink);
-		ctext("Mine only: you see your own, not the other players'", x0, y0 + 190, MS_W, small, ink);
+	else if (item >= 0) {
+		d0 = menu_desc(item, 0); d1 = menu_desc(item, 1);
+		int lo, hi, now;
+		if (g_mt.mode == MT_NUMBER && menu_num(g_mt.item, &lo, &hi, &now)) { snprintf(num, sizeof num, "Type %d to %d: Enter sets it, Esc leaves it", lo, hi); d2 = num; }
+		else if (menu_mp_locked(item)) d2 = "Set by the host of this game";
+		else if (waits) d2 = "* after the game is started again";
 	}
-	if (g_menuTab == 0) { // under its 8 rows (the last ends at y0 + 192)
-		ctext("Seasons, darker look: from the next town visit or battle", x0, y0 + 200, MS_W, small, ink);
-		ctext("* after a restart, everything else at once", x0, y0 + 214, MS_W, small, ink);
+	MS_CTEXT(d0 ? d0 : "", px, descY, right - px, MS_SMALL, MS_INK);
+	MS_CTEXT(d1 ? d1 : "", px, descY + 16, right - px, MS_SMALL, MS_INK);
+	MS_CTEXT(d2, px, descY + 35, right - px, MS_SMALL, MS_RED);
+	const char *keys = g_menuTab == TAB_CONTROLS ? "Arrow keys or the mouse wheel turn the page" : "F9 battles, F11 game rules, Tab next page, right-click closes";
+	MS_CTEXT(keys, x0, y0 + MS_H - 36, MS_W, (void *)0x005cbfb0, MS_INK); // the keys apart, in the game's fourth lettering (its battle numbers)
 	}
-	if (g_menuTab == TAB_SYSTEM) { // under its two rows (they end at y0 + 104): why
-		for (int k = 0; k < SYSTEM_NOTE_LINES; k++) ctext(kSystemNote[k], x0, y0 + 115 + k * 13, MS_W, small, ink);
-		if (menu_system_cant_apply()) // then why Off does nothing here (ends at y0 + 201)
-			for (int k = 0; k < SYSTEM_NOWRITE_LINES; k++) ctext(kSystemNoWrite[k], x0, y0 + 162 + k * 13, MS_W, small, red);
-		ctext("* after a restart", x0, y0 + 214, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_BSCREEN) { // under its 7 rows (the last ends at y0 + 177)
-		ctext("Controls and soldiers: next battle, the rest at once", x0, y0 + 200, MS_W, small, ink);
-		ctext("Speed keys and soldiers in single player only", x0, y0 + 214, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_CASTLES) { // under its 4 rows (the last ends at y0 + 129)
-		ctext("Flag off: a siege ends when one side has no men left", x0, y0 + 172, MS_W, small, ink);
-		ctext("(single player only)", x0, y0 + 186, MS_W, small, ink);
-		ctext("At once, for you and the computer lords", x0, y0 + 200, MS_W, small, ink);
-		ctext("Jen's Army size (F11) wins. Multiplayer: the host's", x0, y0 + 214, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_MOVEMENT) {
-		ctext("Routes, group speed and waits from the next battle", x0, y0 + 200, MS_W, small, ink);
-		ctext("All of them stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
-	}
-	if (g_menuTab == TAB_BATTLES) { // under its 8 rows (the last ends at y0 + 192), above the keys (y0 + 234)
-		ctext("* after a restart; the fixes from the next battle", x0, y0 + 200, MS_W, small, ink);
-		ctext("The fixes stay off in multiplayer games", x0, y0 + 214, MS_W, small, ink);
-	}
-	SetRectEmpty(&g_menuLink);
-	if (menu_link_shown()) { // under Quality of life's 8 rows: the way to the Jen With a B's Mods panel
-		ctext(kModsLink, x0, y0 + 207, MS_W, small, red);
-		SetRect(&g_menuLink, x0 + 40, y0 + 203, x0 + MS_W - 40, y0 + 220);
-	}
-	SetRectEmpty(&g_menuReset);
-	if (g_menuMods) { // under its rows (8 at most, the last ending at y0 + 192): the chosen one's description, and
-		              // Reset All To Default as on Jen's Mod Menu
-		int item = kMenuTabItems[g_menuTab][g_menuSel];
-		for (int l = 0; l < 2; l++) if (menu_desc(item, l)) ctext(menu_desc(item, l), x0, y0 + 199 + l * 13, MS_W, small, ink);
-		ctext(kResetLink, x0, y0 + 230, MS_W, small, red);
-		int w = width(kResetLink, small);
-		SetRect(&g_menuReset, x0 + (MS_W - w) / 2 - 8, y0 + 227, x0 + (MS_W + w) / 2 + 8, y0 + 243);
-	}
-	SetRectEmpty(&g_menuBattleLink);
-	if (menu_panel() == PANEL_HD) { // the way to the battle settings panel, above the keys
-		ctext(kBattleLink, x0, y0 + 230, MS_W, small, red);
-		int w = width(kBattleLink, small);
-		SetRect(&g_menuBattleLink, x0 + (MS_W - w) / 2 - 8, y0 + 227, x0 + (MS_W + w) / 2 + 8, y0 + 243);
-	}
-	const char *keys = g_menuTab == TAB_CONTROLS ? "Arrow keys or the mouse wheel turn the page" : g_menuMods || g_menuBattle ? "Click to change; F10: the HD settings" : "Click to change, right-click to close";
-	ctext(keys, x0, y0 + MS_H - 38, MS_W, (void *)0x005cbfb0, ink); // the keys apart, in the game's fourth lettering (its battle numbers)
-	SetRect(&g_menuBox, x0, y0, x0 + MS_W, y0 + MS_H);
 	*(volatile BYTE *)0x004eac50 = savedScreen;
 	g_scrollScreen = 0;
 	g_ownScroll = FALSE;
@@ -18764,7 +18922,7 @@ static void menu_scroll_keep(void)
 {
 	if (!g_back) return;
 	void (__cdecl *dirty)(int, int, int, int) = (void *)0x00452306;
-	if (!g_menuOpen || !menu_as_scroll()) {
+	if (!g_menuOpen) {
 		if (g_msDrawn) { // closed, or the screen changed: what it covered back
 			g_msDrawn = 0;
 			InterlockedExchange(&g_ovl[1].on, 0);
@@ -18775,10 +18933,9 @@ static void menu_scroll_keep(void)
 		}
 		return;
 	}
-	if (!g_msDrawn) { // centred on the picture: over the map or battlefield left of the side panel
-		BOOL map = county_map_on();
-		int left = map && g_off ? -g_off : 0, right = map ? 0x1dc : GAME_W;
-		g_msX = max(0, min(GAME_W - MS_W, (left + right) / 2 - MS_W / 2));
+	if (!g_msDrawn) { // centred on the picture (it is too wide for the map left of the side panel)
+		int left = county_map_on() && g_off ? -g_extra : 0;
+		g_msX = (left + GAME_W) / 2 - MS_W / 2;
 		g_msY = (GAME_H - MS_H) / 2;
 		if (battle_zoom_on()) { // the middle of the zoomed-out field, as the end-of-battle scroll (battle_end_shift)
 			g_msX = PANEL_X - battle_map_w() / 2 - MS_W / 2;
@@ -18787,6 +18944,7 @@ static void menu_scroll_keep(void)
 	}
 	if (g_msDrawn && g_msGen == g_menuGen && ms_region(g_msSnap, 0)) return;
 	if (!g_msDrawn) { ms_region(g_msUnder, 1); ms_layer(FALSE); } // what the game had there when it opened (later it may be the scroll itself)
+	else ms_note_drawn();
 	g_msGen = g_menuGen;
 	g_drawingLeft = g_msX < 0; // left of the game's x = 0 (h_clip_x, h_frame)
 	g_drawingLow = g_msY + MS_H > GAME_H; // and below row 480 (h_clip_y)
@@ -21215,13 +21373,13 @@ static RulesGetFn g_rulesGet;   // dplayx's LF_NetRulesGet (NULL: not our dplayx
 static BOOL g_mpOffer = TRUE;   // [Game] HostOffersFixes: when hosting, offer the campaign fixes
 static BOOL g_canWheat, g_canCastleCap, g_canSiege, g_canLoadMap, g_canMarch;   // their code went in (the ration fix's: g_rationHooked)
 static BOOL g_fixMarch;   // [Game] MarchFix (stuck armies, march_stub)
-static BOOL g_fixMercs, g_canMercs;   // [Game] MercenaryFix (h_combine)
 static BOOL rule_on(int r, BOOL local)
 {
 	if (!*(int *)0x00553030) return local;
 	DWORD v = 0;
 	return g_rulesGet && g_rulesGet(&v) && (v >> r & 1);
 }
+static BOOL mercs_ruled(void) { return rule_on(RU_MERCS, g_fixMercs); }
 static BOOL fix_on(BOOL fix) { return fix && !*(int *)0x00553030; }
 typedef void (WINAPI *CfgSetFn)(const void *, DWORD);
 typedef DWORD (WINAPI *CfgGetFn)(void *, DWORD);
@@ -27574,7 +27732,7 @@ static void __cdecl h_route_search(int mode, int sx, int sy, int dx, int dy)
 // lords2hd.ini at once under the key the patch reads at start-up. The battle screen's bar, gauge and report, the
 // speed keys, the catapult stop and Mop-Up archers act at once; the controls, A* routes, group speed and the waits
 // after chokes from the next battle (battle_reset, bc_sync). A switch whose hooks didn't go in at start-up (it was
-// off then) says "(restart to apply)" when turned on.
+// off then) is marked * when turned on.
 static BOOL g_moreFigures;                 // (More figures, below)
 static void (__cdecl *o_mf_tiers)(void);
 static const char *menu18_onoff(BOOL on) { return on ? "On" : "Off"; }
@@ -27624,6 +27782,7 @@ static void menu18_change(int i)
 	case M_MOREFIG: g_moreFigures = !g_moreFigures; ini_set("Game", "MoreFigures", g_moreFigures); break;
 	}
 }
+#include "profiles.h"   // Settings > Profiles: the rules and battle settings saved under names
 
 // ---------------------------------------------------------------------------------------------
 // New battle orders (1.8.0 B2): stop, hold, attack-move, a queue of moves, and the archers' skirmish and hold fire.
@@ -29188,12 +29347,60 @@ static castle_start_t o_castle_start;
 
 static int g_aiStarts;
 
+static void __cdecl h_castle_start(int county, int kind);
+// Castle upgrades ([Game] CastleUpgrades, F9 > Castles, off; a player's wish; single player). FUN_0049edc7 looks only at
+// counties without a castle, so a lord keeps for good what he could pay for on the day: the Knight a palisade at 200
+// crowns. The game's own castle start does take a county that has one, as when a player builds a better castle there: it
+// asks for the difference in wood and stone, the men inside stay and a siege is fought on the old castle until it is
+// done (0x0053fb71). On: a lord with nothing under construction, and nothing started this turn, rebuilds his weakest
+// castle as the best his crowns allow, by the game's own table (0x4d8b24, five a title: the crowns each kind takes, 0 =
+// he never builds it) and its least population (0x4d8b20). Not a damaged castle, nor one under siege. An upgrade under
+// way doesn't count against his limit of castles under construction, so a county without a castle still gets one.
+static int castle_for(int title, int crowns)   // 1 palisade to 5 royal castle, 0 none
+{
+	const int *need = (const int *)(0x004d8b24 + (title - 1) * 0xf0);
+	for (int k = 5; k >= 1; k--) if (need[k - 1] && crowns >= need[k - 1]) return k;
+	return 0;
+}
+static int castle_upgrades_now(int player)   // his castles being rebuilt as better ones
+{
+	int n = 0;
+	for (int c = 1; c <= *(int *)0x0056d5dc; c++) {
+		const BYTE *county = (const BYTE *)(0x0053f900 + c * 0x300);
+		n += county[0xb5] == player && county[0x273] == 1 && county[0x271] && county[0x271] < county[0x270];
+	}
+	return n;
+}
+static void castle_upgrade(int player)
+{
+	const BYTE *lord = (const BYTE *)(0x0057bf00 + player * 0x160);
+	int title = lord[7], best = 0, bestKind = 6;
+	if (title < 1 || title > 4 || lord[0x4d]) return;
+	int crowns = *(const int *)(lord + 0x118), want = castle_for(title, crowns);
+	for (int c = 1; c <= *(int *)0x0056d5dc; c++) {
+		const BYTE *county = (const BYTE *)(0x0053f900 + c * 0x300);
+		int kind = county[0x270], men = *(const int *)(county + 0x26c);   // (men: the army inside)
+		if (county[0xb5] != player || !kind || kind >= want || kind >= bestKind) continue;
+		if (county[0x272] || county[0x273]) continue;                     // damaged, or being built or repaired
+		if (*(const int *)(county + 0xd4) < *(const int *)(0x004d8b20 + (title - 1) * 0xf0)) continue;
+		if (men > 0 && men < 0x97 && *(const BYTE *)(0x0052f24a + men * 0x1a4)) continue;   // besieged
+		best = c; bestKind = kind;
+	}
+	if (!best) return;
+	logf_("castle upgrades: player %d (title %d, %d crowns) rebuilds county %d's castle, kind %d to %d", player, title, crowns, best, bestKind, want);
+	h_castle_start(best, want - 1);
+}
 static void __cdecl h_ai_build(unsigned player)
 {
 	int before = player < 6 ? *(BYTE *)(0x0057bf4d + player * 0x160) : 0;
 	g_aiBuilding = player;
 	g_aiStarts = 0;
+	BOOL up = fix_on(g_castleUp) && player >= 1 && player < 6;
+	int ups = up ? min(castle_upgrades_now((int)player), before) : 0;
+	if (ups) *(BYTE *)(0x0057bf4d + player * 0x160) -= (BYTE)ups;
 	o_ai_build(player);
+	if (ups) *(BYTE *)(0x0057bf4d + player * 0x160) += (BYTE)ups;
+	if (up && !g_aiStarts) castle_upgrade((int)player);
 	g_aiBuilding = 0;
 	static int logged;
 	if (g_aiStarts && logged < 10) {
@@ -29251,7 +29458,10 @@ static int g_loadMapBuilt;   // loads after which the map was built (the log's)
 static int __cdecl h_save_read(const char *name)
 {
 	ev_load_in();
+	g_mapsReading = TRUE;   // (h_mini_load: the game reads the minimap, also the one clicks go by, inside this)
 	int r = o_save_read(name);
+	if (g_mapsReading && r == 0) maps_for_save();
+	g_mapsReading = FALSE;
 	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
 		g_buildCostMap();
 		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
@@ -30248,8 +30458,8 @@ static void mp_session_start(char *dir, size_t size)
 	bc_describe(bc, sizeof bc, known, rules, g_battleControls);
 	fprintf(f, "battle controls in this game (the host decides): %s (BattleControls=%s HostBattleControls=%s)\n", bc,
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
-	fprintf(f, "  MopUpFix=%d CastleCapFix=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenaryFix=%d RunInBackground=%d RetreatFix=%d\n",
-		g_fixMopUp, g_fixCastleCap, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
+	fprintf(f, "  MopUpFix=%d CastleCapFix=%d CastleUpgrades=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenariesHiredOnce=%d RunInBackground=%d RetreatFix=%d\n",
+		g_fixMopUp, g_fixCastleCap, g_castleUp, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -31393,7 +31603,7 @@ static void install_game_fixes(void)
 	g_canMarch = g_canMarch && hook_code((BYTE *)0x004651b9, kStep04M, sizeof kStep04M, h_turn_marches, &o_turn_marches);
 	if (!g_canMarch) g_fixMarch = FALSE;
 	logf_("march fix %s", g_fixMarch ? "on" : "off");
-	g_fixMercs = GetPrivateProfileIntA("Game", "MercenaryFix", 1, g_iniPath) != 0;
+	g_fixMercs = GetPrivateProfileIntA("Game", "MercenariesHiredOnce", 0, g_iniPath) != 0;
 	g_canMercs = hook_code((BYTE *)0x004aa181, kStep10, sizeof kStep10, h_combine, &o_combine);
 	if (!g_canMercs) g_fixMercs = FALSE;
 	logf_("mercenary fix %s", g_fixMercs ? "on" : "off");
@@ -31448,6 +31658,7 @@ static void install_game_fixes(void)
 
 	// Jen With a B's Mods: their code goes in whatever the switches say (it does the game's own while off), so the
 	// F10 switches work at once.
+	prof_settings();   // the profile in use
 	g_jenMods = GetPrivateProfileIntA("Game", "JenMods", 1, g_iniPath) != 0;
 	g_fixRation = GetPrivateProfileIntA("Game", "RationFix", 1, g_iniPath) != 0;
 	g_mpMsgFix = GetPrivateProfileIntA("Game", "MpMessageFix", 1, g_iniPath) != 0;
@@ -31475,6 +31686,7 @@ static void install_game_fixes(void)
 	g_jenSpear = GetPrivateProfileIntA("Game", "NeutralSpearmen", 0, g_iniPath) != 0;
 	if (g_jenPillage < 0 || g_jenPillage > 2) g_jenPillage = 1;
 	g_flagWins = GetPrivateProfileIntA("Game", "FlagVictory", 1, g_iniPath) != 0;
+	g_castleUp = GetPrivateProfileIntA("Game", "CastleUpgrades", 0, g_iniPath) != 0;
 	g_jenDoorIn = clamp_ini("InnerDoor", DOOR_IN, DOOR_MAX);
 	g_jenDoorOut = clamp_ini("OuterDoor", DOOR_OUT, DOOR_MAX);
 	g_jenWork = clamp_ini("ReclaimWork", RECLAIM_WORK, RECLAIM_MAX);
@@ -31866,6 +32078,7 @@ static const char *game_dir(char *dir, int size)
 }
 
 #include "run_as_admin.h"   // Run as administrator off: the game restarts as the player
+#include "weblink.h"        // a map from a link on the map editor's site
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 {
@@ -31875,7 +32088,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	snprintf(g_iniPath, sizeof g_iniPath, "%s\\lords2hd.ini", g_gameDir);
 	snprintf(g_logPath, sizeof g_logPath, "%s\\lords2hd.log", g_gameDir);
 	BOOL restarted = run_as_admin_restarted();   // restarted by an administrator copy (run_as_admin.h)
-	if (!restarted) DeleteFileA(g_logPath);      // (the restarted game adds to its administrator copy's log)
+	BOOL link = link_from_command_line(GetCommandLineA());   // started by a map link on the web (weblink.h)
+	if (!restarted && !(link && link_game_running())) DeleteFileA(g_logPath);   // (the restarted game adds to its administrator copy's log)
 	InitializeCriticalSection(&g_lock);
 	InitializeCriticalSection(&g_composeLock);
 	InitializeCriticalSection(&g_recentLock);
@@ -31886,6 +32100,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void *reserved)
 	logf_("Lords of the Realm II HD, %04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
 	if (dirHow) logf_("game folder: its name has letters outside the Windows code page, so the patch uses %s (%s)", dirHow, g_gameDir);
 	if (run_as_admin_arm(restarted)) return TRUE;   // started as administrator: the game restarts as the player's account
+	if (link && link_arm()) return TRUE;            // the map first, then the patch's setup (the mods are read there)
 	mod_start();
 	return TRUE;
 }

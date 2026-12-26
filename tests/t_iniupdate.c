@@ -176,6 +176,20 @@ TEST(ini_update_keeps_every_choice_in_older_inis)
 	free(ship);
 }
 
+/* 1.10.3 shipped MercenaryFix=1: after an update the fix is off for those players too, and their line stays as it was. */
+TEST(ini_update_the_mercenary_fix_starts_off)
+{
+	iu_put_ini("[Game]\r\nMercenaryFix=1\r\nWheatFix=1\r\n");
+	CHECK(ini_add_missing() > 0);
+	CHECK(iu_get("Game", "MercenaryFix", "1"));
+	CHECK(iu_get("Game", "MercenariesHiredOnce", "0"));
+	t_fix_sites(); install_game_fixes();
+	CHECK(g_canMercs && !g_fixMercs);
+	menu_change(M_MERCS);
+	CHECK(g_fixMercs && iu_get("Game", "MercenariesHiredOnce", "1"));   // and the window's row turns it on
+	t_shipped_settings();
+}
+
 TEST(ini_update_reads_the_ini_as_windows_does)
 {
 	// other letter case, spaces, a key twice (the first one counts), no line end after the last line

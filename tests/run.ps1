@@ -1,6 +1,7 @@
 # Builds and runs the patch's tests (see tests\README.md). Exit code 0 when every test passes.
 #   tests\run.ps1                 all tests
 #   tests\run.ps1 -Filter pak     only tests whose name contains "pak"
+#   tests\run.ps1 -Parts 1        all tests in one process, one after another (6 parts at the same time otherwise)
 #   tests\run.ps1 -GameExe "D:\L2HD-test\Lords of the Realm II\Lords2.exe"
 #                                 also the hook tests on a copy of the game's exe (or set L2HD_GAME_EXE); it is
 #                                 only read, never changed, and nothing of it goes into the repository
@@ -9,7 +10,7 @@
 #                                 (tests\integration.ps1: no crash, the same every time, as the reference), and the
 #                                 multiplayer layer's self-test (tests\mp_selftest.ps1); about 30 minutes
 # Needs the same compiler as hd\build.ps1 (llvm-mingw, 32-bit). Output goes to tests\out (not in git).
-param([string]$Filter = "", [string]$GameExe = $env:L2HD_GAME_EXE, [string]$Integration, [string]$RefDll)
+param([string]$Filter = "", [string]$GameExe = $env:L2HD_GAME_EXE, [string]$Integration, [string]$RefDll, [int]$Parts = 6)
 $ErrorActionPreference = 'Stop'
 # A game exe that is named but not there would skip every hook test, and a skip counts as a pass
 if ($GameExe -and -not (Test-Path -LiteralPath $GameExe -PathType Leaf)) { throw "-GameExe ${GameExe}: no such file" }
@@ -51,8 +52,27 @@ Build-Part "the tests" @('-O2', '-Wall', '-Wno-unused-function', '-shared', '-o'
     '-luser32', '-lgdi32', '-lwinmm', '-lole32', '-lmfuuid', '-lwindowscodecs', '-luuid', '-lshell32')
 
 $t0 = Get-Date
-& "$out\l2hd_tests.exe" $Filter
-$code = $LASTEXITCODE
+if ($Filter -or $Parts -le 1) {
+    & "$out\l2hd_tests.exe" $Filter
+    $code = $LASTEXITCODE
+} else {
+    $run = 1..$Parts | ForEach-Object {
+        $p = Start-Process "$out\l2hd_tests.exe" -ArgumentList "@$_/$Parts" -NoNewWindow -PassThru `
+            -RedirectStandardOutput "$out\part$_.txt" -RedirectStandardError "$out\part$_.err.txt"
+        $null = $p.Handle                            # (kept, or the exit code is lost)
+        $p
+    }
+    $code = 0; $n = 0
+    for ($i = 0; $i -lt $Parts; $i++) {
+        $run[$i].WaitForExit()
+        $text = Get-Content "$out\part$($i + 1).txt"
+        $text
+        $sum = $text | Select-String '^(\d+) tests, (\d+) failed' | Select-Object -Last 1
+        if ($sum) { $n += [int]$sum.Matches[0].Groups[1].Value } else { "part $($i + 1) did not finish" }
+        if ($run[$i].ExitCode -ne 0 -or -not $sum) { $code += [Math]::Max(1, [Math]::Abs($run[$i].ExitCode)) }
+    }
+    "all parts: $n tests, exit $code"
+}
 "tests: {0:N1} s, exit {1}" -f ((Get-Date) - $t0).TotalSeconds, $code
 # The battle record's reader (tools\captain_record.py) is Python: its tests run when there is one.
 if (-not $Filter -or "captain_record" -like "*$Filter*") {
