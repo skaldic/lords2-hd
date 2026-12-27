@@ -9,11 +9,16 @@ Current version: **1.10.5** · [Download](https://github.com/skaldic/lords2-hd/r
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
-![The Town Center in spring, summer, autumn and winter](https://github.com/skaldic/lords2-hd/releases/latest/download/seasons.jpg)
+![The main menu, painted anew](https://github.com/skaldic/lords2-hd/releases/latest/download/menu.jpg)
 
 ## Screenshots
 
 <p>
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/merchant.jpg" alt="The merchant, painted anew" title="The merchant, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg" alt="The armoury, painted anew" title="The armoury, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/castle.jpg" alt="The castle builder, painted anew" title="The castle builder, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/nobles.jpg" alt="The greatest nobles, painted anew" title="The greatest nobles, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/seasons.jpg" alt="The Town Center in spring, summer, autumn and winter" title="The Town Center in spring, summer, autumn and winter" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battleseasons.jpg" alt="The same battlefield in spring, summer, autumn and winter" title="The same battlefield in spring, summer, autumn and winter" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-spring.jpg" alt="The county map in spring" title="The county map in spring" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-autumn.jpg" alt="The county map in autumn" title="The county map in autumn" width="49%">
@@ -23,7 +28,6 @@ Current version: **1.10.5** · [Download](https://github.com/skaldic/lords2-hd/r
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/siege.jpg" alt="A siege of a stone castle" title="A siege of a stone castle" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battle-report.jpg" alt="The battle report on the result scroll" title="The battle report on the result scroll" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/army-report.jpg" alt="Your peasants report an enemy army" title="Your peasants report an enemy army" width="49%">
-<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/castle.jpg" alt="Castle builder" title="Castle builder" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/crests.jpg" alt="Players' own coats of arms in a multiplayer game" title="Players' own coats of arms in a multiplayer game" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/captains.jpg" alt="Army captains on the battle report" title="Army captains on the battle report" width="49%">
 </p>
