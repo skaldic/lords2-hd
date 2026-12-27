@@ -622,6 +622,7 @@ TEST(lords_weigh_the_defenders)
 	CHECK_EQ(sl_def(4), 4000);                    // the royal castle: its garrison times 4
 	CHECK_EQ(sl_def(6), 160);                     // a palisade: times 1.6
 	CHECK(lords_weak(9, 4)); CHECK(!lords_weak(9, 6));
+	*(BYTE *)(0x0057bf81 + 2 * 0x160) = 1; CHECK(!lords_weak(9, 4)); *(BYTE *)(0x0057bf81 + 2 * 0x160) = 0;   // his ally's county: it comes to help
 	g_slWait[9] = 6; t_laStr[9] = 2400; CHECK(!lords_weak(9, 4));   // after six turns of waiting 60% is enough
 	t_laStr[9] = 2399; CHECK(lords_weak(9, 4));
 	*(int *)(0x0053f9d4 + 5 * 0x300) = 1000; CHECK_EQ(sl_def(5), 800);   // no garrison: 40% of its people, as peasants
@@ -681,6 +682,7 @@ TEST(lords_guard_a_border_and_relieve_a_castle)
 	ARMY_B(11, 0x0052f0b0) = 2; ARMY_B(11, 0x0052f0b8) = 1; ARMY_B(11, 0x0052f0ca) = 2; ARMY_B(11, 0x0052f0c0) = 3; t_laStr[11] = 500;
 	CHECK(!lords_duty(9));                               // no rival next door
 	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 4;
+	ARMY_B(9, 0x0052f201) = 6; CHECK(!lords_duty(9)); ARMY_B(9, 0x0052f201) = 2;   // sent to attack: it goes; a taken target is done
 	CHECK(lords_duty(9)); CHECK_EQ(ARMY_B(9, 0x0052f0ca), 3); CHECK_EQ(ARMY_B(9, 0x0052f0c1), 2);
 	CHECK(!lords_duty(11));                              // the lord's last roaming army
 	ARMY_B(9, 0x0052f0ca) = 2;

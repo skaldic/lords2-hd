@@ -57,6 +57,7 @@ static int sl_def(int c)
 static BOOL lords_weak(int a, int c)
 {
 	if (!lords_on() || !computer_army(a) || c <= 0 || c > counties_n() || S3_CTY(c, 5) == (signed char)S3_ARMY(a, 0)) return FALSE;
+	if (S3_CTY(c, 5) && S3_CTY(c, 5) == SL_LORD((signed char)S3_ARMY(a, 0), 0x81)) return FALSE;   // his ally's: it goes there to help
 	int need = LA_NEED - LA_EASE * g_slWait[a];
 	return (long long)g_armyStr(a) * 100 < (long long)sl_def(c) * max(need, LA_LEAST);
 }
@@ -118,7 +119,7 @@ static int __cdecl h_la_pick(unsigned p, int from, int first, unsigned rival)
 	else if (!first && strong) { g_slPass[p]++; logf_("enemy lords: lord %u waits: %d counties in reach, all too strong for %d", p, strong, can); }
 	return pick != 0;
 }
-static void sl_tally(int p)   // a log line a season for each lord, switch on or off (to compare the two)
+static void sl_tally(int p)   // a log line a season for each lord, while the switch is on
 {
 	int own = 0, armies = 0, men = 0, str = 0;
 	for (int c = 1; c <= counties_n(); c++) own += S3_CTY(c, 5) == p;
@@ -127,7 +128,7 @@ static void sl_tally(int p)   // a log line a season for each lord, switch on or
 }
 static void __cdecl h_la_campaign(int p)
 {
-	if (p > 0 && p < 6) sl_tally(p);
+	if (p > 0 && p < 6 && lords_on()) sl_tally(p);
 	g_slCampaign = p; o_la_campaign(p); g_slCampaign = 0;
 }
 // The levy for a campaign: men for the weapons in store, and an eighth more.
@@ -176,6 +177,8 @@ static BOOL lords_duty(int a)
 		return TRUE;
 	}
 	if (now <= 0 || now > n || S3_CTY(now, 5) != p || S3_GARRISON(now) || g_slWait[a] || !sl_roamers(p, a)) return FALSE;
+	int to = S3_ARMY(a, 0x151);
+	if (to && to <= n && S3_CTY(to, 5) != p) return FALSE;   // it has its orders: another county
 	for (int b = 1; b < 0x97; b++)   // (others gather here: no guard, they need it)
 		if (b != a && g_slWait[b] && S3_ARMY(b, 8) == 1 && (signed char)S3_ARMY(b, 0) == p && S3_ARMY(b, 0x10) == now) return FALSE;
 	for (int b = 1; b < 0x97; b++) if (b != a && S3_ARMY(b, 8) == 1 && (signed char)S3_ARMY(b, 0) == p && S3_ARMY(b, 0x1a) == 3) {
