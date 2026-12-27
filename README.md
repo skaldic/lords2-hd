@@ -527,7 +527,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Tab | Setting | Choices | Default | In `lords2hd.ini` |
 |---|---|---|---|---|
 | Display | AI art: paintings | On, Off | On | `HDScreens` |
-| Display | Painted screens | New (late 2026), Original look | New (late 2026) | `PaintedScreens` |
+| Display | Painted screens | Late 2026 (new), Original look | Late 2026 (new) | `PaintedScreens` |
 | Display | AI art: map, units | On, Off | On | `HDTiles` |
 | Display | Sharp lettering | On, Off | On | `SharpText` |
 | Display | Widescreen * | On, Off | On | `Wide` |

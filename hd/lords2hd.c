@@ -7199,7 +7199,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
 	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
 	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
-	case M_NEWART: snprintf(v, n, "%s%s", g_newArt ? "New (late 2026)" : "Original look", g_newArt && !g_hdScreens ? " (needs AI art)" : ""); break;
+	case M_NEWART: snprintf(v, n, "%s%s", g_newArt ? "Late 2026 (new)" : "Original look", g_newArt && !g_hdScreens ? " (needs AI art)" : ""); break;
 	case M_TOWNART: snprintf(v, n, "%s", g_town190 ? "Softer (1.9.0)" : "Sharper (new)"); break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
