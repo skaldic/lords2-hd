@@ -6174,12 +6174,13 @@ static const JenSite kFlagSite[] = {
 };
 // Neutral defenders (F11 > Units, [Game] NeutralSpearmen; a player's wish, 1.10.3; not one of Jen's): an attacked neutral
 // county raises 25 to 60 of 100 people by the difficulty (FUN_004a6c68) and FUN_004a50ae arms a fixed number of them (none
-// under 120, 300 from 480 on); the rest stay peasants. On: they are spearmen (type 4, as a lord's pikemen; a neutral
+// under 120, 300 from 480 on); the rest stay peasants. On: they are spearmen (type 4, the pikemen's; a neutral
 // county's are drawn as spearmen). Its call of FUN_004a9a9a, which makes the army from the realm's basket (0053f6a0:
 // slots of 0x10, 0 the unarmed men), goes through h_raise_defence; computer lords' and players' counties (realm > 0) stay
 // as they are. In every game the hook is in; g_liveSpear says what it does.
 #define NEUTRAL_CALL 0x004a5363
 static BOOL code_put(DWORD at, const void *b, int n);
+static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, void *orig);
 static BOOL g_jenSpear;      // the switch
 static int g_liveSpear;      // what the game runs now (in a multiplayer game the host's)
 static int (__cdecl *gp_raise)(int, int, int, int) = (void *)0x004a9a9a;
@@ -6199,6 +6200,57 @@ static BOOL neutral_hook(void)
 	BYTE mine[5] = { 0xE8 };
 	*(DWORD *)(mine + 1) = (DWORD)h_raise_defence - (NEUTRAL_CALL + 5);
 	return !memcmp((const void *)NEUTRAL_CALL, mine, 5) || (!memcmp((const void *)NEUTRAL_CALL, kCall, 5) && code_put(NEUTRAL_CALL, mine, 5));
+}
+// These spearmen are a militia, between peasants and pikemen (a player's wish, 1.10.5: as plain pikemen they were too
+// strong). A neutral county's army fights as owner 6 (FUN_004a9a9a), and nobody else does. Halfway, from the live unit
+// stats: the melee strength's four words, the ranged defence and the auto-calc weight. The ticks a man can't be hurt
+// again after a blow (figure +0x18b: peasants 6, maces and swords 12, pikemen 30, what makes pikemen hard to kill): 12.
+// The men the game itself gave pikes in that army look the same, so they fight the same.
+#define MILITIA_OWNER 6
+#define MILITIA_REST 12
+#define MIL_FIG(o) (0x00554480 + *(int *)0x0053e8f8 * 0x1b0 + (o))
+static BOOL g_milHooked, g_milTest;      // [Debug] TestMilitia=1: the defender's pikemen in a custom battle too (measuring)
+static void (__cdecl *o_mil_pikes)(void);
+static int (__cdecl *o_mil_strength)(int);
+static void (__cdecl *gp_mil_melee)(int) = (void *)0x00481abb;
+static BOOL militia_owner(int owner) { return g_milHooked && g_liveSpear && owner == MILITIA_OWNER; }
+static int militia_between(int peasant, int pike) { return (peasant + pike) / 2; }
+static int militia_calc(void) { const int *w = (const int *)0x004d4b98; return militia_between(w[0], w[4]); }
+// FUN_0048293b, a pikeman's turn: his numbers, then what he is doing (the table at 0x4d9170).
+static void __cdecl h_mil_pikes(void)
+{
+	int me = *(int *)0x0053e8f8;
+	BOOL test = g_milTest && *(int *)0x0057a0f0 && !*(int *)0x00553030 && *(BYTE *)MIL_FIG(0x2c) == *(BYTE *)(0x0052f0b0 + *(int *)0x00568218 * 0x1a4);
+	if (!test && !militia_owner(*(BYTE *)MIL_FIG(0x2c))) { o_mil_pikes(); return; }
+	gp_mil_melee(me);
+	int k = *(BYTE *)MIL_FIG(0x197) & 3;   // (how full his unit is)
+	*(short *)MIL_FIG(0x19c) = (short)militia_between(*(WORD *)(0x004d98f8 + 2 * k), *(WORD *)(0x004d9918 + 2 * k));
+	*(BYTE *)MIL_FIG(0x18a) = 2;
+	*(BYTE *)MIL_FIG(0x18b) = MILITIA_REST;
+	*(short *)MIL_FIG(0x198) = 0;
+	*(BYTE *)MIL_FIG(0x172) = (BYTE)militia_between(*(BYTE *)0x00482640, *(BYTE *)0x004829a4);
+	int doing = *(signed char *)MIL_FIG(0x31);
+	if (doing < 0 || doing > 0x11) ((void (__cdecl *)(int))0x0046ebe4)(me);
+	else (*(void (__cdecl **)(void))(0x004d9170 + 4 * doing))();
+}
+// FUN_004ab2aa, an army's strength when a battle is worked out and as the computer lords weigh it.
+static int __cdecl h_mil_strength(int army)
+{
+	int r = o_mil_strength(army);
+	const BYTE *a = (const BYTE *)(0x0052f0b0 + army * 0x1a4);
+	if (!militia_owner((signed char)a[0])) return r;
+	return max(1, r - *(const short *)(a + 0x174) * (*(const int *)(0x004d4b98 + 16) - militia_calc()));
+}
+static BOOL militia_hook(void)
+{
+	static const BYTE kPikes[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 }, kStrength[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
+	if (g_milHooked && *(BYTE *)0x0048293b == 0xE9) return TRUE;
+	g_milHooked = FALSE;
+	if (memcmp((void *)0x0048293b, kPikes, sizeof kPikes) || memcmp((void *)0x004ab2aa, kStrength, sizeof kStrength)) {
+		logf_("not hooked: unexpected code at 0048293b or 004ab2aa (the neutral counties' militia: as pikemen)"); return FALSE;
+	}
+	return g_milHooked = hook_code((BYTE *)0x0048293b, kPikes, sizeof kPikes, h_mil_pikes, &o_mil_pikes) &&
+		hook_code((BYTE *)0x004ab2aa, kStrength, sizeof kStrength, h_mil_strength, &o_mil_strength);
 }
 static BOOL g_fixMercs, g_canMercs;   // [Game] MercenariesHiredOnce (F10 > General; h_combine): off unless chosen (1.10.3's MercenaryFix, shipped on, isn't read)
 static BOOL mercs_ruled(void);        // the host's, in a multiplayer game
@@ -6693,6 +6745,7 @@ static void jen_castle_check(void)
 	g_jcOk[JC_FIELD] = sites_hold(kFieldLossSites, 2, FALSE) && memcmp((const void *)0x00449c5e, "\x50\xE8\xC8\xF7\x01\x00", 6) == 0;
 	g_jcOk[JC_PILLAGE] = sites_hold(kPillageSites, 2, FALSE) && sites_hold(kRaidSite, 1, FALSE);
 	g_jcOk[JC_NEUTRAL] = neutral_hook();
+	militia_hook();
 	g_flagOk = sites_hold(kFlagSite, 1, FALSE) && !memcmp((const void *)0x00490c2f, "\xC7\x05\x3C\x3F", 4); g_flagOffNow = FALSE;
 	if (!g_flagOk) logf_("not hooked: unexpected code at 00490c2f (the castle's flag)");
 	g_jcOk[JC_DOOR] = dwords_hold(kDoorInSites, 2, DOOR_IN) && dwords_hold(kDoorOutSites, 2, DOOR_OUT);
@@ -7053,7 +7106,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_JEN_RESMUL] = { "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. " DESC_HOST },
 	[M_JEN_ARMY] = { "The most men in an army (original 1500); castle", "garrisons follow it. " DESC_HOST },
 	[M_JEN_ICONS] = { "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). " DESC_HOST },
-	[M_JEN_NEUTRAL] = { "Spearmen: unarmed defenders get spears, so a neutral", "county is harder to take. " DESC_HOST },
+	[M_JEN_NEUTRAL] = { "Spearmen: weaker than pikemen, stronger than peasants.", "Peasants: the original. " DESC_HOST },
 	[M_JEN_UNIT] = { "The unit the rows below change (each has its own)", "" },
 	[M_JEN_STAT + US_MELEE] = { "Its strength in close combat.", DESC_HOST },
 	[M_JEN_STAT + US_RDEF] = { "How well it stands up to arrows and bolts.", DESC_HOST },
@@ -7299,7 +7352,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_JEN_UNCAP: snprintf(v, n, "%s%s", js->uncap ? "On (99,999,999)" : "Off (original: 999)", g_jeOk[JE_RESCAP] ? "" : " (unavailable)"); break;
 	case M_JEN_RESMUL: snprintf(v, n, "%dx%s%s", js->resMul, js->resMul == 1 ? " (original)" : "", g_jeOk[JE_RESMUL] ? "" : " (unavailable)"); break;
 	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", js->army, js->army == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
-	case M_JEN_NEUTRAL: snprintf(v, n, "%s%s", js->spear ? "Spearmen" : "Peasants (original)", g_jcOk[JC_NEUTRAL] ? "" : " (unavailable)"); break;
+	case M_JEN_NEUTRAL: snprintf(v, n, "%s%s", js->spear ? "Spearmen (militia)" : "Peasants (original)", g_jcOk[JC_NEUTRAL] ? "" : " (unavailable)"); break;
 	case M_JEN_ICONS:
 		// (about 32 letters fit the scroll beside the labels)
 		if (js->icons && g_jeOk[JE_ICONS]) snprintf(v, n, "%d/5 and %d/5 (%d and %d)", js->icons, js->icons + 1, js->army * js->icons / 5, js->army * (js->icons + 1) / 5);
@@ -31603,6 +31656,7 @@ static void mf_install(void)
 {
 	g_moreFigures = GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;
 	g_mfParts = GetPrivateProfileIntA("Debug", "MoreFiguresParts", MF_ALL, g_iniPath) & MF_ALL;
+	g_milTest = GetPrivateProfileIntA("Debug", "TestMilitia", 0, g_iniPath) != 0;
 	GetPrivateProfileStringA("Debug", "TestArmies", "", g_mfTest, sizeof g_mfTest, g_iniPath);
 	static const BYTE kBuild[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
 	static const BYTE kTiers[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi

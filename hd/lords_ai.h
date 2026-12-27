@@ -49,7 +49,7 @@ static int sl_def(int c)
 		if ((signed char)S3_CTY(c, 0x0c) < 11) return 0;
 		int d = *(int *)0x0053f23c, n = SL_PEOPLE(c) * kShare[d < 0 ? 0 : d > 3 ? 3 : d] / 100;
 		int armed = n >= 480 ? 300 : n >= 360 ? 170 : n >= 240 ? 120 : n >= 120 ? 60 : 0;
-		return armed * SL_ARMS + (n - armed) * SL_PEASANT;
+		return armed * SL_ARMS + (n - armed) * (g_liveSpear ? militia_calc() : SL_PEASANT);
 	}
 	return SL_PEOPLE(c) * 40 / 100 * SL_PEASANT;   // its people called up against the attacker
 }

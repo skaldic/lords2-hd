@@ -13,6 +13,8 @@ every release, with its installer and notes, is on the [releases page](https://g
   Alliances no longer break by themselves, and the others do turn on a lord who holds much of the map.
 - **Enemy tactics on Hard and Legendary:** soldiers under fire react, and a group stuck behind rocks or water no longer keeps the whole
   army waiting. In sieges the attackers set to work when they are shot at, and a strong garrison comes out sooner.
+- **Neutral spearmen are a militia now** (F11 → Units → Neutral defenders): they fought as full pikemen, which made neutral counties
+  too hard to take. They now fight between peasants and pikemen. Only with this setting on Spearmen; on Peasants everything is as in the original.
 - **Smoother loading:** a saved game opens on the wide map at once, without a flash of the small 4:3 one.
 - **Cleaner castle clips:** the short films after you choose a castle, without the speckle.
 - **Fields at the county borders** have their furrows and grass back, in every season; they looked washed out.

@@ -1162,6 +1162,36 @@ TEST(flag_victory_goes_off_and_on)
 	t_shipped_settings(); jen_sync();
 }
 
+/* ... and they fight between peasants and pikemen; everybody else's pikemen as they were. */
+static int t_mil_did, t_mil_orig, t_mil_rest; static void __cdecl t_mil_pikes(void) { t_mil_orig++; } static void __cdecl t_mil_melee(int i) { (void)i; }
+static void __cdecl t_mil_doing(void) { t_mil_did++; t_mil_rest = *(BYTE *)MIL_FIG(0x18b); }
+static int __cdecl t_mil_str(int a) { (void)a; return 1000 * 9 + 20; }
+TEST(neutral_spearmen_are_a_militia)
+{
+	void *op = (void *)o_mil_pikes, *os = (void *)o_mil_strength, *om = (void *)gp_mil_melee; BOOL hooked = g_milHooked; int live = g_liveSpear;
+	DWORD table = *(DWORD *)0x004d9174; BYTE rp = *(BYTE *)0x00482640, rk = *(BYTE *)0x004829a4; int cur = *(int *)0x0053e8f8;
+	WORD mp[4], mk[4]; memcpy(mp, (void *)0x004d98f8, 8); memcpy(mk, (void *)0x004d9918, 8);
+	int w0 = *(int *)0x004d4b98, w4 = *(int *)0x004d4ba8;
+	o_mil_pikes = t_mil_pikes; o_mil_strength = t_mil_str; gp_mil_melee = t_mil_melee; g_milHooked = TRUE; g_liveSpear = 1;
+	*(DWORD *)0x004d9174 = (DWORD)t_mil_doing; *(BYTE *)0x00482640 = 0; *(BYTE *)0x004829a4 = 35;
+	memcpy((void *)0x004d98f8, (WORD[4]){ 5, 4, 3, 2 }, 8); memcpy((void *)0x004d9918, (WORD[4]){ 10, 8, 6, 5 }, 8);
+	*(int *)0x004d4b98 = 2; *(int *)0x004d4ba8 = 9;
+	*(int *)0x0053e8f8 = 3; memset((void *)MIL_FIG(0), 0, 0x1b0);
+	*(BYTE *)MIL_FIG(0x2c) = MILITIA_OWNER; *(BYTE *)MIL_FIG(0x31) = 1;
+	static const int kWant[4] = { 7, 6, 4, 3 };
+	for (int k = 0; k < 4; k++) { *(BYTE *)MIL_FIG(0x197) = (BYTE)k; h_mil_pikes(); CHECK_EQ(*(short *)MIL_FIG(0x19c), kWant[k]); }
+	CHECK_EQ(t_mil_did, 4); CHECK_EQ(t_mil_orig, 0); CHECK_EQ(t_mil_rest, MILITIA_REST); CHECK_EQ(*(BYTE *)MIL_FIG(0x172), 17);
+	*(BYTE *)MIL_FIG(0x2c) = 2; h_mil_pikes(); CHECK_EQ(t_mil_orig, 1);                                  // a lord's pikemen: the game's
+	*(BYTE *)MIL_FIG(0x2c) = MILITIA_OWNER; g_liveSpear = 0; h_mil_pikes(); CHECK_EQ(t_mil_orig, 2); g_liveSpear = 1;   // the switch off
+	BYTE *a = (BYTE *)(0x0052f0b0 + 7 * 0x1a4); BYTE was0 = a[0]; short was = *(short *)(a + 0x174);
+	a[0] = MILITIA_OWNER; *(short *)(a + 0x174) = 1000; CHECK_EQ(h_mil_strength(7), 5020);                // 5 a man, not 9
+	a[0] = 1; CHECK_EQ(h_mil_strength(7), 9020);
+	a[0] = was0; *(short *)(a + 0x174) = was; memset((void *)MIL_FIG(0), 0, 0x1b0);
+	*(int *)0x0053e8f8 = cur; *(DWORD *)0x004d9174 = table; *(BYTE *)0x00482640 = rp; *(BYTE *)0x004829a4 = rk;
+	memcpy((void *)0x004d98f8, mp, 8); memcpy((void *)0x004d9918, mk, 8); *(int *)0x004d4b98 = w0; *(int *)0x004d4ba8 = w4;
+	*(void **)&o_mil_pikes = op; *(void **)&o_mil_strength = os; *(void **)&gp_mil_melee = om; g_milHooked = hooked; g_liveSpear = live;
+}
+
 /* F11 Units: a neutral county's unarmed defenders as spearmen; nobody else's. */
 static int t_nd[4]; static int __cdecl t_nd_raise(int r, int c, int a, int b) { t_nd[0] = r; t_nd[1] = c; t_nd[2] = a; t_nd[3] = b; return 7; }
 TEST(neutral_defenders_as_spearmen)
