@@ -1212,8 +1212,10 @@ int main(int argc, char **argv)
             if (((RECV)dp->vt[25])(dp, &from, &to, 0, rb, &sz)) { Sleep(20); continue; }
             if (from == ide && rb[0] == 0x15 && rb[4] == 0x77) last = 1;
         }
-        dropped = log_has("shutting conn", 10);
-        resumed = log_has("has room again after", 10);
+        /* the DLL's log thread writes every 200 ms, later on a busy PC: wait for the line, and only then look for a drop
+         * (both looked once, at once: a false FAIL on GitHub 2026-12-27, and a drop could have been missed) */
+        resumed = log_has("has room again after", 5000);
+        dropped = log_has("shutting conn", 500);
         sprintf(buf, "player %08lx: waited %s, %lu of %lu read, room again %s, conn dropped %s, later msg %s", ide, waited ? "yes" : "NO", n, want,
                 resumed ? "yes" : "NO", dropped ? "YES" : "no", last ? "arrived" : "LOST");
         result("T20 full host queue waits for the game", ide && waited && resumed && !dropped && last && n >= want, buf);
