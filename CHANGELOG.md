@@ -8,6 +8,13 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Long lists scroll faster:** the mouse wheel and Page Up / Page Down move the new game's map list, the save and load lists and
   the skirmish armies. In multiplayer only the host moves the map list, as before.
 
+- **Smarter lords** (F9 → County map, off by default; single player): computer lords weigh the defenders before they attack, gather
+  armies that are too weak alone, call up fewer unarmed peasants, guard their borders and march to a besieged castle of theirs.
+  Alliances no longer break by themselves, and the others do turn on a lord who holds much of the map.
+- **Enemy tactics on Hard and Legendary:** soldiers under fire react, and a group stuck behind rocks or water no longer keeps the whole
+  army waiting. In sieges the attackers set to work when they are shot at, and a strong garrison comes out sooner.
+- **Cleaner castle clips:** the short films after you choose a castle, without the speckle.
+
 ## New in 1.10.4
 
 - **One settings window:** F10, F9 and F11 open the same window, with its sections on the left, in place of three panels. Values
