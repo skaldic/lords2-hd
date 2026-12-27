@@ -15084,6 +15084,78 @@ static BOOL esc_before_menu(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	return TRUE;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The game's own lists by wheel and page keys: the new game screen's maps (5 rows of up to 40) and the saves and skirmish
+// armies (10 rows). The game moves them a row a click on their arrows. The picking and the arrows are its own routines, so
+// its pictures, sounds, limits and (as a multiplayer host) what the other players are sent stay as they are.
+enum { LIST_NONE, LIST_MAPS, LIST_FILES };
+#define MAP_PICK   ((BYTE *)0x00433905)   // a click on a row of the map list: the row + 1 in 0x59154c
+#define FILES_STEP ((BYTE *)0x00434346)   // the arrows of the file lists: how far in 0x59154c, the list's kind in 0x591550
+#define LIST_ARG   (*(int *)0x0059154c)
+enum { MAP_ROWS = 5, FILE_ROWS = 10, LIST_NOTCH = 3 };
+static void (__cdecl *g_mapPick)(void), (__cdecl *g_filesStep)(void);
+static void lists_init(void)
+{
+	static const BYTE kPick[] = { 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0xa1, 0x4c, 0x15, 0x59, 0x00 }, kStep[] = { 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57 };
+	if (!memcmp(MAP_PICK, kPick, sizeof kPick)) g_mapPick = (void (__cdecl *)(void))MAP_PICK;
+	if (!memcmp(FILES_STEP, kStep, sizeof kStep)) g_filesStep = (void (__cdecl *)(void))FILES_STEP;
+	logf_("lists by wheel and page keys: maps %s, saves %s", g_mapPick ? "on" : "off", g_filesStep ? "on" : "off");
+}
+// The list on the screen now, and its kind for the file lists' arrows (1: saves, three a row; 2: skirmish armies, one a row)
+static int list_now(int *kind)
+{
+	BYTE scr = *(BYTE *)0x004eac50;
+	int page = *(int *)0x005530f0;
+	*kind = 0;
+	if (g_menuOpen || g_capUi) return LIST_NONE;
+	if (scr == 0x35 || scr == 0x36 || (scr == 0x1f && page == 3)) { *kind = 1; return LIST_FILES; }
+	if (scr != 0x1f) return LIST_NONE;
+	if (page == 0xd) { *kind = 2; return LIST_FILES; }
+	if (page == 7 || (page == 8 && *(int *)0x00553248)) return LIST_MAPS;   // (8: a multiplayer lobby, where only the host picks)
+	return LIST_NONE;
+}
+// Moves the list on the screen by rows (+ down). A key's page that finds the map list at its end picks the last (or first) map.
+static BOOL list_scroll(int rows, BOOL key)
+{
+	int kind, list = list_now(&kind);
+	if (list == LIST_FILES && g_filesStep) {
+		int d = kind == 1 ? 3 : 1, wasArg = LIST_ARG, wasKind = *(int *)0x00591550;
+		for (int i = rows < 0 ? -rows : rows; i > 0; i--) { LIST_ARG = rows < 0 ? -d : d; *(int *)0x00591550 = kind; g_filesStep(); }
+		LIST_ARG = wasArg; *(int *)0x00591550 = wasKind;
+		return TRUE;
+	}
+	if (list != LIST_MAPS || !g_mapPick) return FALSE;
+	int n = *(int *)0x00554018, top = *(int *)0x0053e90c, row = *(int *)0x0057cacc;
+	int last = max(0, n - MAP_ROWS), to = max(0, min(last, top + rows)), pick = row;
+	if (n <= 0) return TRUE;
+	if (key && to == top) pick = rows < 0 ? 0 : min(n, MAP_ROWS) - 1;
+	if (to == top && pick == row) return TRUE;
+	int wasArg = LIST_ARG;
+	if (g_clickLog) logf_("map list: %+d rows, from %d to %d of %d, row %d", rows, top, to, n, pick);
+	*(int *)0x0053e90c = to;
+	LIST_ARG = pick + 1;
+	g_mapPick();
+	LIST_ARG = wasArg;
+	return TRUE;
+}
+static BOOL list_key(WPARAM vk)
+{
+	if (vk != VK_PRIOR && vk != VK_NEXT) return FALSE;
+	int kind, page = list_now(&kind) == LIST_FILES ? FILE_ROWS : MAP_ROWS;
+	return list_scroll(vk == VK_PRIOR ? -page : page, TRUE);
+}
+static BOOL list_wheel(WPARAM wp)
+{
+	static int acc;
+	int kind, d = (short)HIWORD(wp);
+	if (!list_now(&kind)) { acc = 0; return FALSE; }
+	if ((acc < 0) != (d < 0)) acc = 0;
+	acc += d;   // (fine wheels send parts of a notch)
+	int by = -(acc / WHEEL_DELTA);
+	acc %= WHEEL_DELTA;
+	return by ? list_scroll(by * LIST_NOTCH, FALSE) : TRUE;
+}
+
 static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
 	int n = msg - WM_REMOTE;
@@ -15202,6 +15274,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
 		ClientToScreen(g_hwnd, &p);   // (the game's window, as wz_wheel converts back with it)
 		WPARAM w = MAKEWPARAM(0, (short)((int)wp * WHEEL_DELTA)); LPARAM l = MAKELPARAM((WORD)(short)p.x, (WORD)(short)p.y);
+		if (list_wheel(w)) return 0;
 		BOOL county = cz_wheel(w, l), ours = county || wz_wheel(w, l);
 		logf_("remote wheel %d at %ld,%ld: %s, zoom level %ld, county map %s", (int)wp, (long)p.x, (long)p.y, ours ? "zoom" : "the game's",
 			(long)g_wzLevel, g_czOut == CZ_MIDDLE ? "middle" : g_czOut ? "zoomed out" : "normal");
@@ -15257,6 +15330,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
 		if (hold_key(wp, 0)) { g_holdEatChar = FALSE; return 0; }   // (as bspeed_key)
 		if (save_key(wp, 0)) return 0;
+		if (list_key(wp)) return 0;   // (as window_proc)
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
 		if (co_key(WM_KEYDOWN, wp)) return 0;   // (as window_proc)
@@ -16095,6 +16169,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_CHAR && menu_char((int)wp)) return 0;   // a number or a name typed in it
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
+	if (msg == WM_KEYDOWN && list_key(wp)) return 0;         // Page Up and Page Down in the map list and the saves
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
 	if (msg == WM_KEYDOWN && hold_key(wp, lp)) return 0;   // H: hold position
 	if (msg == WM_CHAR && hold_char(wp)) return 0;
@@ -16140,6 +16215,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	// was lost, and so was A's click soon after another: there it is a press. Classic's battle keeps the game's own.
 	if (msg == WM_LBUTTONDBLCLK && bc_input()) msg = WM_LBUTTONDOWN;
 	if (msg == WM_LBUTTONDOWN) bc_press(FALSE);
+	if (msg == WM_MOUSEWHEEL && list_wheel(wp)) return 0;    // the map list and the saves
 	if (msg == WM_MOUSEWHEEL && (cz_wheel(wp, lp) || wz_wheel(wp, lp))) return 0;   // the county map or a battle's field: the wheel zoom
 	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) {   // the army bar's cards: theirs, not the game's (press and release)
 		int px, py, pw;
@@ -32042,6 +32118,7 @@ static void install(void)
 	cap_screens_install();
 	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
 	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
+	lists_init();
 	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
 }
 

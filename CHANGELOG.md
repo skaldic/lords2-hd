@@ -3,6 +3,11 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.5
+
+- **Long lists scroll faster:** the mouse wheel and Page Up / Page Down move the new game's map list, the save and load lists and
+  the skirmish armies. In multiplayer only the host moves the map list, as before.
+
 ## New in 1.10.4
 
 - **One settings window:** F10, F9 and F11 open the same window, with its sections on the left, in place of three panels. Values

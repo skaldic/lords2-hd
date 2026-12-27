@@ -93,6 +93,7 @@ static BOOL t_value_waits(int i, char *v, int n) { BOOL r; menu_value(i, v, n, &
 #include "t_orders.c"
 #include "t_campaign.c"
 #include "t_saves.c"      /* (after t_battle.c: its stand-in for dplayx's rules) */
+#include "t_lists.c"      /* (the map list and the save lists by wheel and page keys) */
 #include "t_alerts.c"
 #include "t_countylooks.c"
 #include "t_settings.c"
