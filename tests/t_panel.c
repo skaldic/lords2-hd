@@ -284,3 +284,27 @@ TEST(window_keeps_what_the_game_draws_under_it)
 	}
 	CHECK(wrong < 104 * 64 / 100); CHECK(out <= 2 * (104 + 64));                       // nothing round it but its rim
 }
+
+/* Loading a save from the menus: the 4:3 map drawn before the wide one is not shown (load_hold). */
+TEST(load_hold_keeps_the_last_picture_until_the_wide_map)
+{
+	memset(&g_loadHold, 0, sizeof g_loadHold);
+	CHECK(!load_hold(31, 2, TRUE, FALSE, 1, 1000));    // the menus: shown
+	CHECK(load_hold(0, 2, TRUE, FALSE, 2, 1100));      // the map, still in the menus' mode: held
+	CHECK(load_hold(0, 3, TRUE, FALSE, 3, 1200));      // the wide map not drawn yet
+	CHECK(load_hold(0, 3, TRUE, TRUE, 3, 1210));       // drawn, not copied to the screen yet
+	CHECK(!load_hold(0, 3, TRUE, TRUE, 4, 1220));      // there
+	CHECK(!load_hold(0, 3, TRUE, FALSE, 5, 1300));     // and never again on the running map
+	CHECK(!load_hold(31, 2, TRUE, FALSE, 6, 5000));    // a game started: the mode goes first
+	CHECK(load_hold(0, 3, TRUE, FALSE, 7, 5100));
+	CHECK(!load_hold(50, 3, TRUE, FALSE, 8, 5110));    // a window: shown at once
+}
+TEST(load_hold_never_freezes_the_picture)
+{
+	memset(&g_loadHold, 0, sizeof g_loadHold);
+	CHECK(load_hold(0, 2, TRUE, FALSE, 1, 0xfffffff0u));   // (over the clock's wrap)
+	CHECK(load_hold(0, 2, TRUE, FALSE, 2, 1000));
+	CHECK(!load_hold(0, 2, TRUE, FALSE, 3, 2100)); CHECK(!load_hold(0, 2, TRUE, FALSE, 4, 2200));   // the limit, once
+	memset(&g_loadHold, 0, sizeof g_loadHold);
+	CHECK(!load_hold(0, 2, FALSE, FALSE, 1, 100));         // 4:3, or a view without a wide form: nothing to wait for
+}

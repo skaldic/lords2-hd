@@ -13979,6 +13979,28 @@ static void cz_field_over(const cz_buf *cz, int sw)
 	}
 }
 
+// A save loaded (or a game started) from the menus: the game draws its map (screen 0) while it still counts as the menus
+// (mode 2), so the first pictures of the map were in 4:3 and it then jumped wide (0.2 s; reported 2026-12-27). The last
+// picture stays up instead until a whole frame copied after the wide map was drawn (copies: g_copySeq) is there;
+// LOAD_HOLD_MS at most, so nothing can stay frozen. mapOn: county_map_on; canWide: this map view has a wide form.
+#define LOAD_HOLD_MS 2000
+static BOOL g_wideOverview;   // (below)
+static struct { BOOL on, spent, ready; DWORD t; LONG seq; int lastMode; } g_loadHold;
+static BOOL load_hold(int screen, int mode, BOOL canWide, BOOL mapOn, LONG copies, DWORD now)
+{
+	BOOL starts = mode == 2 || (mode == 3 && g_loadHold.lastMode == 2);
+	g_loadHold.lastMode = mode;
+	if (screen != 0 || !canWide || (mode != 2 && mode != 3)) { g_loadHold.on = g_loadHold.spent = FALSE; return FALSE; }
+	if (!g_loadHold.on) {
+		if (!starts || g_loadHold.spent) return FALSE;
+		g_loadHold.on = TRUE; g_loadHold.ready = FALSE; g_loadHold.t = now;
+	}
+	if (mode == 3 && mapOn && !g_loadHold.ready) { g_loadHold.ready = TRUE; g_loadHold.seq = copies; }
+	else if (g_loadHold.ready && copies != g_loadHold.seq) { g_loadHold.on = FALSE; return FALSE; }
+	if (now - g_loadHold.t >= LOAD_HOLD_MS) { g_loadHold.on = FALSE; g_loadHold.spent = TRUE; return FALSE; }
+	return TRUE;
+}
+
 // Returns FALSE when nothing changed since the last present: the game copies its whole frame to
 // the screen on every pass of its loop, paused or not.
 static BOOL present(void)
@@ -14012,6 +14034,7 @@ static BOOL present(void)
 	}
 	// The county map (mode 3; screen 0, or 39 with a message scroll on it) uses the whole frame.
 	InterlockedExchange(&g_wideScreen, g_off && county_map_on());
+	if (load_hold(screen, mode, g_off && !IN_BATTLE_NOW() && (g_wideOverview || *(int *)0x0057cb18 != 2), g_wideScreen, g_copySeq, GetTickCount())) return FALSE;
 
 	EnterCriticalSection(&g_lock);
 	g_showX = g_wideScreen ? g_off - g_extra : g_off;
