@@ -238,7 +238,7 @@ static void t_fix_sites(void)
 	*(BYTE *)(RES_CAP_AT - 3) = 0xC7; *(DWORD *)RES_CAP_AT = RES_CAP;
 	*(DWORD *)kArmySites[1] = ARMY_SIZE;   // (the first: the cmp above)
 	*(DWORD *)kIconSites[0] = ICON_1; *(DWORD *)kIconSites[1] = ICON_2;
-	for (int u = 0; u < UNITS; u++) {
+	for (int u = 0; u < UNIT_SPEAR; u++) {
 		memcpy((void *)unit_at(u, US_MELEE), kMeleeGame[u], 8);
 		BYTE *r = (BYTE *)kUnitRdefAt[u];
 		r[-6] = 0xC6; r[-5] = 0x80; *(DWORD *)(r - 4) = 0x005545f2; *r = (BYTE)kUnitGame[u][US_RDEF];
@@ -904,6 +904,15 @@ TEST(jen_econ_mods_go_in_and_out)
 	menu_change(M_JEN_STAT + US_RDEF);          // 25 -> 26
 	CHECK_EQ(*(BYTE *)0x00482b56, 26);
 	menu_value(M_JEN_STAT + US_RANGE, v, sizeof v, &rs); CHECK(!strcmp(v, "-"));   // no ranged stats
+	g_unitSel = UNIT_SPEAR;                     // the neutral counties' spearmen: ours, not in the game's tables
+	menu_value(M_JEN_STAT + US_MELEE, v, sizeof v, &rs); CHECK(!strcmp(v, "Default (7)"));
+	CHECK(strstr(menu_desc(M_JEN_UNIT, 0), "Neutral") != NULL);
+	WORD pike = *(WORD *)unit_at(4, US_MELEE);
+	CHECK(menu_num_set(M_JEN_STAT + US_MELEE, 14)); CHECK_EQ(g_mil.melee[0], 14); CHECK_EQ(g_mil.melee[1], 12); CHECK_EQ(g_mil.melee[3], 6);
+	menu_change(M_JEN_STAT + US_RDEF); CHECK_EQ(g_mil.rdef, 18); CHECK(menu_num_set(M_JEN_STAT + US_AUTO, 9)); CHECK_EQ(militia_calc(), 9);
+	CHECK_EQ(*(WORD *)unit_at(4, US_MELEE), pike); CHECK_EQ((int)GetPrivateProfileIntA("Units", "SpearmanMeleeStrength", -1, g_iniPath), 14);
+	menu_value(M_JEN_COST + UC_SELL - UNIT_STATS, v, sizeof v, &rs); CHECK(!strcmp(v, "-"));          // no price
+	*(int *)0x00553030 = 1; jen_sync(); CHECK_EQ(g_mil.melee[0], 7); *(int *)0x00553030 = 0; jen_sync(); CHECK_EQ(g_mil.melee[0], 14);   // (multiplayer: the host's)
 	g_unitSel = 0;
 	menu_change(M_JEN_COST + UC_SELL - UNIT_STATS); CHECK_EQ(g_unitSet[0][UC_SELL], -1);   // peasants: no price
 	g_unitSel = 1;

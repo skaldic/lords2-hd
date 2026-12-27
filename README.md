@@ -601,8 +601,8 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Units | Pillaging | On (original), No raiding parties, Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
-| Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
-| Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
+| Units | Neutral defenders | Peasants (original), Spearmen (militia) | Peasants | `NeutralSpearmen` |
+| Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights, Spearmen (neutral) | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | 1 to 100, by 1 or typed | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | 0 to 100, by 1 or typed | Original | `<Unit>RangedDefence` in `[Units]` |
 | Unit stats | Auto-calc strength | 0 to 100, by 1 or typed | Original | `<Unit>AutoCalcStrength` in `[Units]` |
@@ -719,7 +719,7 @@ wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy
 fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
 stops those bands too, and computer lords raising the people of a threatened county that has no castle,
 as in Jen's. Neutral defenders: Spearmen gives the unarmed defenders of an attacked neutral county spears,
-so it is harder to take. With this on, a neutral county's spearmen (also the few the game itself arms with pikes) are a militia: weaker than pikemen, stronger than peasants. On Peasants nothing changes, and lords' armies never do. The castle doors take that many blows before they give way in a siege. A destroyed
+so it is harder to take. With this on, a neutral county's spearmen (also the few the game itself arms with pikes) are a militia: weaker than pikemen, stronger than peasants (their stats are in Unit stats, Spearmen). On Peasants nothing changes, and lords' armies never do. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
 by the original sizes. In a multiplayer game the host decides: all of the host's mods on these

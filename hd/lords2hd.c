@@ -6202,8 +6202,8 @@ static BOOL neutral_hook(void)
 	return !memcmp((const void *)NEUTRAL_CALL, mine, 5) || (!memcmp((const void *)NEUTRAL_CALL, kCall, 5) && code_put(NEUTRAL_CALL, mine, 5));
 }
 // These spearmen are a militia, between peasants and pikemen (a player's wish, 1.10.5: as plain pikemen they were too
-// strong). A neutral county's army fights as owner 6 (FUN_004a9a9a), and nobody else does. Halfway, from the live unit
-// stats: the melee strength's four words, the ranged defence and the auto-calc weight. The ticks a man can't be hurt
+// strong). A neutral county's army fights as owner 6 (FUN_004a9a9a), and nobody else does. Halfway by default, and
+// a unit of their own in Unit stats (g_mil): the melee strength's four words, the ranged defence and the auto-calc weight. The ticks a man can't be hurt
 // again after a blow (figure +0x18b: peasants 6, maces and swords 12, pikemen 30, what makes pikemen hard to kill): 12.
 // The men the game itself gave pikes in that army look the same, so they fight the same.
 #define MILITIA_OWNER 6
@@ -6214,8 +6214,10 @@ static void (__cdecl *o_mil_pikes)(void);
 static int (__cdecl *o_mil_strength)(int);
 static void (__cdecl *gp_mil_melee)(int) = (void *)0x00481abb;
 static BOOL militia_owner(int owner) { return g_milHooked && g_liveSpear && owner == MILITIA_OWNER; }
-static int militia_between(int peasant, int pike) { return (peasant + pike) / 2; }
-static int militia_calc(void) { const int *w = (const int *)0x004d4b98; return militia_between(w[0], w[4]); }
+typedef struct { WORD melee[4]; int calc; BYTE rdef; } mil_stats;
+static const mil_stats kMilGame = { { 7, 6, 4, 3 }, 5, 17 };
+static mil_stats g_mil = { { 7, 6, 4, 3 }, 5, 17 };   // now (jen_econ_sync, as the game's own tables)
+static int militia_calc(void) { return g_mil.calc; }
 // FUN_0048293b, a pikeman's turn: his numbers, then what he is doing (the table at 0x4d9170).
 static void __cdecl h_mil_pikes(void)
 {
@@ -6224,11 +6226,11 @@ static void __cdecl h_mil_pikes(void)
 	if (!test && !militia_owner(*(BYTE *)MIL_FIG(0x2c))) { o_mil_pikes(); return; }
 	gp_mil_melee(me);
 	int k = *(BYTE *)MIL_FIG(0x197) & 3;   // (how full his unit is)
-	*(short *)MIL_FIG(0x19c) = (short)militia_between(*(WORD *)(0x004d98f8 + 2 * k), *(WORD *)(0x004d9918 + 2 * k));
+	*(short *)MIL_FIG(0x19c) = (short)g_mil.melee[k];
 	*(BYTE *)MIL_FIG(0x18a) = 2;
 	*(BYTE *)MIL_FIG(0x18b) = MILITIA_REST;
 	*(short *)MIL_FIG(0x198) = 0;
-	*(BYTE *)MIL_FIG(0x172) = (BYTE)militia_between(*(BYTE *)0x00482640, *(BYTE *)0x004829a4);
+	*(BYTE *)MIL_FIG(0x172) = g_mil.rdef;
 	int doing = *(signed char *)MIL_FIG(0x31);
 	if (doing < 0 || doing > 0x11) ((void (__cdecl *)(int))0x0046ebe4)(me);
 	else (*(void (__cdecl **)(void))(0x004d9170 + 4 * doing))();
@@ -6464,19 +6466,20 @@ static const DWORD kIconSites[2] = { 0x00465257, 0x004652b7 };
 //                   the live sell price
 //   ranged          archers' and crossbowmen's at 0x4d97b0 + 20 k: range in cells x 8, attack speed (25, 50 or 100:
 //                   the time between shots), ranged strength at + 12
-#define UNITS 7
+#define UNITS 8
+#define UNIT_SPEAR 7   // a neutral county's militia: kept in g_mil, not in the game's tables
 enum { US_MELEE, US_RDEF, US_AUTO, US_RSTR, US_RANGE, US_SPEED, UC_WOOD, UC_IRON, UC_SELL, UC_BUY, US_COUNT };
 #define UNIT_STATS 6   // the Unit stats tab's (US_*), then the Unit costs tab's 4 (UC_*)
 #define UNIT_COSTS 4
-static const char *const kUnitName[UNITS] = { "Peasants", "Archers", "Swordsmen", "Macemen", "Pikemen", "Crossbowmen", "Knights" };
-static const char *const kUnitKey[UNITS] = { "Peasant", "Archer", "Swordsman", "Maceman", "Pikeman", "Crossbowman", "Knight" };
+static const char *const kUnitName[UNITS] = { "Peasants", "Archers", "Swordsmen", "Macemen", "Pikemen", "Crossbowmen", "Knights", "Spearmen (neutral)" };
+static const char *const kUnitKey[UNITS] = { "Peasant", "Archer", "Swordsman", "Maceman", "Pikeman", "Crossbowman", "Knight", "Spearman" };
 static const char *const kStatKey[US_COUNT] = { "MeleeStrength", "RangedDefence", "AutoCalcStrength", "RangedStrength",
 	"AttackRange", "AttackSpeed", "WoodCost", "IronCost", "SellPrice", "BuyPrice" };
 static const int kStatMin[US_COUNT] = { 1, 0, 0, 0, 0, 25, 0, 0, 1, 1 }, kStatMax[US_COUNT] = { 100, 100, 100, 1000, 50, 100, 10000, 10000, 10000, 10000 };
-static const signed char kUnitMelee[UNITS] = { 0, 5, 3, 2, 4, 1, 6 }, kUnitAuto[UNITS] = { 0, 5, 3, 2, 4, 1, 6 },
-	kUnitCost[UNITS] = { -1, 4, 2, 1, 3, 0, 5 }, kUnitPrice[UNITS] = { -1, 10, 13, 11, 9, 12, 14 }, kUnitRanged[UNITS] = { -1, 1, -1, -1, -1, 2, -1 };
-static const DWORD kUnitRdefAt[UNITS] = { 0x00482640, 0x00482a7d, 0x004828cb, 0x004827f2, 0x004829a4, 0x00482719, 0x00482b56 };
-static const WORD kMeleeGame[UNITS][4] = { { 5, 4, 3, 2 }, { 5, 4, 3, 2 }, { 15, 12, 10, 6 }, { 15, 12, 10, 6 }, { 10, 8, 6, 5 }, { 5, 4, 3, 2 }, { 20, 15, 11, 6 } };
+static const signed char kUnitMelee[UNITS] = { 0, 5, 3, 2, 4, 1, 6, -1 }, kUnitAuto[UNITS] = { 0, 5, 3, 2, 4, 1, 6, -1 },
+	kUnitCost[UNITS] = { -1, 4, 2, 1, 3, 0, 5, -1 }, kUnitPrice[UNITS] = { -1, 10, 13, 11, 9, 12, 14, -1 }, kUnitRanged[UNITS] = { -1, 1, -1, -1, -1, 2, -1, -1 };
+static const DWORD kUnitRdefAt[UNITS] = { 0x00482640, 0x00482a7d, 0x004828cb, 0x004827f2, 0x004829a4, 0x00482719, 0x00482b56, 0 };
+static const WORD kMeleeGame[UNITS][4] = { { 5, 4, 3, 2 }, { 5, 4, 3, 2 }, { 15, 12, 10, 6 }, { 15, 12, 10, 6 }, { 10, 8, 6, 5 }, { 5, 4, 3, 2 }, { 20, 15, 11, 6 }, { 7, 6, 4, 3 } };
 // The game's values as the panel shows them (range in cells; buy 0: the game's own price; -1: the unit has none)
 static const int kUnitGame[UNITS][US_COUNT] = {
 	{ 5, 0, 2, -1, -1, -1, -1, -1, -1, -1 },          // peasants
@@ -6486,11 +6489,13 @@ static const int kUnitGame[UNITS][US_COUNT] = {
 	{ 10, 35, 9, -1, -1, -1, 6, 3, 13, 0 },          // pikemen
 	{ 5, 12, 16, 200, 8, 100, 6, 10, 24, 0 },        // crossbowmen
 	{ 20, 25, 22, -1, -1, -1, 4, 18, 44, 0 },        // knights
+	{ 7, 17, 5, -1, -1, -1, -1, -1, -1, -1 },         // the militia (ours; as kMilGame)
 };
 static const DWORD kRangedRest[UNITS] = { 0, 4, 0, 0, 0, 4, 0 }; // (+8 of the ranged record, not changed; checked)
 static BOOL unit_has(int u, int s) { return kUnitGame[u][s] >= 0; }
 static DWORD unit_at(int u, int s) // where it is kept
 {
+	if (u == UNIT_SPEAR) return (DWORD)(s == US_MELEE ? (void *)g_mil.melee : s == US_RDEF ? (void *)&g_mil.rdef : (void *)&g_mil.calc);
 	switch (s) {
 	case US_MELEE: return 0x004d98f8 + 8 * kUnitMelee[u];
 	case US_RDEF: return kUnitRdefAt[u];
@@ -6654,7 +6659,7 @@ static void unit_text_of(const JenShared *j, int u, int s, char *v, int n)
 		else if (x < sell) snprintf(v, n, "%d (the sell price)", sell);   // (held there)
 		else snprintf(v, n, "%d", x);
 	}
-	else if (x == o) snprintf(v, n, "Original (%d%s)", x, s == US_RANGE ? " cells" : "");
+	else if (x == o) snprintf(v, n, u == UNIT_SPEAR ? "Default (%d%s)" : "Original (%d%s)", x, s == US_RANGE ? " cells" : "");
 	else snprintf(v, n, "%d%s", x, s == US_RANGE ? " cells" : "");
 	int l = (int)strlen(v);
 	if (!g_jeOk[s == UC_BUY ? JE_BUY : JE_UNITS] && l < n) snprintf(v + l, n - l, " (unavailable)");
@@ -6765,10 +6770,11 @@ static void jen_econ_check(void)
 	g_jeOk[JE_ARMY] = dwords_hold(kArmySites, 2, ARMY_SIZE);
 	g_jeOk[JE_ICONS] = *(const DWORD *)kIconSites[0] == ICON_1 && *(const DWORD *)kIconSites[1] == ICON_2;
 	BOOL units = TRUE;
+	g_mil = kMilGame;
 	for (int u = 0; u < UNITS; u++) {
 		for (int s = 0; s < UC_BUY; s++) if (unit_has(u, s) && !unit_holds(u, s, unit_orig(u, s))) units = FALSE;
 		if (kUnitRanged[u] >= 0 && *(const DWORD *)(0x004d97b0 + 20 * kUnitRanged[u] + 8) != kRangedRest[u]) units = FALSE;
-		if (*(const BYTE *)(kUnitRdefAt[u] - 6) != 0xC6 || *(const DWORD *)(kUnitRdefAt[u] - 4) != 0x005545f2) units = FALSE;
+		if (u != UNIT_SPEAR && (*(const BYTE *)(kUnitRdefAt[u] - 6) != 0xC6 || *(const DWORD *)(kUnitRdefAt[u] - 4) != 0x005545f2)) units = FALSE;
 	}
 	g_jeOk[JE_UNITS] = units;
 	g_jeOk[JE_BUY] = g_jeHooked[JE_BUY];
@@ -7167,6 +7173,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 static const char *menu_desc(int i, int line)
 {
 	if (menu_design(i)) return line ? "skirmish castles, from the next siege. Multiplayer: the host's" : "The map its sieges are fought on: its own or one of the";
+	if (i == M_JEN_UNIT && g_unitSel == UNIT_SPEAR) return line ? "Game rules, Units, is on Spearmen" : "Neutral counties' spearmen, when Neutral defenders in";
 	return i >= 0 && i < M_COUNT ? kMenuDesc[i][line != 0] : NULL;
 }
 static int menu_tab_count(int tab)
