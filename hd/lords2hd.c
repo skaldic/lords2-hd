@@ -6582,7 +6582,10 @@ static void unit_read_ini(void)
 // player with the rules (dplayx's rules.c) and are fixed when the game starts, so every PC works the game out with the
 // same ones. The castle designs need the game's STNFIEL2.PL8 too, so they have a rule of their own (RU_DESIGNS). The game
 // speed stays each player's own dial (the players' steps wait for each other): the host allows going past 10 or not.
-// What goes over the wire: every player has this same DLL then (the rules' id), so the layout needs no version.
+// What goes over the wire. The layout has no version of its own: it differs between releases (1.10.5 added the spearmen's
+// stats, UNITS 7 -> 8), and only its size is checked. A host's block of another size is refused (jen_host_vals), and the
+// rules' id already gives players with different DLLs the original rules: whoever changes this without changing its size
+// relies on that id alone.
 typedef struct {
 	int doorIn, doorOut;
 	short fieldOff, pillageOff, work, men, plague, uncap, resMul, pop, army, icons, speed, gar, spear, spare, garMen[5], design[5], unit[UNITS][US_COUNT];
@@ -29871,6 +29874,7 @@ static int __cdecl h_wheat_scale(int county, int grain)
 static BOOL g_fixLoadMap = TRUE;   // [Game] LoadFix
 static void (*g_buildCostMap)(void) = (void (*)(void))0x0046ff43;   // (a test's own in the tests)
 static int g_loadMapBuilt;   // loads after which the map was built (the log's)
+static void sl_forget(void);   // lords_ai.h: the computer lords' waiting starts afresh
 static int __cdecl h_save_read(const char *name)
 {
 	ev_load_in();
@@ -29878,6 +29882,7 @@ static int __cdecl h_save_read(const char *name)
 	int r = o_save_read(name);
 	if (g_mapsReading && r == 0) maps_for_save();
 	g_mapsReading = FALSE;
+	if (r == 0) sl_forget();
 	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
 		g_buildCostMap();
 		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
@@ -30359,6 +30364,7 @@ static int __cdecl h_ai_target(unsigned player, int from)
 }
 static int __cdecl h_ai_roam(int army)
 {
+	sl_season();
 	if (lords_duty(army)) return 1;
 	int was = g_lsiegeArmy, skipped = g_lsiegeSkipped;
 	g_lsiegeArmy = army; g_lsiegeSkipped = 0; g_lsiegeHold = 0;
@@ -30368,7 +30374,7 @@ static int __cdecl h_ai_roam(int army)
 	if (!r && g_lsiegeSkipped && (lsiege_on() || lords_on()) && computer_army(army) && !S3_ARMY(army, 0x199) && !S3_ARMY(army, 0x151) &&
 		S3_ARMY(army, 0x1a) == 2)
 		r = lsiege_gather(army, S3_ARMY(army, 0x10));
-	if (army > 0 && army < 0x97) g_slWait[army] = (BYTE)(!r && lords_on() && computer_army(army) && !S3_ARMY(army, 0x199) ? min(g_slWait[army] + 1, 20) : r && !S3_ARMY(army, 0x151) ? g_slWait[army] : 0);
+	sl_wait_set(army, !r && lords_on() && computer_army(army) && !S3_ARMY(army, 0x199) ? min(sl_wait(army) + 1, 20) : r && !S3_ARMY(army, 0x151) ? sl_wait(army) : 0);
 	g_lsiegeArmy = was; g_lsiegeSkipped = skipped;
 	return r;
 }

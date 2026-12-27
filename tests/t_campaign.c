@@ -628,7 +628,7 @@ static void t_la(void)
 {
 	t_s3();
 	g_lsiegeSet = 0; g_lordsOk = g_allyOk = g_lordsSet = TRUE; g_armyStr = t_la_str;
-	memset(g_slWait, 0, sizeof g_slWait); memset(g_slPass, 0, sizeof g_slPass); memset(t_laStr, 0, sizeof t_laStr);
+	SL_SEASONS = 0; sl_forget(); memset(t_laStr, 0, sizeof t_laStr);
 	o_la_pick = t_la_pick; o_la_levy = t_la_levy; o_la_nearest = t_la_near; o_la_war = t_la_war; o_la_leader = t_la_leader;
 	t_laStr[7] = 1000; t_laStr[8] = 100; t_laStr[9] = 1200;
 	ARMY_B(9, 0x0052f0b8) = 1; ARMY_B(9, 0x0052f0ca) = 2;
@@ -641,7 +641,7 @@ TEST(lords_weigh_the_defenders)
 	CHECK_EQ(sl_def(6), 160);                     // a palisade: times 1.6
 	CHECK(lords_weak(9, 4)); CHECK(!lords_weak(9, 6));
 	*(BYTE *)(0x0057bf81 + 2 * 0x160) = 1; CHECK(!lords_weak(9, 4)); *(BYTE *)(0x0057bf81 + 2 * 0x160) = 0;   // his ally's county: it comes to help
-	g_slWait[9] = 6; t_laStr[9] = 2400; CHECK(!lords_weak(9, 4));   // after six turns of waiting 60% is enough
+	sl_wait_set(9, 6); t_laStr[9] = 2400; CHECK(!lords_weak(9, 4));   // after six turns of waiting 60% is enough
 	t_laStr[9] = 2399; CHECK(lords_weak(9, 4));
 	*(int *)(0x0053f9d4 + 5 * 0x300) = 1000; CHECK_EQ(sl_def(5), 800);   // no garrison: 40% of its people, as peasants
 	ARMY_B(10, 0x0052f0b0) = 1; ARMY_B(10, 0x0052f0b8) = 1; ARMY_B(10, 0x0052f0c0) = 5; t_laStr[10] = 3000;
@@ -663,6 +663,28 @@ TEST(lords_storm_a_human_lords_castle_with_twice_its_men)
 	T_MEN(9) = 700; t_laStr[9] = 700; ARMY_B(9, 0x0052f200) = 1;      // two armies together: the lord's campaign counts both
 	t_s3_wait(11, 500, 20, 21); ARMY_B(11, 0x0052f200) = 1; t_laStr[11] = 500;
 	int men = 0; CHECK_EQ(sl_can(2, &men), 1200); CHECK_EQ(men, 1200);
+}
+static int __cdecl t_la_load(const char *name) { return name ? 0 : 1; }
+TEST(lords_waiting_belongs_to_one_army_in_one_game)
+{
+	save_read_t was = o_save_read; void (*map)(void) = g_buildCostMap; BOOL fix = g_fixLoadMap;
+	t_la();
+	o_save_read = t_la_load; g_fixLoadMap = FALSE;
+	sl_wait_set(9, 6); g_slPass[2] = 2; CHECK_EQ(sl_wait(9), 6);
+	h_save_read(NULL); CHECK_EQ(sl_wait(9), 6); CHECK_EQ(g_slPass[2], 2);   // not loaded: the same game goes on
+	h_save_read("x"); CHECK_EQ(sl_wait(9), 0); CHECK_EQ(g_slPass[2], 0);    // another game
+	sl_wait_set(9, 6);
+	ARMY_B(9, 0x0052f0b8) = 0; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f0b8) = 1;   // it is gone
+	CHECK_EQ(sl_wait(9), 6);
+	ARMY_B(9, 0x0052f1ff) ^= 1; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f1ff) ^= 1;   // the slot holds an army of another name,
+	ARMY_B(9, 0x0052f214) ^= 1; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f214) ^= 1;   // raised in another season,
+	BYTE lord = ARMY_B(9, 0x0052f0b0);
+	ARMY_B(9, 0x0052f0b0) = 3; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f0b0) = lord;  // or of another lord
+	SL_SEASONS = 5; sl_season(); SL_SEASONS = 6; g_slPass[2] = 2; sl_season();
+	CHECK_EQ(sl_wait(9), 6); CHECK_EQ(g_slPass[2], 2);                       // the next season
+	SL_SEASONS = 0; sl_season(); CHECK_EQ(sl_wait(9), 0); CHECK_EQ(g_slPass[2], 0);   // a new campaign
+	o_save_read = was; g_buildCostMap = map; g_fixLoadMap = fix;
+	g_lordsSet = g_lordsOk = g_allyOk = FALSE;
 }
 TEST(lords_neutral_militia_by_the_difficulty)
 {

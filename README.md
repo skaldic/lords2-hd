@@ -277,7 +277,7 @@ times (Legendary: twice) as strong as the besiegers; the original waits for abou
 original lords attack without counting the defenders and call up about half their men without weapons. With it on they pick
 counties they can take, join armies that are too weak alone into one (from neighbouring counties too), call up as many men as they can arm and a few more, leave a
 stronger army alone, leave guards on a border and march to a besieged castle of theirs. Alliances no longer break by
-themselves, and the others do turn on a lord who holds much of the map.
+themselves (your own with a computer lord too), and the others do turn on a lord who holds much of the map.
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.

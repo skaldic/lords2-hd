@@ -50,6 +50,11 @@ TEST(host_mods_need_the_rule_and_the_whole_block)
 	t_rulesV = 0; jen_sync(); CHECK_EQ(g_liveResMul, 1);       // a player can't run them: the original for everyone
 	t_rulesV = ~0u; t_hmLen = 0; jen_sync(); CHECK_EQ(g_liveResMul, 1);
 	t_hmLen = sizeof t_hm - 2; jen_sync(); CHECK_EQ(g_liveResMul, 1);
+	t_hm.spear = 1; g_jenSpear = 1;                            // a host of another release: its block has another size
+	t_hmLen = sizeof t_hm - 2 * US_COUNT; jen_sync();           // (1.10.4's: no stats for the neutral spearmen)
+	CHECK_EQ(g_liveResMul, 1); CHECK_EQ(g_liveSpear, 0); CHECK(unit_holds(1, US_RANGE, 15));
+	t_hmLen = sizeof t_hm; jen_sync(); CHECK_EQ(g_liveSpear, 1);
+	t_hm.spear = 0; g_jenSpear = 0;
 	t_hmLen = sizeof t_hm; g_cfgGet = NULL; jen_sync(); CHECK_EQ(g_liveResMul, 1); CHECK(!jen_host_can());
 	g_cfgGet = t_hm_get; CHECK(jen_host_can());
 	g_jeOk[JE_UNITS] = FALSE; CHECK(!jen_host_can()); g_jeOk[JE_UNITS] = TRUE;

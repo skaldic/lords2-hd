@@ -21,6 +21,9 @@ OutputBaseFilename=Lords2-HD-{#AppVer}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
+; 256 MB instead of 64: the installer stays under itch.io's 1 GB for a file (it needs about that much memory to unpack)
+LZMADictionarySize=262144
+LZMANumFastBytes=273
 PrivilegesRequired=admin
 WizardStyle=modern
 UninstallDisplayName=Lords of the Realm II HD (fan patch)

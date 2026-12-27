@@ -20,12 +20,31 @@
 #define LA_LEAST 60
 #define LA_WAITS 3        // the lord's campaign passes over every county this many times, then goes as the game would
 #define LA_RELIEF 20      // relief: at most this many squares away
-static BYTE g_slWait[0x97];        // turns an army has waited to gather
+static BYTE g_slWait[0x97];        // turns an army has waited to gather (sl_wait; the slot can be another army's by now)
+static DWORD g_slWho[0x97];        // the army that waited: its lord, name and season raised, as the captains know one
 static int lsiege_rally(int a, unsigned owner, int home, BYTE in[0x97]);
 static BYTE g_slPass[6];           // campaigns in a row in which the lord found no county weak enough
+static int g_slSeason;             // the season played last (sl_season)
 static int g_slCampaign;           // the lord whose campaign step (FUN_0049f977) runs
 static BOOL lords_on(void) { return g_lordsOk && g_lordsSet && fix_on(TRUE); }
 static BOOL ally_on(void) { return g_allyOk && g_lordsSet && fix_on(TRUE); }
+
+#define SL_SEASONS (*(int *)0x00553240)   // seasons played, 0 at a new game (FUN_00448440 counts them)
+static DWORD sl_who(int a) { return S3_ARMY(a, 0) | (DWORD)S3_ARMY(a, 0x14f) << 8 | (DWORD)*(WORD *)(0x0052f0b0 + a * 0x1a4 + 0x164) << 16; }
+static int sl_wait(int a) { return a > 0 && a < 0x97 && S3_ARMY(a, 8) == 1 && g_slWho[a] == sl_who(a) ? g_slWait[a] : 0; }
+static void sl_wait_set(int a, int turns) { if (a > 0 && a < 0x97) g_slWait[a] = (BYTE)turns, g_slWho[a] = sl_who(a); }
+// Another game: nobody has waited yet. After a load (h_save_read), and when the seasons played go back (a new campaign).
+static void sl_forget(void)
+{
+	memset(g_slWait, 0, sizeof g_slWait); memset(g_slWho, 0, sizeof g_slWho); memset(g_slPass, 0, sizeof g_slPass);
+	g_slSeason = 0;
+}
+static void sl_season(void)
+{
+	int now = SL_SEASONS;
+	if (now < g_slSeason) sl_forget();
+	g_slSeason = now;
+}
 
 static int (__cdecl *g_armyStr)(int) = (int (__cdecl *)(int))0x004ab2aa;   // FUN_004ab2aa: men by type and weight
 #define SL_LORD(p, off) (*(BYTE *)(0x0057bf00 + (p) * 0x160 + (off)))
@@ -69,7 +88,7 @@ static BOOL lords_weak(int a, int c)
 	if (!lords_on() || !computer_army(a) || c <= 0 || c > counties_n() || S3_CTY(c, 5) == (signed char)S3_ARMY(a, 0)) return FALSE;
 	if (S3_CTY(c, 5) && S3_CTY(c, 5) == SL_LORD((signed char)S3_ARMY(a, 0), 0x81)) return FALSE;   // his ally's: it goes there to help
 	if (sl_storm(c, S3_MEN(a), g_armyStr(a))) return FALSE;
-	int need = LA_NEED - LA_EASE * g_slWait[a];
+	int need = LA_NEED - LA_EASE * sl_wait(a);
 	return (long long)g_armyStr(a) * 100 < (long long)sl_def(c) * max(need, LA_LEAST);
 }
 
@@ -80,7 +99,7 @@ static void lords_call_guards(int p, int c)
 	for (int b = 1; b < 0x97; b++) {
 		if (S3_ARMY(b, 8) != 1 || (signed char)S3_ARMY(b, 0) != p || S3_ARMY(b, 0x10) != c || S3_ARMY(b, 0x1a) != 3 ||
 			!S3_ARMY(b, 0x150) || S3_ARMY(b, 0x198) || S3_ARMY(b, 0x199)) continue;
-		S3_ARMY(b, 0x1a) = 2; S3_ARMY(b, 0x151) = 0; g_slWait[b] = max(g_slWait[b], 1);
+		S3_ARMY(b, 0x1a) = 2; S3_ARMY(b, 0x151) = 0; sl_wait_set(b, max(sl_wait(b), 1));
 		logf_("enemy lords: army %d (lord %d, %d men) leaves its guard in county %d to join the others", b, p, S3_MEN(b), c);
 	}
 }
@@ -154,6 +173,7 @@ static void sl_tally(int p)   // a log line a season for each lord, while the sw
 }
 static void __cdecl h_la_campaign(int p)
 {
+	sl_season();
 	if (p > 0 && p < 6 && lords_on()) sl_tally(p);
 	g_slCampaign = p; o_la_campaign(p); g_slCampaign = 0;
 }
@@ -202,11 +222,11 @@ static BOOL lords_duty(int a)
 		S3_ARMY(a, 0x150) = 0; S3_ARMY(a, 0x16) = S3_ARMY(bb, 0x0a); S3_ARMY(a, 0x17) = S3_ARMY(bb, 0x0b);
 		return TRUE;
 	}
-	if (now <= 0 || now > n || S3_CTY(now, 5) != p || S3_GARRISON(now) || g_slWait[a] || !sl_roamers(p, a)) return FALSE;
+	if (now <= 0 || now > n || S3_CTY(now, 5) != p || S3_GARRISON(now) || sl_wait(a) || !sl_roamers(p, a)) return FALSE;
 	int to = S3_ARMY(a, 0x151);
 	if (to && to <= n && S3_CTY(to, 5) != p) return FALSE;   // it has its orders: another county
 	for (int b = 1; b < 0x97; b++)   // (others gather here: no guard, they need it)
-		if (b != a && g_slWait[b] && S3_ARMY(b, 8) == 1 && (signed char)S3_ARMY(b, 0) == p && S3_ARMY(b, 0x10) == now) return FALSE;
+		if (b != a && sl_wait(b) && S3_ARMY(b, 8) == 1 && (signed char)S3_ARMY(b, 0) == p && S3_ARMY(b, 0x10) == now) return FALSE;
 	for (int b = 1; b < 0x97; b++) if (b != a && S3_ARMY(b, 8) == 1 && (signed char)S3_ARMY(b, 0) == p && S3_ARMY(b, 0x1a) == 3) {
 		if (S3_ARMY(b, 0x10) == now || S3_ARMY(b, 0x11) == now) return FALSE;
 		guards++;
@@ -228,7 +248,7 @@ static BOOL lords_duty(int a)
 
 // The two repairs. FUN_004a16f7 (may lord p fight lord o?) added an offence against the ally each
 // time it was only asked, once for every county of his in a lord's search, so alliances broke by themselves, the
-// player's too (open-lords2's B74): it answers now without counting. FUN_004a01ea (the lord all others turn on: first,
+// player's too (open-lords2's B74): it answers now without counting, also when the ally is the player. FUN_004a01ea (the lord all others turn on: first,
 // with 40% of the map) gave up at a dead or unused lord with a lower number (B70): it looks at the living ones only.
 static int __cdecl h_la_war(unsigned p, int o)
 {
