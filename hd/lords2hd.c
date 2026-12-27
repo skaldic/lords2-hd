@@ -1842,6 +1842,11 @@ static void room_load(const char *base)
 	logf_("wider room %s: %s", base, g_room.on ? "loaded" : "bad file");
 }
 
+// The picture the game copied whole over the painting (the castle builder's window: caspics, stamp_sprite), until the
+// painting is loaded again: none of the painting shows in it, not even where the two have the same colour number.
+static RECT g_picOver;
+static BOOL pic_over(int x, int y) { return x >= g_picOver.left && x < g_picOver.right && y >= g_picOver.top && y < g_picOver.bottom; }
+
 // The frame as the room: the art where the painting is still showing, dimmed along with any fade,
 // and the doubled frame wherever the game has drawn on it.
 static void room_compose(const PALETTEENTRY *pal, int sw)
@@ -1860,6 +1865,7 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 		const BYTE *fr = g_frame8 + y * GAME_W, *sh = g_hdPic.shadow + y * GAME_W;
 		for (int x = 0; x < sw; x++) {
 			int art, g = room_col(x, y, &art);
+			BOOL drawn = g >= 0 && (fr[g] != sh[g] || pic_over(g, y));
 			for (int b = 0; b < 2; b++) {
 				const DWORD *a = g_room.px + 2 * y * lw + 2 * art + b * lw;
 				const DWORD *f = g >= 0 ? g_frame2x + 2 * y * 2 * GAME_W + 2 * g + b * 2 * GAME_W : NULL;
@@ -1868,11 +1874,11 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 				// figure its own 2x frame.
 				int kp = 0, hw = 0;
 				const DWORD *kh = NULL;
-				if (g >= 0 && fr[g] != sh[g] && g_keyCount) kp = key_px(g, y, fr[g], &kh, &hw);
+				if (drawn && g_keyCount) kp = key_px(g, y, fr[g], &kh, &hw);
 				for (int c = 0; c < 2; c++) {
 					DWORD v;
 					if (kp == 2) v = kh[b * hw + c];
-					else if (g >= 0 && fr[g] != sh[g] && kp != 1) v = f[c];
+					else if (drawn && kp != 1) v = f[c];
 					else if (k == 256) v = a[c];
 					else v = (((a[c] & 0xff00ff) * k >> 8) & 0xff00ff) | (((a[c] & 0xff00) * k >> 8) & 0xff00);
 					o[c] = v;
@@ -1884,6 +1890,7 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 
 static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 {
+	SetRectEmpty(&g_picOver);
 	if (!g_hdScreens) return;
 	// Some screens load their picture again every frame (the skirmish score screen: 60 times a
 	// second). The same picture again changes nothing: reading its HD files each time (several MB)
@@ -1972,7 +1979,7 @@ static void hd_overlay(const PALETTEENTRY *pal)
 			for (int x = 0; x < GAME_W; x++) {
 				if (fr[x] != sh[x]) continue;
 				same++;
-				if (gone || !ok[fr[x]]) continue;
+				if (gone || !ok[fr[x]] || pic_over(x, y)) continue;
 				o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
 				o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
 			}
@@ -3190,9 +3197,10 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 			if (aexists(path)) lstrcatA(file, "_190");
 		}
 	}
-	// what the new armoury (PaintedScreens) hangs on its wall: cut onto the new wall
-	if (frame < 0 && !lstrcmpA(file, base) && art_2026(path, sizeof path, "sprites", base)) lstrcatA(file, "_2026");
-	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
+	// what goes with the paintings of 2026 (PaintedScreens): the armoury's weapons, the castle builder's plans and, read
+	// one frame at a time, its window's pictures (caspics)
+	if (!lstrcmpA(file, base) && art_2026(path, sizeof path, "sprites", base)) lstrcatA(file, "_2026");
+	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", lstrcmpA(file, base) ? file : name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
 	else lstrcpynA(key, name, sizeof key);
 	int slot = -1;
@@ -4071,6 +4079,10 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		logged++;
 	}
 	BOOL gnd = !g_ownScroll && tc_ground(setName, index) && gnd_alloc();
+	// The castle builder's window pictures are copied whole (FUN_0040a01d): their black (0) covers too, else the
+	// painting's own window picture, where it is black as well, shows through.
+	BOOL solid = !_strnicmp(setName, "caspics", 7);
+	if (solid) SetRect(&g_picOver, x, y, x + w, y + h);
 	for (int r = 0; r < h; r++) {
 		int fy = y + r;
 		if (fy < 0 || fy >= GAME_H) continue;
@@ -4078,7 +4090,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		for (int c = 0; c < w; c++) {
 			BYTE v = idx[r * w + c];
 			int fx = x + g_back->org + c;
-			if (!v || fx < 0 || fx >= g_back->w || row[fx] != v) continue;
+			if ((!v && !solid) || fx < 0 || fx >= g_back->w || row[fx] != v) continue;
 			if (g_tcClipOn && (x + c < g_tcClip.left || x + c >= g_tcClip.right || fy < g_tcClip.top || fy >= g_tcClip.bottom)) continue;
 			const DWORD *h0 = hd + (2 * r) * (2 * w) + 2 * c, *h1 = h0 + 2 * w;
 			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
