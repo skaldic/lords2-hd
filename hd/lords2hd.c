@@ -4081,7 +4081,9 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 	BOOL gnd = !g_ownScroll && tc_ground(setName, index) && gnd_alloc();
 	// The castle builder's window pictures are copied whole (FUN_0040a01d): their black (0) covers too, else the
 	// painting's own window picture, where it is black as well, shows through.
-	BOOL solid = !_strnicmp(setName, "caspics", 7);
+	// So is the custom game screen's panel with the two beasts (misc_sel, 15): it hides the message line of the painting,
+	// whose edges showed through as a row of dots.
+	BOOL solid = !_strnicmp(setName, "caspics", 7) || (index == 15 && !_strnicmp(setName, "misc_sel", 8));
 	if (solid) SetRect(&g_picOver, x, y, x + w, y + h);
 	for (int r = 0; r < h; r++) {
 		int fy = y + r;
@@ -6946,7 +6948,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_WHEEL] = { "The mouse wheel zooms in on a battle", "" },
 	[M_COUNTY] = { "The mouse wheel zooms the county map out", "" },
 	[M_SEASONS] = { "The town and the battlefields follow the season,", "from the next town visit or battle" },
-	[M_NEWART] = { "The menu, merchant, armoury, castles and nobles: painted", "anew in 2026, or in the original look, from the next visit" },
+	[M_NEWART] = { "The menus, merchant, armoury, castles, nobles and scores:", "painted anew in 2026 or the original look, from the next visit" },
 	[M_TOWNART] = { "The Town Center's pictures: the newer, sharper ones or", "1.9.0's softer ones, from the next visit" },
 	[M_DARKTOWN] = { "A deeper, less washed-out Town Center, from the next", "visit" },
 	[M_ABAR] = { "Your groups as cards at the foot of the battle", "" },
@@ -13823,7 +13825,9 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1);
 static void window_shift(int screen, int sx, int sw, const cz_buf *cz)
 {
 	InterlockedExchange(&g_winShift, 0);
-	if (g_capUi) return;   // the captain's panel is drawn over the whole window, in its own place
+	// The captain's panel and the settings window are drawn over the whole window, in their own place (F10 over an open
+	// scroll moved the settings window with it and cut its left side off).
+	if (g_capUi || g_menuOpen) return;
 	BOOL linger = screen == 0 && g_winLeftT && GetTickCount() - g_winLeftT < 500;
 	if (screen == 0 && g_winLeftT && !linger) { g_winLeftT = 0; g_snapW = 0; g_winLockS = 0; }
 	if (!g_snapW || g_snapW != sw || (!window_screen(screen) && !linger)) return;
