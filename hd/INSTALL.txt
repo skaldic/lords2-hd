@@ -89,7 +89,7 @@ NEW IN 1.10.5
 - New paintings for the main menu, merchant, armoury, castle builder, nobles, custom game, skirmish and score
   screens. F10, Display, Painted screens: Late 2026 (new) or Original look
 - Smarter lords (F9, County map; on by default; single player): computer lords weigh the defenders before they
-  attack, gather weak armies, bring fewer peasants, guard their borders and relieve their castles
+  attack, join weak armies into one, bring fewer peasants, guard their borders and relieve their castles
 - Enemy tactics on Hard and Legendary: soldiers under fire react, a stuck group no longer holds up the army,
   livelier sieges on both sides
 - F11, Units: Neutral defenders on Spearmen are a militia now, between peasants and pikemen; Unit stats has a

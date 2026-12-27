@@ -506,6 +506,24 @@ TEST(lsiege_weak_armies_gather_and_merge)
 	ARMY_B(9, 0x0052f0b0) = 1;                     // the human lord's army: the game's own pick, nothing changed
 	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(t_s3Pick, 77); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 0);
 }
+TEST(lsiege_armies_gather_across_the_lords_counties)
+{
+	t_s3_gather();                                // 9 (500 men) and 11 (700) in counties 2 and 5, both his and neighbours
+	COUNTY_B(5, 0x0053f9b5) = 2; ARMY_B(11, 0x0052f0c0) = 5;
+	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 5; *(BYTE *)(0x0053fa0c + 5 * 0x300) = 2;
+	CHECK_EQ(h_ai_roam(11), 0); CHECK_EQ(ARMY_B(11, 0x0052f200), 1);   // the biggest waits
+	CHECK_EQ(h_ai_roam(9), 1);                    // the other walks to it, in the next county
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 21);
+	t_s3_wait(12, 400, 30, 31);                   // a third, which fits with 11 but not with both: the bigger one goes
+	CHECK_EQ(h_ai_roam(12), 0); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 30);
+	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20);
+	T_MEN(12) = 300;                              // all three fit
+	CHECK_EQ(h_ai_roam(12), 1); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 20);
+	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 0;        // no way over his own land: 9 waits at home, 12 joins it
+	CHECK_EQ(h_ai_roam(9), 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10);
+	CHECK_EQ(h_ai_roam(12), 1); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 10);
+	ARMY_B(12, 0x0052f0b8) = 0; *(BYTE *)(0x0053fa0c + 5 * 0x300) = 0;
+}
 TEST(lsiege_gathering_only_because_of_the_rule)
 {
 	t_s3_gather();
@@ -631,6 +649,20 @@ TEST(lords_weigh_the_defenders)
 	g_lordsSet = FALSE; CHECK(!lords_weak(9, 4)); g_lordsSet = TRUE;
 	MP_SESSION = 1; CHECK(!lords_weak(9, 4)); MP_SESSION = 0;
 	ARMY_B(9, 0x0052f0b0) = 1; CHECK(!lords_weak(9, 6));   // the player's army: never
+}
+TEST(lords_storm_a_human_lords_castle_with_twice_its_men)
+{
+	t_la();
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 1; COUNTY_B(4, 0x0053f9b5) = 1;   // the royal castle is the player's, 600 men in it
+	T_MEN(7) = 600; T_MEN(9) = 1200; t_laStr[9] = 1200;
+	CHECK(!lords_weak(9, 4));                     // twice the men, and stronger man for man
+	T_MEN(9) = 1199; CHECK(lords_weak(9, 4)); T_MEN(9) = 1200;
+	t_laStr[9] = 1199; CHECK(lords_weak(9, 4)); t_laStr[9] = 1200;
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 0; CHECK(lords_weak(9, 4));   // a computer lord's: its walls count, as the game reckons it
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 1;
+	T_MEN(9) = 700; t_laStr[9] = 700; ARMY_B(9, 0x0052f200) = 1;      // two armies together: the lord's campaign counts both
+	t_s3_wait(11, 500, 20, 21); ARMY_B(11, 0x0052f200) = 1; t_laStr[11] = 500;
+	int men = 0; CHECK_EQ(sl_can(2, &men), 1200); CHECK_EQ(men, 1200);
 }
 TEST(lords_neutral_militia_by_the_difficulty)
 {

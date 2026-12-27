@@ -62,7 +62,7 @@ game's folder, replacing the old files, and your settings stay.
 
 - **New paintings:** the main menu, merchant, armoury, castle builder, greatest nobles, custom game, skirmish and score screens
   are painted anew. Prefer the originals? F10 → Display → Painted screens → Original look.
-- **Smarter lords:** computer lords weigh the defenders before they attack, gather weak armies, bring fewer peasants, guard
+- **Smarter lords:** computer lords weigh the defenders before they attack, join weak armies into one, bring fewer peasants, guard
   their borders and relieve their castles (F9 → County map; on by default, single player).
 - **Livelier Hard and Legendary battles:** soldiers react when they are shot at, and a stuck group no longer holds up the army.
 - **Neutral spearmen are a militia now**, between peasants and pikemen, with a Spearmen entry of their own in Unit stats.
@@ -262,7 +262,7 @@ Legendary plays like Hard, and also:
 
 At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
 only with 2x or 3x the men inside it, or 1350 men (9/10 of the army limit) when that is more; too weak, its army goes for
-another county or gathers with its lord's other armies until it is strong enough. It starts at Any army (original).
+another county or gathers with its lord's other armies, from all his neighbouring counties, until it is strong enough. It starts at Any army (original).
 
 On Hard and Legendary the computer also reacts better: soldiers shot at between two of its decisions no longer stand there,
 and a group that is stuck behind rocks or water goes the long way round while the others stop waiting for it. In sieges its
@@ -271,7 +271,7 @@ times (Legendary: twice) as strong as the besiegers; the original waits for abou
 
 **Smarter lords** (`SmarterLords`, F9 → County map, on by default; single player) is the same choice for the county map. The
 original lords attack without counting the defenders and call up about half their men without weapons. With it on they pick
-counties they can take, gather armies that are too weak alone, call up as many men as they can arm and a few more, leave a
+counties they can take, join armies that are too weak alone into one (from neighbouring counties too), call up as many men as they can arm and a few more, leave a
 stronger army alone, leave guards on a border and march to a besieged castle of theirs. Alliances no longer break by
 themselves, and the others do turn on a lord who holds much of the map.
 

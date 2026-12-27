@@ -30220,11 +30220,44 @@ static void lsiege_log(int a, int c, const char *what, int to)
 }
 // The lord's too-weak armies gather (1.9.1: before, a turned-away army was left with no target and marked busy, so
 // neither its roaming step nor the lord's campaign moved it again: the lord kept raising armies that stood apart).
+// Since 1.10.5 they gather across the lord's counties (lsiege_rally): before, each waited in the county it stood in, so
+// two armies in neighbouring counties that were strong enough together never met (the user's save 000).
 // b waits in county home: one of the lord's armies on the map there, roaming, with no target, not in a castle or a siege.
 static BOOL lsiege_waits(int b, unsigned owner, int home)
 {
 	return b > 0 && b < 0x97 && S3_ARMY(b, 8) == 1 && (unsigned)(signed char)S3_ARMY(b, 0) == owner && S3_ARMY(b, 0x10) == home &&
 		S3_ARMY(b, 0x1a) == 2 && !S3_ARMY(b, 0x151) && !S3_ARMY(b, 0x198) && !S3_ARMY(b, 0x199);
+}
+// Where army a gathers: the lord's biggest waiting army in his counties joined to county home (a itself when it is the
+// biggest: it waits). The others that fit with it under the army limit, the biggest first, are marked in in[]: they walk
+// to it. 0: a doesn't fit. Every army of the lord reckons the same, so they agree without keeping any orders.
+static int lsiege_rally(int a, unsigned owner, int home, BYTE in[0x97])
+{
+	BYTE own[64] = { 0 }, seen[0x97] = { 0 };
+	int todo[64], n = 0, cn = counties_n(), best = 0, sum = 0;
+	DWORD lim = army_limit();
+	memset(in, 0, 0x97);
+	if (home <= 0 || home > cn) return 0;
+	own[home] = 1; todo[n++] = home;
+	for (int i = 0; i < n; i++)
+		for (int k = 0; k < 16; k++) {   // its neighbours (county +0x5c, ended by 0)
+			int c = S3_CTY(todo[i], 0x5c + k);
+			if (!c || c > cn) break;
+			if (!own[c] && S3_CTY(c, 5) == owner) own[c] = 1, todo[n++] = c;
+		}
+	for (;;) {
+		int m = 0;
+		for (int b = 1; b < 0x97; b++) {
+			int c = S3_ARMY(b, 0x10);
+			if (!seen[b] && (b == a || (c > 0 && c <= cn && own[c] && lsiege_waits(b, owner, c))) && (!m || S3_MEN(b) > S3_MEN(m))) m = b;
+		}
+		if (!m) break;
+		seen[m] = 1;
+		if (best && lim && (DWORD)(sum + S3_MEN(m)) > lim) continue;
+		if (!best) best = m;
+		sum += S3_MEN(m); in[m] = 1;
+	}
+	return in[a] ? best : 0;
 }
 static void lsiege_glog(int a, const char *what, int to)
 {
@@ -30235,7 +30268,7 @@ static void lsiege_glog(int a, const char *what, int to)
 	logf_("enemy sieges: army %d (lord %d, %d men) gathers men: %s %d", a, (signed char)S3_ARMY(a, 0), S3_MEN(a), what, to);
 }
 // For army a with no target in reach: walk to the biggest waiting army of its lord in the lord's county nearest it, to
-// merge with it (the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
+// merge with it, or to his biggest one in the counties joined to it (lsiege_rally; the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
 // centre; TRUE: the game should walk it there. FALSE: it waits where it stands, free for the lord's orders (+0x150,
 // as the game marks an army that has arrived), as the biggest one there or with no room to merge.
 static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
@@ -30246,11 +30279,14 @@ static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
 	if (home) {
 		lords_call_guards((int)owner, home);
 		int m = 0, best = -1;
+		BYTE in[0x97];
+		int r = lsiege_rally(a, owner, home, in);
 		if (now == home) m = a, best = S3_MEN(a);
 		for (int b = 1; b < 0x97; b++)
-			if (b != a && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
+			if (b != a && (r || !in[b]) && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
 		DWORD lim = army_limit();
 		if (m && m != a && lim && (DWORD)(S3_MEN(a) + S3_MEN(m)) > lim) m = now == home ? a : 0;   // no room: wait apart
+		if (r && r != a) m = r;   // (in another of his counties, maybe)
 		if (m && m != a) {
 			lsiege_glog(a, "joins army", m);
 			S3_ARMY(a, 0x150) = 0;

@@ -7,7 +7,8 @@
 // within 5 squares; and march on from a county they took, leaving nobody. On:
 //   - strength: a county whose defenders are stronger than the army (sl_def, LA_NEED percent) isn't attacked; the
 //     army takes another, or gathers with the lord's other armies until they are strong enough (lsiege_gather). Each
-//     turn it waits it asks LA_EASE less, down to LA_LEAST, so nobody waits for ever;
+//     turn it waits it asks LA_EASE less, down to LA_LEAST. A human lord's castle, where the siege is played, falls to
+//     less than its walls suggest: twice its garrison's men (or Enemy sieges' factor), stronger man for man, will do;
 //   - the levy: as many men as there are weapons and an eighth more, at most the game's share;
 //   - chases: a stronger army is left alone;
 //   - guards: an army that has taken a county next to a rival's stays there while the lord has another army to attack
@@ -20,6 +21,7 @@
 #define LA_WAITS 3        // the lord's campaign passes over every county this many times, then goes as the game would
 #define LA_RELIEF 20      // relief: at most this many squares away
 static BYTE g_slWait[0x97];        // turns an army has waited to gather
+static int lsiege_rally(int a, unsigned owner, int home, BYTE in[0x97]);
 static BYTE g_slPass[6];           // campaigns in a row in which the lord found no county weak enough
 static int g_slCampaign;           // the lord whose campaign step (FUN_0049f977) runs
 static BOOL lords_on(void) { return g_lordsOk && g_lordsSet && fix_on(TRUE); }
@@ -33,7 +35,7 @@ static int (__cdecl *g_armyStr)(int) = (int (__cdecl *)(int))0x004ab2aa;   // FU
 #define SL_PEASANT 2
 
 // What stands against an attack on county c by lord p's army, in the game's own strength (men by type and weight).
-static int sl_def(int c)
+static int sl_def_walls(int c, BOOL walls)
 {
 	int owner = S3_CTY(c, 5), g = S3_GARRISON(c), sum = 0;
 	for (int b = 1; b < 0x97; b++)   // the owner's armies in the county
@@ -41,7 +43,7 @@ static int sl_def(int c)
 	if (S3_CTY(c, 0x1c0) && g > 0 && g < 0x97) {   // the castle multiplies its garrison (as the game reckons a siege nobody plays)
 		static const BYTE kWall[6] = { 10, 16, 20, 25, 32, 40 };
 		int k = S3_CTY(c, 0x1c0);
-		return sum + g_armyStr(g) * kWall[k > 5 ? 5 : k] / 10;
+		return sum + g_armyStr(g) * (walls ? kWall[k > 5 ? 5 : k] : 10) / 10;
 	}
 	if (sum) return sum;
 	if (!owner) {   // a neutral county's militia: a share of its people by the difficulty, some with bows, pikes and maces (FUN_004a50ae)
@@ -53,11 +55,20 @@ static int sl_def(int c)
 	}
 	return SL_PEOPLE(c) * 40 / 100 * SL_PEASANT;   // its people called up against the attacker
 }
+static int sl_def(int c) { return sl_def_walls(c, TRUE); }
+// TRUE: men of strength str are enough to besiege a human lord's castle in county c (see the top).
+static BOOL sl_storm(int c, int men, int str)
+{
+	int o = S3_CTY(c, 5), g = S3_GARRISON(c);
+	if (o < 1 || o > 5 || !SL_LORD(o, 5) || !S3_CTY(c, 0x1c0) || g <= 0 || g >= 0x97) return FALSE;
+	return men >= lsiege_need(S3_MEN(g)) && (long long)str * 100 >= (long long)sl_def_walls(c, FALSE) * LA_NEED;
+}
 // TRUE: army a is too weak for county c (another lord's or neutral), by its strength and how long it has waited.
 static BOOL lords_weak(int a, int c)
 {
 	if (!lords_on() || !computer_army(a) || c <= 0 || c > counties_n() || S3_CTY(c, 5) == (signed char)S3_ARMY(a, 0)) return FALSE;
 	if (S3_CTY(c, 5) && S3_CTY(c, 5) == SL_LORD((signed char)S3_ARMY(a, 0), 0x81)) return FALSE;   // his ally's: it goes there to help
+	if (sl_storm(c, S3_MEN(a), g_armyStr(a))) return FALSE;
 	int need = LA_NEED - LA_EASE * g_slWait[a];
 	return (long long)g_armyStr(a) * 100 < (long long)sl_def(c) * max(need, LA_LEAST);
 }
@@ -83,14 +94,29 @@ static la_levy_fn o_la_levy;
 static la_lord_fn o_la_campaign, o_la_leader;
 static army_fn o_la_nearest;
 static player_county_fn o_la_war;
-static int sl_can(unsigned p)   // the strength the lord can send: his strongest free army, or a levy with the weapons in store
+static BOOL sl_free(int a, unsigned p)
 {
-	int best = SL_WEAPONS(p) * SL_ARMS;
+	return S3_ARMY(a, 8) == 1 && (unsigned)(signed char)S3_ARMY(a, 0) == p && !S3_ARMY(a, 0x198) && !S3_ARMY(a, 0x199) && S3_ARMY(a, 0x150);
+}
+// The strength the lord can send: his strongest free army, or a levy with the weapons in store, and the free armies in
+// counties joined to that army's that fit with it (they gather: lsiege_rally). *men: how many they are.
+static int sl_can(unsigned p, int *men)
+{
+	int best = SL_WEAPONS(p) * SL_ARMS, lead = 0;
+	*men = SL_WEAPONS(p);
 	for (int a = 1; a < 0x97; a++)
-		if (S3_ARMY(a, 8) == 1 && (unsigned)(signed char)S3_ARMY(a, 0) == p && !S3_ARMY(a, 0x198) && !S3_ARMY(a, 0x199) && S3_ARMY(a, 0x150)) {
+		if (sl_free(a, p)) {
 			int s = g_armyStr(a);
-			if (s > best) best = s;
+			if (s > best) best = s, lead = a, *men = S3_MEN(a);
 		}
+	int at = lead ? S3_ARMY(lead, 0x10) : 0;
+	if (at > 0 && at <= counties_n() && S3_CTY(at, 5) == p) {
+		BYTE in[0x97];
+		int sum = 0, n = 0;
+		lsiege_rally(lead, p, at, in);
+		for (int a = 1; a < 0x97; a++) if (in[a]) sum += g_armyStr(a), n += S3_MEN(a);
+		if (sum > best) best = sum, *men = n;
+	}
 	return best;
 }
 static int __cdecl h_la_pick(unsigned p, int from, int first, unsigned rival)
@@ -101,12 +127,12 @@ static int __cdecl h_la_pick(unsigned p, int from, int first, unsigned rival)
 		if (r || !first) g_slPass[p] = 0;
 		return r;
 	}
-	int can = sl_can(p), best = 0x80, pick = 0, n = counties_n(), strong = 0;
+	int men, can = sl_can(p, &men), best = 0x80, pick = 0, n = counties_n(), strong = 0;
 	for (int c = 1; c <= n; c++) {
 		unsigned own = S3_CTY(c, 5);
 		if (own == p || (first && SL_LORD(p, 0x48) != own) || !g_atWar(p, own) || !g_bordersOwn(p, c)) continue;
 		int def = sl_def(c);
-		if ((long long)can * 100 < (long long)def * LA_NEED) { strong++; continue; }
+		if ((long long)can * 100 < (long long)def * LA_NEED && !sl_storm(c, men, can)) { strong++; continue; }
 		int d = g_cellDist(S3_CTY(from, 0x6c), S3_CTY(from, 0x6d), S3_CTY(c, 0x6c), S3_CTY(c, 0x6d));
 		int cattle = *(int *)(0x0053fc00 + c * 0x300), grain = *(int *)(0x0053fbd4 + c * 0x300);
 		d -= cattle > 200 ? 20 : cattle > 100 ? 10 : 0;
