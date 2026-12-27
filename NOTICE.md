@@ -32,6 +32,9 @@ it. It will be taken down on request from the rights holders.
   fal.ai) and fitted back onto it. The woodcutter stays CaptainRoberts' own drawing.
 - The army captains' portraits and trait pictures (`sprites/captains.bin`, since 1.10.2) are new pictures made
   with the same AI image model, not the game's art.
+- The late 2026 paintings (files ending in `_2026`, since 1.10.5: the main menu, merchant, armoury, castle builder,
+  nobles, custom game, skirmish and score screens) are the game's own scenes painted anew with an AI image model
+  (Google's Nano Banana, on fal.ai) and fitted back onto them; the original look stays a choice in the menu.
 - The seasonal battlefield tiles (the `t32_` files ending in `_spring`, `_autumn` and `_winter`) are not
   community art: they are the game's own tiles, upscaled like the rest and recoloured by
   `tools/season_battle.py`. No AI image model was used for the recolouring.

@@ -4,8 +4,8 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.4** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.4](https://github.com/skaldic/lords2-hd/releases/download/v1.10.4/lords2hd-1.10.4.mp4) ·
+Current version: **1.10.5** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.10.5](https://github.com/skaldic/lords2-hd/releases/download/v1.10.5/lords2hd-1.10.5.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -32,7 +32,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.4-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.5-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,27 +46,29 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.4.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.5.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
 
 - The GOG or Steam version of Lords of the Realm II (they share the same game files)
-- Windows, a screen of 720p (1280x720) or larger, and about 2 GB of disk space
+- Windows, a screen of 720p (1280x720) or larger, and about 2.5 GB of disk space
 - For drawing on the graphics card: Direct3D 11 (feature level 11.0) graphics from any maker, such as
   NVIDIA GeForce GTX 400 or newer, AMD Radeon HD 5000 or newer, or Intel HD Graphics 4000 or newer.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.4
+## New in 1.10.5
 
-- **One settings window** on F10 for everything, with a line of help for each setting. Any number can be typed.
-- **Profiles:** keep your own sets of rules and battle settings under a name, switch between them, and share them as
-  files (F10 → Profiles).
-- **Maps from a link:** a `lords2hd://map/...` link brings a map from Korvus's community maps into the game.
-- **Town Center art:** the newer, sharper pictures or the softer ones of 1.9.0 (F10 → Display).
-- **New choice:** computer lords that rebuild their castles as better ones (F9 → Castles; off by default).
-- **Changed:** the mercenary fix of 1.10.3 is now a choice, off by default (F10 → General).
+- **New paintings:** the main menu, merchant, armoury, castle builder, greatest nobles, custom game, skirmish and score screens
+  are painted anew. Prefer the originals? F10 → Display → Painted screens → Original look.
+- **Smarter lords:** computer lords weigh the defenders before they attack, gather weak armies, bring fewer peasants, guard
+  their borders and relieve their castles (F9 → County map; on by default, single player).
+- **Livelier Hard and Legendary battles:** soldiers react when they are shot at, and a stuck group no longer holds up the army.
+- **Neutral spearmen are a militia now**, between peasants and pikemen, with a Spearmen entry of their own in Unit stats.
+- **Long lists scroll** with the mouse wheel and Page Up / Page Down.
+- **Smaller fixes:** saved games open straight on the wide map, cleaner castle clips, better fields at the county borders, and
+  red county arrows that no longer flicker.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -303,6 +305,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with

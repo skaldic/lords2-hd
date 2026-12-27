@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.4: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.5: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.4-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.5-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -41,6 +41,8 @@ MULTIPLAYER
   player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
   while the battle is paused goes out when it runs again. In Classic, clicks give no orders
   while it's paused, as in the original game.
+- 1.10.4 and 1.10.5 players can play together, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - 1.10.3 and 1.10.4 players can play together, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - 1.10.2 and 1.10.3 players can play together, but then everyone plays the original rules with
@@ -80,8 +82,21 @@ GAME FIXES (single player; lords2hd.ini [Game]; the battle ones are on F9's Batt
 - No army can enter or strengthen a castle under siege (the game's own rule)
 ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's own, default), Hard
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
-storms a bridge you hold together), Legendary (Hard plus picked targets, regrouping and unit counters
+storms a bridge you hold together; soldiers under fire react), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.5
+- New paintings for the main menu, merchant, armoury, castle builder, nobles, custom game, skirmish and score
+  screens. F10, Display, Painted screens: Late 2026 (new) or Original look
+- Smarter lords (F9, County map; on by default; single player): computer lords weigh the defenders before they
+  attack, gather weak armies, bring fewer peasants, guard their borders and relieve their castles
+- Enemy tactics on Hard and Legendary: soldiers under fire react, a stuck group no longer holds up the army,
+  livelier sieges on both sides
+- F11, Units: Neutral defenders on Spearmen are a militia now, between peasants and pikemen; Unit stats has a
+  Spearmen entry for them
+- The mouse wheel and Page Up / Page Down scroll the map, save and skirmish lists
+- Saved games open straight on the wide map; cleaner castle clips; better fields at the county borders; the
+  red county arrows no longer flicker on the zoomed-out map
 
 NEW IN 1.10.4
 - One settings window (F10; F9 and F11 open it too), with help for every line; any number can be typed
@@ -341,7 +356,8 @@ RunAsAdmin=0    Steam's copy restarts as your own account instead of running as 
 ABOUT THE ART
 The HD art and the videos' frames are the game's own, enlarged with an AI upscaler. Some sides of the
 widened paintings are built from the painting's own pixels, the others were painted by an AI image
-model. The seasonal Town Center (AI-made) and its new hand-drawn peasants are community art by
+model, and so were the late 2026 paintings (F10, Display, Painted screens has the original look). The
+seasonal Town Center (AI-made) and its new hand-drawn peasants are community art by
 AllYourBases and CaptainRoberts; see NOTICE.md.
 
 REQUIREMENTS

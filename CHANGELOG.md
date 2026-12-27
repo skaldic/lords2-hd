@@ -5,6 +5,9 @@ every release, with its installer and notes, is on the [releases page](https://g
 
 ## New in 1.10.5
 
+- **New paintings** (F10 → Display → Painted screens: Late 2026 (new), the default, or Original look): the main menu, the merchant,
+  the armoury, the castle builder with its pictures and plans, the greatest nobles, the custom game, skirmish and score screens.
+  They were painted with an AI image model from the game's own scenes. The original merchant is cleaned up too: its broken pot is whole.
 - **Long lists scroll faster:** the mouse wheel and Page Up / Page Down move the new game's map list, the save and load lists and
   the skirmish armies. In multiplayer only the host moves the map list, as before.
 
