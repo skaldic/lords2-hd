@@ -1192,6 +1192,16 @@ TEST(neutral_spearmen_are_a_militia)
 	*(void **)&o_mil_pikes = op; *(void **)&o_mil_strength = os; *(void **)&gp_mil_melee = om; g_milHooked = hooked; g_liveSpear = live;
 }
 
+/* The county by whose name the red arrows stand: the one before the zoomed-out draw, while that draw changes it. */
+TEST(county_arrows_keep_their_county_in_the_zoomed_out_draw)
+{
+	int was = *(int *)0x0057c93c;
+	*(int *)0x0057c93c = 3; CHECK_EQ(county_shown(), 3);
+	g_czCounty = 3; *(int *)0x0057c93c = 9; CHECK_EQ(county_shown(), 3);
+	g_czCounty = 0; CHECK_EQ(county_shown(), 9);
+	*(int *)0x0057c93c = was;
+}
+
 /* F11 Units: a neutral county's unarmed defenders as spearmen; nobody else's. */
 static int t_nd[4]; static int __cdecl t_nd_raise(int r, int c, int a, int b) { t_nd[0] = r; t_nd[1] = c; t_nd[2] = a; t_nd[3] = b; return 7; }
 TEST(neutral_defenders_as_spearmen)

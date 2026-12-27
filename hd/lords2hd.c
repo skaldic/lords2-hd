@@ -6241,6 +6241,49 @@ static int __cdecl h_mil_strength(int army)
 	if (!militia_owner((signed char)a[0])) return r;
 	return max(1, r - *(const short *)(a + 0x174) * (*(const int *)(0x004d4b98 + 16) - militia_calc()));
 }
+static BOOL patch_dword(DWORD addr, LONG from, LONG to);
+// The two battle screens ("fight or calculate", FUN_00422d22; the report, FUN_00422ff1) write one name per kind between
+// the two sides' numbers. Where one side's pikemen are the militia, their row says Spearmen; has the other side pikemen
+// too, both names, small, one over the other: each by its own side's number (side by side they are too wide).
+static BOOL g_milNames;
+static int g_milSlots[2];   // the militia's army slot on each side of the last question (0: none)
+static BOOL militia_army(int slot) { return slot > 0 && slot <= 150 && militia_owner(*(BYTE *)(0x0052f0b0 + slot * 0x1a4)); }
+// Pikemen in the row on that side: now, or (the report) when the battle began (0x568420 and 0x56843c, FUN_004224e7).
+static BOOL militia_row(int slot, int side, BOOL report)
+{
+	const BYTE *a = (const BYTE *)(0x0052f0b0 + slot * 0x1a4);
+	if (report && *(int *)((side ? 0x0056843c : 0x00568420) + 4 * 4) > 0) return TRUE;
+	return slot > 0 && slot <= 150 && (*(const short *)(a + 0x174) > 0 || (a[0x195] == 4 && a[0x196]));
+}
+static void __cdecl h_battle_kind(int many, int idx, int x, int y, void *font, int colour)
+{
+	BOOL report = *(BYTE *)0x004eac50 == 0x13;
+	int ls = *(int *)(report ? 0x00553c70 : 0x00568210), rs = *(int *)(report ? 0x00553d20 : 0x00568218);
+	// (By the report the beaten county's army is gone from its slot: what the question before it found.)
+	BOOL l = militia_army(ls), r = militia_army(rs);
+	if (!report) { g_milSlots[0] = l ? ls : 0; g_milSlots[1] = r ? rs : 0; }
+	else { l = l || (ls > 0 && ls == g_milSlots[0]); r = r || (rs > 0 && rs == g_milSlots[1]); }
+	if (idx != 0x3c || (!l && !r)) { ((void (__cdecl *)(int, int, int, int, void *, int))0x0041ac3e)(many, idx, x, y, font, colour); return; }
+	void *small = (void *)0x005c9a90;
+	void (__cdecl *text)(const char *, int, int, void *, int) = (void *)0x00402637;
+	if (!militia_row(l ? rs : ls, l, report)) { text("Spearmen", x, y, font, colour); return; }
+	const char *rn = r ? "Spearmen" : "Pikemen";
+	text(l ? "Spearmen" : "Pikemen", x, y - 5, small, colour);
+	text(rn, x + 114 - ((int (__cdecl *)(const char *, void *))0x004014f0)(rn, small), y + 6, small, colour);   // (the right icon: x + 120)
+}
+static void militia_names(void)
+{
+	static BOOL tried;
+	if (tried) return;
+	tried = g_milNames = TRUE;
+	for (int i = 0; i < 2; i++) {
+		DWORD at = i ? 0x004228aa : 0x00422607;   // each CALL's distance
+		if (!patch_dword(at, (LONG)(0x0041ac3e - (at + 4)), (LONG)((DWORD_PTR)h_battle_kind - (at + 4)))) {
+			g_milNames = FALSE;
+			logf_("neutral spearmen: called pikemen on a battle screen (unexpected code at %08lx)", (unsigned long)at);
+		}
+	}
+}
 static BOOL militia_hook(void)
 {
 	static const BYTE kPikes[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 }, kStrength[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
@@ -6746,6 +6789,7 @@ static void jen_castle_check(void)
 	g_jcOk[JC_PILLAGE] = sites_hold(kPillageSites, 2, FALSE) && sites_hold(kRaidSite, 1, FALSE);
 	g_jcOk[JC_NEUTRAL] = neutral_hook();
 	militia_hook();
+	militia_names();
 	g_flagOk = sites_hold(kFlagSite, 1, FALSE) && !memcmp((const void *)0x00490c2f, "\xC7\x05\x3C\x3F", 4); g_flagOffNow = FALSE;
 	if (!g_flagOk) logf_("not hooked: unexpected code at 00490c2f (the castle's flag)");
 	g_jcOk[JC_DOOR] = dwords_hold(kDoorInSites, 2, DOOR_IN) && dwords_hold(kDoorOutSites, 2, DOOR_OUT);
@@ -17282,6 +17326,18 @@ static int player_armies(void);
 // game coords: < and >, at the name plate's outer edges (its parchment is about x 480..637): long county
 // names ("Gloucestershire") reach almost from edge to edge, and bigger arrows further in covered their letters
 static const RECT kCycleBtn[2] = { { 483, 164, 495, 179 }, { 623, 164, 635, 179 } };
+// The selected county (0x57c93c), for the presenter's thread too. The game works it out again in every draw of the map
+// (from the cells in view): in the zoomed-out one (cz_draw), until its values are put back, it is the
+// county most in that wider view, and the arrows vanished for a picture whenever one was shown just then.
+static volatile LONG g_czCounty;   // what it was before that draw, while it runs (0: none runs)
+static int county_shown(void)
+{
+	int held = g_czCounty;
+	if (held) return held;
+	int c = *(volatile int *)0x0057c93c;
+	held = g_czCounty;   // (one began meanwhile)
+	return held ? held : c;
+}
 static BOOL cycle_btn_rect(int b, RECT *r)
 {
 	if (!g_cycleOn || g_menuOpen || g_capUi || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(int *)0x0057cb18 == 2) return FALSE;
@@ -17292,7 +17348,7 @@ static BOOL cycle_btn_rect(int b, RECT *r)
 		SetRect(r, b ? AP_X + AP_W - 24 : AP_X + 8, AP_Y + AP_H - 40, b ? AP_X + AP_W - 8 : AP_X + 24, AP_Y + AP_H - 22);
 		return TRUE;
 	}
-	int c = *(int *)0x0057c93c; // the name plate is up for the player's own county
+	int c = county_shown(); // the name plate is up for the player's own county
 	if (s != 0 || c <= 0 || c >= 32 || ((BYTE *)0x0053f9b5)[c * 0x300] != *(int *)0x0057c8cc) return FALSE;
 	*r = kCycleBtn[b];
 	return TRUE;
@@ -20517,6 +20573,7 @@ static BOOL cz_draw(void)
 	// the game's data as it is; then what the last zoomed-out draw left (still the game's own underneath)
 	BYTE *data = (BYTE *)CZ_LO;
 	memcpy(snap, data, CZ_HI - CZ_LO);
+	InterlockedExchange(&g_czCounty, *(int *)0x0057c93c);   // (county_shown)
 	for (int i = 0; i < g_czKeptN; i++) {
 		BYTE *q = data + (g_czKept[i].addr - CZ_LO);
 		if (*q == g_czKept[i].game) *q = g_czKept[i].ours;
@@ -20551,6 +20608,7 @@ static BOOL cz_draw(void)
 		}
 	}
 	g_czKeptN = kept;
+	InterlockedExchange(&g_czCounty, 0);
 	if (check && memcmp(data, snap, CZ_HI - CZ_LO)) {
 		int j = 0; while (j < CZ_HI - CZ_LO && data[j] == snap[j]) j++;
 		logf_("county zoom: the game's data not put back (0x%08lx: %02x, was %02x)", (unsigned long)(CZ_LO + j), j < CZ_HI - CZ_LO ? data[j] : 0, j < CZ_HI - CZ_LO ? snap[j] : 0);
@@ -29050,17 +29108,29 @@ static BOOL ab_report_ready(void)
 	ab_report_log();
 	return TRUE;
 }
+static BOOL ab_militia(void)   // the enemy is a neutral county whose pikemen are the militia
+{
+	for (int i = 1; i < 0x51; i++) if (g_abT.side[i] == MILITIA_OWNER && g_abT.me != MILITIA_OWNER) return militia_owner(MILITIA_OWNER);
+	return FALSE;
+}
 // The report's lines: the kinds either side had, theirs at the start and left (0 you, 1 the enemy). 0: no report.
 static int ab_report_get(int start[2][16], int left[2][16], int *secs, const char *name[16])
 {
 	int lf[2][AB_KINDS], n = 0;
-	_Static_assert(AB_KINDS <= 16, "the report's lines");
+	_Static_assert(AB_KINDS < 16, "the report's lines");
 	if (!ab_report_ready()) return 0;
 	ab_left(g_abLast, g_abT.me, lf);
 	for (int k = 0; k < AB_KINDS; k++) {
 		if (!g_abT.startSum[0][k] && !g_abT.startSum[1][k]) continue;
 		for (int a = 0; a < 2; a++) { start[a][n] = g_abT.startSum[a][k]; left[a][n] = lf[a][k]; }
 		name[n++] = kAbKind[k];
+		if (k != 4 || !g_abT.startSum[1][k] || !ab_militia()) continue;
+		if (g_abT.startSum[0][k]) {   // your pikemen and their militia: a row each
+			start[1][n - 1] = left[1][n - 1] = start[0][n] = left[0][n] = 0;
+			start[1][n] = g_abT.startSum[1][k]; left[1][n] = lf[1][k];
+			n++;
+		}
+		name[n - 1] = "Spearmen";
 	}
 	*secs = (int)(g_abMs / 1000);
 	return n;
