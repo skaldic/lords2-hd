@@ -300,7 +300,7 @@ static int t_panel(int i)
 	case M_LETTERS: return g_letters;     case M_RESOUND: return g_resounded;   case M_RENDERER: return g_gpuWantedSet;
 	case M_FPS: return g_statsOn;         case M_MINIPOP: return g_miniPop;     case M_ARROWS: return g_arrowsOn;
 	case M_WHEEL: return g_wheelZoom;     case M_AI: return g_aiLevelSet;       case M_COUNTY: return g_countyZoom;
-	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown; case M_TOWNART: return g_town190;
+	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown; case M_TOWNART: return g_town190; case M_NEWART: return g_newArt;
 	case M_ABAR: return g_abBar;          case M_AGAUGE: return g_abGauge;      case M_AREPORT: return g_abReport;
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;

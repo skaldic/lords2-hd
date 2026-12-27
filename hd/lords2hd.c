@@ -269,6 +269,7 @@ static double gpu_ms(void);     // the card's time for a recent frame
 static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing overlay (perf_draw)
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
+static BOOL g_newArt = TRUE; // [Display] PaintedScreens: the paintings redone in 2026 (<painting>_2026, art_2026); 0 = in the original look
 static BOOL g_town190; // [Display] TownCenterArt=0: the Town Center art of 1.9.0, softer (<file>_190; sprite_set_bind)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
 // The AI map art off (HDTiles=0) with the shore waves or the seasons on, at the start: of the map's tiles only the county's
@@ -385,6 +386,7 @@ static void read_settings(void)
 	if (g_abBar || g_abGauge || g_abReport) logf_("battle display: army bar %d, strength gauge %d, battle report %d", g_abBar, g_abGauge, g_abReport);
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
 	g_town190 = GetPrivateProfileIntA("Display", "TownCenterArt", 1, g_iniPath) == 0;
+	g_newArt = GetPrivateProfileIntA("Display", "PaintedScreens", 1, g_iniPath) != 0;
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
@@ -1803,11 +1805,25 @@ static AFILE *afopen_pic(const char *path)
 	return afopen(path);
 }
 
+// PaintedScreens: a painting redone in 2026 (the merchant, the armoury) is <file>_2026 beside the one in the original look,
+// in screens\, wide\ and, for what is drawn on the painting with a piece of its wall behind it, sprites\. Fills in `path`
+// with it, or with the original look's where there is no new one, the switch is off or a mod has its own HD version.
+static BOOL art_2026(char *path, int size, const char *dir, const char *base)
+{
+	char mod[MAX_PATH];
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s.bin", g_gameDir, dir, base);
+	if (!g_newArt || !g_hdScreens || mods_hd_file(path, mod, sizeof mod)) return FALSE;
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s_2026.bin", g_gameDir, dir, base);
+	if (aexists(path)) return TRUE;
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s.bin", g_gameDir, dir, base);
+	return FALSE;
+}
+
 static void room_load(const char *base)
 {
 	char path[MAX_PATH];
 	g_room.on = FALSE;
-	snprintf(path, sizeof path, "%s\\lords2hd\\wide\\%s.bin", g_gameDir, base);
+	art_2026(path, sizeof path, "wide", base);
 	AFILE *f = afopen_pic(path);
 	if (!f) return;
 	int head[5];
@@ -1897,9 +1913,9 @@ static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 		char *dot = strrchr(base, '.');
 		if (dot) *dot = 0;
 		CharLowerA(base);
-		snprintf(path, sizeof path, "%s\\lords2hd\\screens\\%s.bin", g_gameDir, base);
+		art_2026(path, sizeof path, "screens", base);
 		have = pic_cache_fetch(path);
-		snprintf(path, sizeof path, "%s\\lords2hd\\wide\\%s.bin", g_gameDir, base);
+		art_2026(path, sizeof path, "wide", base);
 		if (have) pic_cache_fetch(path);
 	}
 	g_lateN = 0; // a new screen: what waited for the old one's palette is gone
@@ -1916,7 +1932,7 @@ static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 	char *dot = strrchr(base, '.');
 	if (dot) *dot = 0;
 	CharLowerA(base);
-	snprintf(path, sizeof path, "%s\\lords2hd\\screens\\%s.bin", g_gameDir, base);
+	art_2026(path, sizeof path, "screens", base);
 	AFILE *f = afopen_pic(path);
 	if (!f) return;
 	if (!g_hdPic.px) g_hdPic.px = malloc(GAME_W * 2 * GAME_H * 2 * 4);
@@ -3174,6 +3190,8 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 			if (aexists(path)) lstrcatA(file, "_190");
 		}
 	}
+	// what the new armoury (PaintedScreens) hangs on its wall: cut onto the new wall
+	if (frame < 0 && !lstrcmpA(file, base) && art_2026(path, sizeof path, "sprites", base)) lstrcatA(file, "_2026");
 	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
 	else lstrcpynA(key, name, sizeof key);
@@ -3506,6 +3524,9 @@ static BOOL tc_ground(const char *key, int index)
 	b[n] = 0;
 	if (!strcmp(b, "vill")) return index == 0;
 	if (!strcmp(b, "villani2")) return index == 40 || index == 41 || index == 43;
+	// The armoury's weapons, armour and troops (arm_it_<colour>): a soldier fetching his weapon walks past them, and
+	// the game puts them back behind him from its saved screen.
+	if (!strcmp(b, "arm") && !_strnicmp(key, "arm_it_", 7)) return TRUE;
 	return FALSE;
 }
 
@@ -6822,7 +6843,7 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_DARKTOWN, M_TOWNART, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
+	M_COUNTY, M_SEASONS, M_DARKTOWN, M_TOWNART, M_NEWART, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
 	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, M_MERCS, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
@@ -6866,8 +6887,8 @@ static const char *menu_title(void) { return "Lords II HD  " L2HD_VERSION; }   /
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "General", "System", "Battles", "Battle screen",
 	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map", "Coats of arms", "Profiles" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
-	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_SEASONS, M_DARKTOWN, M_TOWNART, -1 },
-	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
+	{ M_SCREENS, M_NEWART, M_TILES, M_TEXT, M_WIDE, M_SEASONS, M_DARKTOWN, M_TOWNART, -1 },
+	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, M_WAVES, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_MERCS, -1 },
 	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
@@ -6913,6 +6934,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_WHEEL] = { "The mouse wheel zooms in on a battle", "" },
 	[M_COUNTY] = { "The mouse wheel zooms the county map out", "" },
 	[M_SEASONS] = { "The town and the battlefields follow the season,", "from the next town visit or battle" },
+	[M_NEWART] = { "The merchant and the armoury: painted anew in 2026, or", "in the original look, from the next visit" },
 	[M_TOWNART] = { "The Town Center's pictures: the newer, sharper ones or", "1.9.0's softer ones, from the next visit" },
 	[M_DARKTOWN] = { "A deeper, less washed-out Town Center, from the next", "visit" },
 	[M_ABAR] = { "Your groups as cards at the foot of the battle", "" },
@@ -7161,6 +7183,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
 	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
 	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
+	case M_NEWART: snprintf(v, n, "%s%s", g_newArt ? "New (2026)" : "Original look", g_newArt && !g_hdScreens ? " (needs AI art)" : ""); break;
 	case M_TOWNART: snprintf(v, n, "%s", g_town190 ? "Softer (1.9.0)" : "Sharper (new)"); break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
@@ -7250,7 +7273,7 @@ static const char *const kSystemNoWrite[] = {   // and after it, when Off can't 
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center", "Town Center art",
+	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center", "Town Center art", "Painted screens",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
@@ -7352,6 +7375,7 @@ static void menu_change(int i)
 	case M_CO_HOVER: g_coHover = !g_coHover; ini_set("Display", "CountyHover", g_coHover); break;
 	case M_CO_KEYS: g_coKeys = !g_coKeys; ini_set("Display", "CountyLedger", g_coKeys); break;
 	case M_SEASONS: g_seasons = !g_seasons; ini_set("Display", "Seasons", g_seasons); seasons_rebind(); break; // the Town Center from its next visit (season_name), its peasants at once
+	case M_NEWART: g_newArt = !g_newArt; ini_set("Display", "PaintedScreens", g_newArt); break; // from the next visit: the screen loads its files then
 	case M_TOWNART: g_town190 = !g_town190; ini_set("Display", "TownCenterArt", !g_town190); seasons_rebind(); break; // likewise
 	case M_DARKTOWN: g_darkTown = !g_darkTown; ini_set("Display", "DarkTownCenter", g_darkTown); seasons_rebind(); break; // likewise
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: {

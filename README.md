@@ -516,9 +516,9 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Tab | Setting | Choices | Default | In `lords2hd.ini` |
 |---|---|---|---|---|
 | Display | AI art: paintings | On, Off | On | `HDScreens` |
+| Display | Painted screens | New (2026), Original look | New | `PaintedScreens` |
 | Display | AI art: map, units | On, Off | On | `HDTiles` |
 | Display | Sharp lettering | On, Off | On | `SharpText` |
-| Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
 | (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
 | (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
@@ -529,6 +529,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
 | Performance | Frame limit | 120 a second, Off (as the original) | 120 a second | `FrameLimit` |
 | Performance | FPS counter | Off, Simple, Detailed | Off | `FpsCounter` |
+| Performance | Shore waves | On, Off | On | `ShoreWaves` |
 | General | Tutorial scrolls | Off, Once, Every time | Once | `TutorialOnce` |
 | General | WASD scrolling | On, Off | On | `WASD` |
 | General | Arrow key scrolling | On, Off | On | `ArrowKeys` |
