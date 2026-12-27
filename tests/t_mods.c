@@ -125,6 +125,33 @@ TEST(mods_hash_goes_by_the_winning_files_not_the_mods_names)
 	t_mods_off();
 }
 
+static BOOL t_art_is(const char *want)
+{
+	char p[MAX_PATH], w[MAX_PATH];
+	BOOL late = art_2026(p, sizeof p, "screens", "title");
+	snprintf(w, sizeof w, "%s\\lords2hd\\screens\\%s.bin", g_gameDir, want);
+	return !lstrcmpiA(p, w) && late == (strstr(want, "_2026") != NULL);
+}
+TEST(painted_screens_fall_back_to_the_original_look)
+{
+	BOOL wasScreens = g_hdScreens, wasNew = g_newArt;
+	t_mods_off();
+	g_hdScreens = g_newArt = TRUE;
+	t_mods_file("lords2hd\\screens\\title.bin", "pak title");
+	CHECK(t_art_is("title"));                       // no new painting of it
+	t_mods_file("lords2hd\\screens\\title_2026.bin", "pak new title");
+	CHECK(t_art_is("title_2026"));
+	g_newArt = FALSE; CHECK(t_art_is("title")); g_newArt = TRUE;         // the switch on Original look
+	g_hdScreens = FALSE; CHECK(t_art_is("title")); g_hdScreens = TRUE;   // AI art off
+	t_mods_ini("Pics=1\n");
+	t_mods_file("mods\\Pics\\Title.pl8", "1x title");
+	mods_init(g_iniPath);
+	CHECK(t_art_is("title"));                       // a mod's own picture: not our painting over it
+	t_mods_off();
+	DeleteFileA("lords2hd\\screens\\title_2026.bin");
+	g_hdScreens = wasScreens; g_newArt = wasNew;
+}
+
 TEST(mods_a_mods_picture_hides_the_hd_art_made_from_the_original)
 {
 	t_mods_off();

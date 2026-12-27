@@ -233,7 +233,7 @@ static BOOL lords_duty(int a)
 	}
 	if (guards >= max(1, mine / 3)) return FALSE;
 	BOOL border = FALSE;
-	for (int k = 0; k < 16 && !border; k++) {   // its neighbours (county +0x10c, ended by 0): a rival's?
+	for (int k = 0; k < 16 && !border; k++) {   // its neighbours (county +0x5c, ended by 0): a rival's?
 		int o = *(BYTE *)(0x0053fa0c + now * 0x300 + k);
 		if (!o || o > n) break;
 		border = S3_CTY(o, 5) && S3_CTY(o, 5) != p && g_atWar(p, S3_CTY(o, 5));

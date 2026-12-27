@@ -14,6 +14,10 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Smarter lords** (F9 → County map, on by default; Off is the original; single player): computer lords weigh the defenders before they attack, gather
   armies that are too weak alone (also with **Enemy sieges need**, and now from all their neighbouring counties), call up fewer unarmed peasants, guard their borders and march to a besieged castle of theirs.
   Alliances no longer break by themselves, your own with a computer lord too, and the others do turn on a lord who holds much of the map.
+  It changes how campaigns you already play go on from here: an army that has waited to gather attacks at worse and worse odds, after six
+  turns with as little as 60% of the defenders' strength; your castle is besieged by an army with twice its garrison's men (or as many as
+  **Enemy sieges need** asks for; near the army limit fewer do) that is a fifth stronger than its defenders, without counting its walls;
+  and roaming armies no longer chase a stronger one.
 - **Enemy tactics on Hard and Legendary:** soldiers under fire react, and a group stuck behind rocks or water no longer keeps the whole
   army waiting. In sieges the attackers set to work when they are shot at, and a strong garrison comes out sooner.
 - **Neutral spearmen are a militia now** (F11 → Units → Neutral defenders): they fought as full pikemen, which made neutral counties

@@ -1762,3 +1762,23 @@ TEST(high_ground_side_takes_open_ground_not_the_wood_beside_it)
 	g_highGround = FALSE; g_hgValid = FALSE; g_aiLevel = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet); t_clear_flags();
 	for (int i = 1; i <= 8; i++) memset(FIG(i), 0, 0x1b0);
 }
+// The way a stuck group is sent (Hard and Legendary): along the walk round a wall, not through it.
+TEST(ai_way_step_goes_round_a_wall)
+{
+	t_clear_flags();
+	t_unit(1, 2, 30, 30, 1);
+	int x = 30, y = 30;
+	CHECK(ai_way_step(2, &x, &y, 38, 30)); CHECK_EQ(x, 32); CHECK_EQ(cheb(x, y, 38, 30), AI_CHARGE_DIST);   // open ground: no detour, until the charge
+	t_flags(40, 1, 40, 60, FL_BLOCKED);          // a wall with its only way round at y 61
+	x = 30; y = 30;
+	CHECK(ai_way_step(2, &x, &y, 50, 30)); CHECK_EQ(y, 30 + AI_WAY_STEP); CHECK(x < 40);
+	for (int n = 0; n < 10 && (x != 50 || y > 36); n++) {
+		CHECK(ai_way_step(2, &x, &y, 50, 30));
+		CHECK(ai_open(x, y));
+	}
+	CHECK(x > 40); CHECK(cheb(x, y, 50, 30) <= AI_CHARGE_DIST);   // step by step it comes to the other side
+	t_flags(40, 61, 40, 78, FL_BLOCKED);         // the whole map shut in two: no way, and the place given stays
+	x = 30; y = 30;
+	CHECK(!ai_way_step(2, &x, &y, 50, 30)); CHECK_EQ(x, 30); CHECK_EQ(y, 30);
+	t_clear_flags(); memset(FIG(1), 0, 0x1b0);
+}
