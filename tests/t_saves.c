@@ -53,7 +53,6 @@ TEST(load_fix_builds_the_move_map_after_a_load)
 TEST(load_fix_has_its_own_rule_bit)
 {
 	CHECK(RU_LOADMAP < RU_COUNT);
-	CHECK(RU_LOADMAP < RU_BC_MODERN);               // clear of the battle controls' bits
 	CHECK(!strcmp(kRuleName[RU_LOADMAP], "load fix"));
 }
 

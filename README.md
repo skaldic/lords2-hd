@@ -110,9 +110,7 @@ Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 - Blocked units find their way with a new search (A*); groups march at the pace of their slowest unit
   and gather again after a bridge, gate or gap; a catapult stops near a firing spot that's taken
 - In sieges, the computer's men fill the moat until its ram and siege towers have a way over, and those wait for it
-- Optional Modern controls (select whole groups, right-click to order, attack-move, control groups),
-  in multiplayer too
-- An army bar with a card for each of your groups, a strength gauge, a report of the losses after the
+- An army bar with a card for each of your groups, as text or as [portraits with order buttons](#unit-cards), a strength gauge, a report of the losses after the
   battle, and keys for the battle's speed
 - Each of these on its own switch in the battle settings (F9)
 - Troops outlined on the battle minimap, if you like (F9 → Battles)
@@ -141,45 +139,22 @@ Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
   120
 - Every feature can be switched off, in the F10 window or in `lords2hd.ini`
 
-## Modern battle controls
+## Unit cards
 
-They're off by default. Turn them on with F9 → Battle screen → Battle controls → Modern, and they start
-with the next battle. The Controls page there shows this list in the game.
+Turn them on with F9 → Battle screen → Army bar → Portraits. Each of your units, siege engines too, gets a card at the
+bottom of the battlefield: its soldier, its number in Roman numerals (the 1-9 key that selects it), its men and a health bar.
 
-<details>
-<summary><b>Every button and key</b></summary>
-
-| Press | What it does |
+| Click | What it does |
 |---|---|
-| **Selecting groups** | |
-| Left-click a man | Selects his group |
-| Double-click a man | Selects every group of his kind in view |
-| Drag a box | Selects every group it touches |
-| Shift + click or drag | Adds or removes groups |
-| F2 | Selects the whole army |
-| Esc, or left-click the ground | Deselects |
-| **Orders** | |
-| Right-click the ground | Moves there |
-| Right-click an enemy | Attacks it |
-| Drag with the right button | Lines the groups up along the drag |
-| Shift + right-click | Adds a waypoint |
-| A, then left-click | Moves there and attacks anything on the way (attack-move) |
-| S | Stops |
-| **Stances and formations** | |
-| H | Holds position, without chasing |
-| F | Hold fire, on or off |
-| K | Skirmish, on or off: archers keep their distance |
-| L | Forms a line |
-| C or V | Forms a column |
-| **Control groups and scrolling** | |
-| Ctrl + 1-9 | Stores the selected groups on that key |
-| Shift + 1-9 | Adds them to that key |
-| 1-9 | Selects that key's groups; pressed twice, also moves the view there |
-| Arrow keys | Scroll the battlefield (W, A, S and D don't scroll in Modern battles) |
+| A card | Selects the unit |
+| Shift or Ctrl + click | Adds it to the selection (as in the original game, selected units become one) |
+| Double-click | Also moves the view there |
+| **Hold** | The unit stays put and fights only enemies right beside it |
+| **Mop up** | Only the selected units hunt the enemy down |
+| **Line / column** | Changes their formation |
+| **Split** | Units made one become separate again; a single unit splits into two halves |
 
-A left click on the battle minimap moves the view there.
-
-</details>
+The four orders show above the cards while a unit is selected.
 
 ## Game fixes
 
@@ -304,11 +279,6 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
   version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
-- **Battle controls:** each player plays their own, Classic or Modern, unless the host sets
-  `HostBattleControls=Classic` or `Modern` in `lords2hd.ini` `[Game]`: then everyone plays that one.
-  If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
-  order given while the battle is paused goes out when it runs again. In Classic, clicks
-  give no orders while it's paused, as in the original game.
 - **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
@@ -501,7 +471,6 @@ named at the top (Tab goes to the next one). **F9** goes straight to Battles and
   red * is waiting for a restart.
 - Right-click, Esc or a click outside closes the window. **Ctrl+F10** switches the FPS counter: off, frames a
   second, or detailed timings.
-- With the Modern battle controls on, Battles has a Controls page listing their mouse buttons and keys.
 
 The menu bar at the top of the county map and battles has it too: File, Options, Help, **Mods**, **HD**. HD opens
 the window at any of its sections, and Mods (while Jen With a B's Mods is on) at any page of the rules. On the county
@@ -567,8 +536,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Battles | Mop-Up fix | On, Off | On | `MopUpFix` |
 | Battles | Battle zoom-out * | On, Off | On | `BattleZoom` |
 | Battles | Wheel zoom | Up to 2x (normal size), Up to 4x, Off | Up to 2x | `WheelZoom` |
-| Battle screen | Battle controls | Classic, Modern | Classic | `BattleControls` |
-| Battle screen | Army bar | On, Off | On | `ArmyBar` |
+| Battle screen | Army bar | Off, Text, Portraits | Text | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | (ini only) | Result scroll stays after its video (seconds, a click closes it) | 0 (the game's own: it goes with the video) to 60 | 6 | `BattleResultHold` |

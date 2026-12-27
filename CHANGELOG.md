@@ -3,6 +3,16 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## Next version (not released yet)
+
+- **Unit cards in battles** (F9 → Battle screen → Army bar → Portraits): each of your units, siege engines too, has a card at the
+  bottom of the battlefield: its soldier, its number, its men and a health bar. The number, in Roman numerals, is the 1-9 key
+  that selects it. Click selects, Shift or Ctrl + click adds, a double-click moves the view there.
+- **Four orders above the cards** for the selected units: Hold, Mop up (only those units), line or column, and
+  Split: units you made one by selecting them together become separate again, and a single unit splits into two halves.
+- **The Modern battle controls are gone**, with their right-click orders, waypoints, attack-move and the Controls page. Battles
+  play with the game's own controls; the settings `BattleControls` and `HostBattleControls` do nothing now.
+
 ## New in 1.10.5
 
 - **New paintings** (F10 → Display → Painted screens: Late 2026 (new), the default, or Original look): the main menu, the merchant,

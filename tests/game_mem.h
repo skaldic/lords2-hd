@@ -82,8 +82,7 @@ static void t_battle_reset(void)
 	memset(g_grCong, 0, sizeof g_grCong); memset(g_grCorr, 0, sizeof g_grCorr);
 	g_fixWheat = g_fixCastleCap = g_fixSiegeGarrison = g_fixRation = TRUE;
 	g_aiBuilding = 0; g_inUpgrade = 0;
-	g_bcSet = g_bcOk = g_bcModern = g_bcInBattle = FALSE;   // battle controls: Classic
-	g_bcClickT = 0; g_bcViewW = g_bcViewH = 0; g_bcFigN = g_bcOrdN = g_bcMkN = 0;
+	g_bcInBattle = FALSE; tc_new_battle();
 	t_calls = 0; t_stub_ret = 0;
 	o_chase = t_stub_void; o_idle = t_stub_void; o_melee = t_stub_void; o_target = t_stub_int;
 	o_swapq = t_stub_int; o_mover = t_stub_int1; o_wait = t_stub_void; o_stand = NULL;

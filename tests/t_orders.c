@@ -45,8 +45,8 @@ TEST(orders_never_reach_the_game_as_a_formation)
 		CHECK(t_ordFacing < ORD_FIRST);          // the game got 0 (an order to a cell) or nothing
 		memset(&g_ord[3], 0, sizeof g_ord[3]);
 	}
-	t_ordCalls = 0;                             // unknown orders (0x80 up, an argument where there is none) do nothing
-	h_order(3, 30, 30, 0, 0, 0x80); h_order(3, 30, 30, 0, 0, 0x11); h_order(3, 30, 30, 0, 0, 0x62);
+	t_ordCalls = 0;                             // unknown orders (0xa0 up, an argument where there is none) do nothing
+	h_order(3, 30, 30, 0, 0, 0xa0); h_order(3, 30, 30, 0, 0, 0x11); h_order(3, 30, 30, 0, 0, 0x62);
 	CHECK_EQ(t_ordCalls, 0); CHECK(!ord_has(&g_ord[3]));
 	h_order(7, 30, 30, 0, 0, ORD_HOLD);         // no such group
 	CHECK_EQ(t_ordCalls, 0); CHECK(!g_ordAny);
