@@ -238,7 +238,7 @@ static void t_fix_sites(void)
 	*(BYTE *)(RES_CAP_AT - 3) = 0xC7; *(DWORD *)RES_CAP_AT = RES_CAP;
 	*(DWORD *)kArmySites[1] = ARMY_SIZE;   // (the first: the cmp above)
 	*(DWORD *)kIconSites[0] = ICON_1; *(DWORD *)kIconSites[1] = ICON_2;
-	for (int u = 0; u < UNITS; u++) {
+	for (int u = 0; u < UNIT_SPEAR; u++) {
 		memcpy((void *)unit_at(u, US_MELEE), kMeleeGame[u], 8);
 		BYTE *r = (BYTE *)kUnitRdefAt[u];
 		r[-6] = 0xC6; r[-5] = 0x80; *(DWORD *)(r - 4) = 0x005545f2; *r = (BYTE)kUnitGame[u][US_RDEF];
@@ -300,7 +300,7 @@ static int t_panel(int i)
 	case M_LETTERS: return g_letters;     case M_RESOUND: return g_resounded;   case M_RENDERER: return g_gpuWantedSet;
 	case M_FPS: return g_statsOn;         case M_MINIPOP: return g_miniPop;     case M_ARROWS: return g_arrowsOn;
 	case M_WHEEL: return g_wheelZoom;     case M_AI: return g_aiLevelSet;       case M_COUNTY: return g_countyZoom;
-	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown; case M_TOWNART: return g_town190;
+	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown; case M_TOWNART: return g_town190; case M_NEWART: return g_newArt;
 	case M_ABAR: return g_abBar;          case M_AGAUGE: return g_abGauge;      case M_AREPORT: return g_abReport;
 	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;
@@ -319,7 +319,7 @@ static int t_panel(int i)
 	case M_JEN_NEUTRAL: return g_jenSpear;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
-	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins; case M_CASTLEUP: return g_castleUp; case M_MERCS: return g_fixMercs;
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins; case M_CASTLEUP: return g_castleUp; case M_LORDS: return g_lordsSet; case M_MERCS: return g_fixMercs;
 	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}
@@ -904,6 +904,15 @@ TEST(jen_econ_mods_go_in_and_out)
 	menu_change(M_JEN_STAT + US_RDEF);          // 25 -> 26
 	CHECK_EQ(*(BYTE *)0x00482b56, 26);
 	menu_value(M_JEN_STAT + US_RANGE, v, sizeof v, &rs); CHECK(!strcmp(v, "-"));   // no ranged stats
+	g_unitSel = UNIT_SPEAR;                     // the neutral counties' spearmen: ours, not in the game's tables
+	menu_value(M_JEN_STAT + US_MELEE, v, sizeof v, &rs); CHECK(!strcmp(v, "Default (7)"));
+	CHECK(strstr(menu_desc(M_JEN_UNIT, 0), "Neutral") != NULL);
+	WORD pike = *(WORD *)unit_at(4, US_MELEE);
+	CHECK(menu_num_set(M_JEN_STAT + US_MELEE, 14)); CHECK_EQ(g_mil.melee[0], 14); CHECK_EQ(g_mil.melee[1], 12); CHECK_EQ(g_mil.melee[3], 6);
+	menu_change(M_JEN_STAT + US_RDEF); CHECK_EQ(g_mil.rdef, 18); CHECK(menu_num_set(M_JEN_STAT + US_AUTO, 9)); CHECK_EQ(militia_calc(), 9);
+	CHECK_EQ(*(WORD *)unit_at(4, US_MELEE), pike); CHECK_EQ((int)GetPrivateProfileIntA("Units", "SpearmanMeleeStrength", -1, g_iniPath), 14);
+	menu_value(M_JEN_COST + UC_SELL - UNIT_STATS, v, sizeof v, &rs); CHECK(!strcmp(v, "-"));          // no price
+	*(int *)0x00553030 = 1; jen_sync(); CHECK_EQ(g_mil.melee[0], 7); *(int *)0x00553030 = 0; jen_sync(); CHECK_EQ(g_mil.melee[0], 14);   // (multiplayer: the host's)
 	g_unitSel = 0;
 	menu_change(M_JEN_COST + UC_SELL - UNIT_STATS); CHECK_EQ(g_unitSet[0][UC_SELL], -1);   // peasants: no price
 	g_unitSel = 1;
@@ -1160,6 +1169,46 @@ TEST(flag_victory_goes_off_and_on)
 	menu_change(M_FLAG); CHECK_EQ(*(DWORD *)0x00490c35, 1);
 	menu_value(M_FLAG, v, sizeof v, &rs); CHECK(strstr(v, "unavailable") != NULL);
 	t_shipped_settings(); jen_sync();
+}
+
+/* ... and they fight between peasants and pikemen; everybody else's pikemen as they were. */
+static int t_mil_did, t_mil_orig, t_mil_rest; static void __cdecl t_mil_pikes(void) { t_mil_orig++; } static void __cdecl t_mil_melee(int i) { (void)i; }
+static void __cdecl t_mil_doing(void) { t_mil_did++; t_mil_rest = *(BYTE *)MIL_FIG(0x18b); }
+static int __cdecl t_mil_str(int a) { (void)a; return 1000 * 9 + 20; }
+TEST(neutral_spearmen_are_a_militia)
+{
+	void *op = (void *)o_mil_pikes, *os = (void *)o_mil_strength, *om = (void *)gp_mil_melee; BOOL hooked = g_milHooked; int live = g_liveSpear;
+	DWORD table = *(DWORD *)0x004d9174; BYTE rp = *(BYTE *)0x00482640, rk = *(BYTE *)0x004829a4; int cur = *(int *)0x0053e8f8;
+	WORD mp[4], mk[4]; memcpy(mp, (void *)0x004d98f8, 8); memcpy(mk, (void *)0x004d9918, 8);
+	int w0 = *(int *)0x004d4b98, w4 = *(int *)0x004d4ba8;
+	o_mil_pikes = t_mil_pikes; o_mil_strength = t_mil_str; gp_mil_melee = t_mil_melee; g_milHooked = TRUE; g_liveSpear = 1;
+	*(DWORD *)0x004d9174 = (DWORD)t_mil_doing; *(BYTE *)0x00482640 = 0; *(BYTE *)0x004829a4 = 35;
+	memcpy((void *)0x004d98f8, (WORD[4]){ 5, 4, 3, 2 }, 8); memcpy((void *)0x004d9918, (WORD[4]){ 10, 8, 6, 5 }, 8);
+	*(int *)0x004d4b98 = 2; *(int *)0x004d4ba8 = 9;
+	*(int *)0x0053e8f8 = 3; memset((void *)MIL_FIG(0), 0, 0x1b0);
+	*(BYTE *)MIL_FIG(0x2c) = MILITIA_OWNER; *(BYTE *)MIL_FIG(0x31) = 1;
+	static const int kWant[4] = { 7, 6, 4, 3 };
+	for (int k = 0; k < 4; k++) { *(BYTE *)MIL_FIG(0x197) = (BYTE)k; h_mil_pikes(); CHECK_EQ(*(short *)MIL_FIG(0x19c), kWant[k]); }
+	CHECK_EQ(t_mil_did, 4); CHECK_EQ(t_mil_orig, 0); CHECK_EQ(t_mil_rest, MILITIA_REST); CHECK_EQ(*(BYTE *)MIL_FIG(0x172), 17);
+	*(BYTE *)MIL_FIG(0x2c) = 2; h_mil_pikes(); CHECK_EQ(t_mil_orig, 1);                                  // a lord's pikemen: the game's
+	*(BYTE *)MIL_FIG(0x2c) = MILITIA_OWNER; g_liveSpear = 0; h_mil_pikes(); CHECK_EQ(t_mil_orig, 2); g_liveSpear = 1;   // the switch off
+	BYTE *a = (BYTE *)(0x0052f0b0 + 7 * 0x1a4); BYTE was0 = a[0]; short was = *(short *)(a + 0x174);
+	a[0] = MILITIA_OWNER; *(short *)(a + 0x174) = 1000; CHECK_EQ(h_mil_strength(7), 5020);                // 5 a man, not 9
+	a[0] = 1; CHECK_EQ(h_mil_strength(7), 9020);
+	a[0] = was0; *(short *)(a + 0x174) = was; memset((void *)MIL_FIG(0), 0, 0x1b0);
+	*(int *)0x0053e8f8 = cur; *(DWORD *)0x004d9174 = table; *(BYTE *)0x00482640 = rp; *(BYTE *)0x004829a4 = rk;
+	memcpy((void *)0x004d98f8, mp, 8); memcpy((void *)0x004d9918, mk, 8); *(int *)0x004d4b98 = w0; *(int *)0x004d4ba8 = w4;
+	*(void **)&o_mil_pikes = op; *(void **)&o_mil_strength = os; *(void **)&gp_mil_melee = om; g_milHooked = hooked; g_liveSpear = live;
+}
+
+/* The county by whose name the red arrows stand: the one before the zoomed-out draw, while that draw changes it. */
+TEST(county_arrows_keep_their_county_in_the_zoomed_out_draw)
+{
+	int was = *(int *)0x0057c93c;
+	*(int *)0x0057c93c = 3; CHECK_EQ(county_shown(), 3);
+	g_czCounty = 3; *(int *)0x0057c93c = 9; CHECK_EQ(county_shown(), 3);
+	g_czCounty = 0; CHECK_EQ(county_shown(), 9);
+	*(int *)0x0057c93c = was;
 }
 
 /* F11 Units: a neutral county's unarmed defenders as spearmen; nobody else's. */

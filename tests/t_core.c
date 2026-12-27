@@ -883,6 +883,26 @@ TEST(town_center_art_of_1_9_0)
 	g_hdTiles = wasTiles; g_seasons = wasSeasons; g_darkTown = wasDark; g_town190 = was190;
 }
 
+// PaintedScreens: the armoury's pieces follow the painting they hang on, and are "ground" the soldier walks past.
+TEST(painted_screens_pieces)
+{
+	static BYTE a;
+	BOOL wasTiles = g_hdTiles, wasScreens = g_hdScreens, wasNew = g_newArt;
+	g_hdTiles = TRUE; g_hdScreens = TRUE; g_newArt = TRUE;
+	t_town_file("arm_it_r", 21); t_town_file("arm_it_r_2026", 22); t_town_file("castle2", 23);
+	CHECK_EQ(t_town_bind("arm_it_r.pl8", &a), 22);
+	CHECK_EQ(t_town_bind("castle2.pl8", &a), 23);     // no new one
+	g_newArt = FALSE;
+	CHECK_EQ(t_town_bind("arm_it_r.pl8", &a), 21);
+	g_newArt = TRUE; g_hdScreens = FALSE;             // the game's own painting: the pieces with its wall
+	CHECK_EQ(t_town_bind("arm_it_r.pl8", &a), 21);
+	CHECK(tc_ground("arm_it_r_2026", 4)); CHECK(tc_ground("arm_it_b.pl8", 0));
+	CHECK(!tc_ground("arm_bow.pl8", 0)); CHECK(!tc_ground("armtorch.pl8", 0));
+	for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].data) sprite_set_free(i);
+	DeleteFileA("lords2hd\\sprites\\arm_it_r.bin"); DeleteFileA("lords2hd\\sprites\\arm_it_r_2026.bin"); DeleteFileA("lords2hd\\sprites\\castle2.bin");
+	g_hdTiles = wasTiles; g_hdScreens = wasScreens; g_newArt = wasNew;
+}
+
 TEST(town_center_darker_look_files)
 {
 	static BYTE a, b, c;                        // three of the game's buffers: the picture, misc_cty, another file

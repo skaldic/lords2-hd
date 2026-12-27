@@ -269,6 +269,7 @@ static double gpu_ms(void);     // the card's time for a recent frame
 static volatile LONG g_statsOn; // [Debug] Stats / Ctrl+F10: the frame-timing overlay (perf_draw)
 static BOOL g_darkTown = TRUE; // [Display] DarkTownCenter: the seasonal Town Center art's darker version (<seasonal file>_dark; sprite_set_bind)
 static BOOL g_miniPop; // [Display] MinimapPop: battle minimap troops outlined (minimap_dots_paint)
+static BOOL g_newArt = TRUE; // [Display] PaintedScreens: the paintings redone in 2026 (<painting>_2026, art_2026); 0 = in the original look
 static BOOL g_town190; // [Display] TownCenterArt=0: the Town Center art of 1.9.0, softer (<file>_190; sprite_set_bind)
 static BOOL g_seasons = TRUE; // [Display] Seasons: the Town Center's picture follows the season (season_name)
 // The AI map art off (HDTiles=0) with the shore waves or the seasons on, at the start: of the map's tiles only the county's
@@ -385,6 +386,7 @@ static void read_settings(void)
 	if (g_abBar || g_abGauge || g_abReport) logf_("battle display: army bar %d, strength gauge %d, battle report %d", g_abBar, g_abGauge, g_abReport);
 	g_wheelZoom = max(0, min(2, (int)GetPrivateProfileIntA("Display", "WheelZoom", 1, g_iniPath)));
 	g_town190 = GetPrivateProfileIntA("Display", "TownCenterArt", 1, g_iniPath) == 0;
+	g_newArt = GetPrivateProfileIntA("Display", "PaintedScreens", 1, g_iniPath) != 0;
 	g_darkTown = GetPrivateProfileIntA("Display", "DarkTownCenter", 1, g_iniPath) != 0;
 	g_countyZoom = GetPrivateProfileIntA("Display", "CountyZoom", 1, g_iniPath) != 0;
 	g_czMiddle = GetPrivateProfileIntA("Display", "CountyZoomMiddle", 1, g_iniPath) != 0;
@@ -1803,11 +1805,25 @@ static AFILE *afopen_pic(const char *path)
 	return afopen(path);
 }
 
+// PaintedScreens: a painting redone in 2026 (the merchant, the armoury) is <file>_2026 beside the one in the original look,
+// in screens\, wide\ and, for what is drawn on the painting with a piece of its wall behind it, sprites\. Fills in `path`
+// with it, or with the original look's where there is no new one, the switch is off or a mod has its own HD version.
+static BOOL art_2026(char *path, int size, const char *dir, const char *base)
+{
+	char mod[MAX_PATH];
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s.bin", g_gameDir, dir, base);
+	if (!g_newArt || !g_hdScreens || mods_hd_file(path, mod, sizeof mod)) return FALSE;
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s_2026.bin", g_gameDir, dir, base);
+	if (aexists(path)) return TRUE;
+	snprintf(path, size, "%s\\lords2hd\\%s\\%s.bin", g_gameDir, dir, base);
+	return FALSE;
+}
+
 static void room_load(const char *base)
 {
 	char path[MAX_PATH];
 	g_room.on = FALSE;
-	snprintf(path, sizeof path, "%s\\lords2hd\\wide\\%s.bin", g_gameDir, base);
+	art_2026(path, sizeof path, "wide", base);
 	AFILE *f = afopen_pic(path);
 	if (!f) return;
 	int head[5];
@@ -1825,6 +1841,15 @@ static void room_load(const char *base)
 	afclose(f);
 	logf_("wider room %s: %s", base, g_room.on ? "loaded" : "bad file");
 }
+
+// The picture the game copied whole over the painting (the castle builder's window: caspics, stamp_sprite), until the
+// painting is loaded again: none of the painting shows in it, not even where the two have the same colour number.
+static RECT g_picOver;
+static BOOL in_rect(const RECT *r, int x, int y) { return x >= r->left && x < r->right && y >= r->top && y < r->bottom; }
+static BOOL pic_over(int x, int y) { return in_rect(&g_picOver, x, y); }
+// The same for a film playing in the room (the castle clips showed specks of the painting, 2026-12-27): where hv_overlay
+// laid it in this picture.
+static RECT g_filmOver;
 
 // The frame as the room: the art where the painting is still showing, dimmed along with any fade,
 // and the doubled frame wherever the game has drawn on it.
@@ -1844,6 +1869,7 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 		const BYTE *fr = g_frame8 + y * GAME_W, *sh = g_hdPic.shadow + y * GAME_W;
 		for (int x = 0; x < sw; x++) {
 			int art, g = room_col(x, y, &art);
+			BOOL drawn = g >= 0 && (fr[g] != sh[g] || pic_over(g, y) || in_rect(&g_filmOver, g, y));
 			for (int b = 0; b < 2; b++) {
 				const DWORD *a = g_room.px + 2 * y * lw + 2 * art + b * lw;
 				const DWORD *f = g >= 0 ? g_frame2x + 2 * y * 2 * GAME_W + 2 * g + b * 2 * GAME_W : NULL;
@@ -1852,11 +1878,11 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 				// figure its own 2x frame.
 				int kp = 0, hw = 0;
 				const DWORD *kh = NULL;
-				if (g >= 0 && fr[g] != sh[g] && g_keyCount) kp = key_px(g, y, fr[g], &kh, &hw);
+				if (drawn && g_keyCount) kp = key_px(g, y, fr[g], &kh, &hw);
 				for (int c = 0; c < 2; c++) {
 					DWORD v;
 					if (kp == 2) v = kh[b * hw + c];
-					else if (g >= 0 && fr[g] != sh[g] && kp != 1) v = f[c];
+					else if (drawn && kp != 1) v = f[c];
 					else if (k == 256) v = a[c];
 					else v = (((a[c] & 0xff00ff) * k >> 8) & 0xff00ff) | (((a[c] & 0xff00) * k >> 8) & 0xff00);
 					o[c] = v;
@@ -1868,6 +1894,7 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 
 static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 {
+	SetRectEmpty(&g_picOver);
 	if (!g_hdScreens) return;
 	// Some screens load their picture again every frame (the skirmish score screen: 60 times a
 	// second). The same picture again changes nothing: reading its HD files each time (several MB)
@@ -1897,9 +1924,9 @@ static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 		char *dot = strrchr(base, '.');
 		if (dot) *dot = 0;
 		CharLowerA(base);
-		snprintf(path, sizeof path, "%s\\lords2hd\\screens\\%s.bin", g_gameDir, base);
+		art_2026(path, sizeof path, "screens", base);
 		have = pic_cache_fetch(path);
-		snprintf(path, sizeof path, "%s\\lords2hd\\wide\\%s.bin", g_gameDir, base);
+		art_2026(path, sizeof path, "wide", base);
 		if (have) pic_cache_fetch(path);
 	}
 	g_lateN = 0; // a new screen: what waited for the old one's palette is gone
@@ -1916,7 +1943,7 @@ static void hd_picture_loaded(const char *name, const BYTE *pic, int rows)
 	char *dot = strrchr(base, '.');
 	if (dot) *dot = 0;
 	CharLowerA(base);
-	snprintf(path, sizeof path, "%s\\lords2hd\\screens\\%s.bin", g_gameDir, base);
+	art_2026(path, sizeof path, "screens", base);
 	AFILE *f = afopen_pic(path);
 	if (!f) return;
 	if (!g_hdPic.px) g_hdPic.px = malloc(GAME_W * 2 * GAME_H * 2 * 4);
@@ -1956,7 +1983,7 @@ static void hd_overlay(const PALETTEENTRY *pal)
 			for (int x = 0; x < GAME_W; x++) {
 				if (fr[x] != sh[x]) continue;
 				same++;
-				if (gone || !ok[fr[x]]) continue;
+				if (gone || !ok[fr[x]] || pic_over(x, y)) continue;
 				o0[2 * x] = h0[2 * x]; o0[2 * x + 1] = h0[2 * x + 1];
 				o1[2 * x] = h1[2 * x]; o1[2 * x + 1] = h1[2 * x + 1];
 			}
@@ -3174,7 +3201,10 @@ static void sprite_set_bind(const char *name, int frame, const void *buffer)
 			if (aexists(path)) lstrcatA(file, "_190");
 		}
 	}
-	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", name, frame);
+	// what goes with the paintings of 2026 (PaintedScreens): the armoury's weapons, the castle builder's plans and, read
+	// one frame at a time, its window's pictures (caspics)
+	if (!lstrcmpA(file, base) && art_2026(path, sizeof path, "sprites", base)) lstrcatA(file, "_2026");
+	if (frame >= 0) snprintf(key, sizeof key, "%s#%d", lstrcmpA(file, base) ? file : name, frame);
 	else if (lstrcmpA(file, base)) lstrcpynA(key, file, sizeof key);
 	else lstrcpynA(key, name, sizeof key);
 	int slot = -1;
@@ -3506,6 +3536,9 @@ static BOOL tc_ground(const char *key, int index)
 	b[n] = 0;
 	if (!strcmp(b, "vill")) return index == 0;
 	if (!strcmp(b, "villani2")) return index == 40 || index == 41 || index == 43;
+	// The armoury's weapons, armour and troops (arm_it_<colour>): a soldier fetching his weapon walks past them, and
+	// the game puts them back behind him from its saved screen.
+	if (!strcmp(b, "arm") && !_strnicmp(key, "arm_it_", 7)) return TRUE;
 	return FALSE;
 }
 
@@ -4050,6 +4083,12 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		logged++;
 	}
 	BOOL gnd = !g_ownScroll && tc_ground(setName, index) && gnd_alloc();
+	// The castle builder's window pictures are copied whole (FUN_0040a01d): their black (0) covers too, else the
+	// painting's own window picture, where it is black as well, shows through.
+	// So is the custom game screen's panel with the two beasts (misc_sel, 15): it hides the message line of the painting,
+	// whose edges showed through as a row of dots.
+	BOOL solid = !_strnicmp(setName, "caspics", 7) || (index == 15 && !_strnicmp(setName, "misc_sel", 8));
+	if (solid) SetRect(&g_picOver, x, y, x + w, y + h);
 	for (int r = 0; r < h; r++) {
 		int fy = y + r;
 		if (fy < 0 || fy >= GAME_H) continue;
@@ -4057,7 +4096,7 @@ static void stamp_sprite(const BYTE *buf, int index, int x, int y)
 		for (int c = 0; c < w; c++) {
 			BYTE v = idx[r * w + c];
 			int fx = x + g_back->org + c;
-			if (!v || fx < 0 || fx >= g_back->w || row[fx] != v) continue;
+			if ((!v && !solid) || fx < 0 || fx >= g_back->w || row[fx] != v) continue;
 			if (g_tcClipOn && (x + c < g_tcClip.left || x + c >= g_tcClip.right || fy < g_tcClip.top || fy >= g_tcClip.bottom)) continue;
 			const DWORD *h0 = hd + (2 * r) * (2 * w) + 2 * c, *h1 = h0 + 2 * w;
 			DWORD *o0 = g_sprLayer + (2 * fy) * (2 * MAX_W) + 2 * fx, *o1 = o0 + 2 * MAX_W;
@@ -4781,6 +4820,37 @@ static HMMIO pak_sound(const char *loosePath, const char *base, DWORD flags)
 	return h;
 }
 static LONG g_streamVolWas[2]; static BOOL g_streamVolKept[2];   // a stream's volume, carried over to its next buffer
+// [Debug] LogLoads=1: every sound effect the game asks for, by its file, and whether it started. The game keeps up to 20
+// effects loaded (FUN_00425e4b: a table of 16-byte names; the buffers at 0x00522b00) and plays them by number, from 1:
+// FUN_00426120 (not while the same one still sounds) and FUN_00426216 (from its start again).
+static char g_sfxName[20][16];
+static int (__cdecl *o_sfx_load)(const char *names, int n), (__cdecl *o_sfx_play)(int k), (__cdecl *o_sfx_again)(int k);
+static int (__cdecl *o_sfx_voice)(const char *name, int a, int b);
+static int __cdecl h_sfx_load(const char *names, int n)
+{
+	int r = o_sfx_load(names, n);
+	memset(g_sfxName, 0, sizeof g_sfxName);
+	for (int k = 0; k < n && k < 20; k++) {
+		lstrcpynA(g_sfxName[k], names + k * 16, 16);
+		if (!((void **)0x00522b00)[k] && lstrcmpiA(g_sfxName[k], "null.wav")) logf_("effect %d %s: not loaded", k + 1, g_sfxName[k]);
+	}
+	logf_("effects: a set of %d loaded (%s)", n, r ? "ok" : "failed");
+	return r;
+}
+static void sfx_log(int k, int r, BOOL was, const char *how)
+{
+	logf_("effect %d %s: %s%s", k, k > 0 && k <= 20 ? g_sfxName[k - 1] : "?", r ? "plays" : was ? "still sounding" : "SILENT", how);
+}
+static BOOL sfx_sounding(int k)
+{
+	IDirectSoundBuffer *b = k > 0 && k <= 20 ? ((IDirectSoundBuffer **)0x00522b00)[k - 1] : NULL;
+	DWORD st = 0;
+	return b && IDirectSoundBuffer_GetStatus(b, &st) == DS_OK && (st & DSBSTATUS_PLAYING);
+}
+static int __cdecl h_sfx_play(int k) { BOOL was = sfx_sounding(k); int r = o_sfx_play(k); sfx_log(k, r, was, ""); return r; }
+static int __cdecl h_sfx_again(int k) { int r = o_sfx_again(k); sfx_log(k, r, FALSE, " (from the start)"); return r; }
+static int __cdecl h_sfx_voice(const char *name, int a, int b) { int r = o_sfx_voice(name, a, b); logf_("voice %.15s %d %d: %d", name, a, b, r); return r; }
+
 static HMMIO WINAPI h_mmioOpenA(LPSTR name, LPMMIOINFO info, DWORD flags)
 {
 	DWORD a = (DWORD)name;
@@ -5315,6 +5385,7 @@ static void hv_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		return;
 	}
 	g_hv.misses = 0;
+	SetRect(&g_filmOver, x0 + ox0, g_hv.fy + oy0, x0 + ox1, g_hv.fy + oy1);
 	int W = g_hv.W;
 	for (int oy = oy0; oy < oy1; oy++) {
 		const BYTE *fr = g_frame8 + (g_hv.fy + oy) * sw + x0, *sh = shadow + oy * w;
@@ -6103,12 +6174,13 @@ static const JenSite kFlagSite[] = {
 };
 // Neutral defenders (F11 > Units, [Game] NeutralSpearmen; a player's wish, 1.10.3; not one of Jen's): an attacked neutral
 // county raises 25 to 60 of 100 people by the difficulty (FUN_004a6c68) and FUN_004a50ae arms a fixed number of them (none
-// under 120, 300 from 480 on); the rest stay peasants. On: they are spearmen (type 4, as a lord's pikemen; a neutral
+// under 120, 300 from 480 on); the rest stay peasants. On: they are spearmen (type 4, the pikemen's; a neutral
 // county's are drawn as spearmen). Its call of FUN_004a9a9a, which makes the army from the realm's basket (0053f6a0:
 // slots of 0x10, 0 the unarmed men), goes through h_raise_defence; computer lords' and players' counties (realm > 0) stay
 // as they are. In every game the hook is in; g_liveSpear says what it does.
 #define NEUTRAL_CALL 0x004a5363
 static BOOL code_put(DWORD at, const void *b, int n);
+static BOOL hook_code(BYTE *site, const BYTE *prologue, int len, void *hook, void *orig);
 static BOOL g_jenSpear;      // the switch
 static int g_liveSpear;      // what the game runs now (in a multiplayer game the host's)
 static int (__cdecl *gp_raise)(int, int, int, int) = (void *)0x004a9a9a;
@@ -6129,8 +6201,105 @@ static BOOL neutral_hook(void)
 	*(DWORD *)(mine + 1) = (DWORD)h_raise_defence - (NEUTRAL_CALL + 5);
 	return !memcmp((const void *)NEUTRAL_CALL, mine, 5) || (!memcmp((const void *)NEUTRAL_CALL, kCall, 5) && code_put(NEUTRAL_CALL, mine, 5));
 }
+// These spearmen are a militia, between peasants and pikemen (a player's wish, 1.10.5: as plain pikemen they were too
+// strong). A neutral county's army fights as owner 6 (FUN_004a9a9a), and nobody else does. Halfway by default, and
+// a unit of their own in Unit stats (g_mil): the melee strength's four words, the ranged defence and the auto-calc weight. The ticks a man can't be hurt
+// again after a blow (figure +0x18b: peasants 6, maces and swords 12, pikemen 30, what makes pikemen hard to kill): 12.
+// The men the game itself gave pikes in that army look the same, so they fight the same.
+#define MILITIA_OWNER 6
+#define MILITIA_REST 12
+#define MIL_FIG(o) (0x00554480 + *(int *)0x0053e8f8 * 0x1b0 + (o))
+static BOOL g_milHooked, g_milTest;      // [Debug] TestMilitia=1: the defender's pikemen in a custom battle too (measuring)
+static void (__cdecl *o_mil_pikes)(void);
+static int (__cdecl *o_mil_strength)(int);
+static void (__cdecl *gp_mil_melee)(int) = (void *)0x00481abb;
+static BOOL militia_owner(int owner) { return g_milHooked && g_liveSpear && owner == MILITIA_OWNER; }
+typedef struct { WORD melee[4]; int calc; BYTE rdef; } mil_stats;
+static const mil_stats kMilGame = { { 7, 6, 4, 3 }, 5, 17 };
+static mil_stats g_mil = { { 7, 6, 4, 3 }, 5, 17 };   // now (jen_econ_sync, as the game's own tables)
+static int militia_calc(void) { return g_mil.calc; }
+// FUN_0048293b, a pikeman's turn: his numbers, then what he is doing (the table at 0x4d9170).
+static void __cdecl h_mil_pikes(void)
+{
+	int me = *(int *)0x0053e8f8;
+	BOOL test = g_milTest && *(int *)0x0057a0f0 && !*(int *)0x00553030 && *(BYTE *)MIL_FIG(0x2c) == *(BYTE *)(0x0052f0b0 + *(int *)0x00568218 * 0x1a4);
+	if (!test && !militia_owner(*(BYTE *)MIL_FIG(0x2c))) { o_mil_pikes(); return; }
+	gp_mil_melee(me);
+	int k = *(BYTE *)MIL_FIG(0x197) & 3;   // (how full his unit is)
+	*(short *)MIL_FIG(0x19c) = (short)g_mil.melee[k];
+	*(BYTE *)MIL_FIG(0x18a) = 2;
+	*(BYTE *)MIL_FIG(0x18b) = MILITIA_REST;
+	*(short *)MIL_FIG(0x198) = 0;
+	*(BYTE *)MIL_FIG(0x172) = g_mil.rdef;
+	int doing = *(signed char *)MIL_FIG(0x31);
+	if (doing < 0 || doing > 0x11) ((void (__cdecl *)(int))0x0046ebe4)(me);
+	else (*(void (__cdecl **)(void))(0x004d9170 + 4 * doing))();
+}
+// FUN_004ab2aa, an army's strength when a battle is worked out and as the computer lords weigh it.
+static int __cdecl h_mil_strength(int army)
+{
+	int r = o_mil_strength(army);
+	const BYTE *a = (const BYTE *)(0x0052f0b0 + army * 0x1a4);
+	if (!militia_owner((signed char)a[0])) return r;
+	return max(1, r - *(const short *)(a + 0x174) * (*(const int *)(0x004d4b98 + 16) - militia_calc()));
+}
+static BOOL patch_dword(DWORD addr, LONG from, LONG to);
+// The two battle screens ("fight or calculate", FUN_00422d22; the report, FUN_00422ff1) write one name per kind between
+// the two sides' numbers. Where one side's pikemen are the militia, their row says Spearmen; has the other side pikemen
+// too, both names, small, one over the other: each by its own side's number (side by side they are too wide).
+static BOOL g_milNames;
+static int g_milSlots[2];   // the militia's army slot on each side of the last question (0: none)
+static BOOL militia_army(int slot) { return slot > 0 && slot <= 150 && militia_owner(*(BYTE *)(0x0052f0b0 + slot * 0x1a4)); }
+// Pikemen in the row on that side: now, or (the report) when the battle began (0x568420 and 0x56843c, FUN_004224e7).
+static BOOL militia_row(int slot, int side, BOOL report)
+{
+	const BYTE *a = (const BYTE *)(0x0052f0b0 + slot * 0x1a4);
+	if (report && *(int *)((side ? 0x0056843c : 0x00568420) + 4 * 4) > 0) return TRUE;
+	return slot > 0 && slot <= 150 && (*(const short *)(a + 0x174) > 0 || (a[0x195] == 4 && a[0x196]));
+}
+static void __cdecl h_battle_kind(int many, int idx, int x, int y, void *font, int colour)
+{
+	BOOL report = *(BYTE *)0x004eac50 == 0x13;
+	int ls = *(int *)(report ? 0x00553c70 : 0x00568210), rs = *(int *)(report ? 0x00553d20 : 0x00568218);
+	// (By the report the beaten county's army is gone from its slot: what the question before it found.)
+	BOOL l = militia_army(ls), r = militia_army(rs);
+	if (!report) { g_milSlots[0] = l ? ls : 0; g_milSlots[1] = r ? rs : 0; }
+	else { l = l || (ls > 0 && ls == g_milSlots[0]); r = r || (rs > 0 && rs == g_milSlots[1]); }
+	if (idx != 0x3c || (!l && !r)) { ((void (__cdecl *)(int, int, int, int, void *, int))0x0041ac3e)(many, idx, x, y, font, colour); return; }
+	void *small = (void *)0x005c9a90;
+	void (__cdecl *text)(const char *, int, int, void *, int) = (void *)0x00402637;
+	if (!militia_row(l ? rs : ls, l, report)) { text("Spearmen", x, y, font, colour); return; }
+	const char *rn = r ? "Spearmen" : "Pikemen";
+	text(l ? "Spearmen" : "Pikemen", x, y - 5, small, colour);
+	text(rn, x + 114 - ((int (__cdecl *)(const char *, void *))0x004014f0)(rn, small), y + 6, small, colour);   // (the right icon: x + 120)
+}
+static void militia_names(void)
+{
+	static BOOL tried;
+	if (tried) return;
+	tried = g_milNames = TRUE;
+	for (int i = 0; i < 2; i++) {
+		DWORD at = i ? 0x004228aa : 0x00422607;   // each CALL's distance
+		if (!patch_dword(at, (LONG)(0x0041ac3e - (at + 4)), (LONG)((DWORD_PTR)h_battle_kind - (at + 4)))) {
+			g_milNames = FALSE;
+			logf_("neutral spearmen: called pikemen on a battle screen (unexpected code at %08lx)", (unsigned long)at);
+		}
+	}
+}
+static BOOL militia_hook(void)
+{
+	static const BYTE kPikes[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 }, kStrength[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08 };
+	if (g_milHooked && *(BYTE *)0x0048293b == 0xE9) return TRUE;
+	g_milHooked = FALSE;
+	if (memcmp((void *)0x0048293b, kPikes, sizeof kPikes) || memcmp((void *)0x004ab2aa, kStrength, sizeof kStrength)) {
+		logf_("not hooked: unexpected code at 0048293b or 004ab2aa (the neutral counties' militia: as pikemen)"); return FALSE;
+	}
+	return g_milHooked = hook_code((BYTE *)0x0048293b, kPikes, sizeof kPikes, h_mil_pikes, &o_mil_pikes) &&
+		hook_code((BYTE *)0x004ab2aa, kStrength, sizeof kStrength, h_mil_strength, &o_mil_strength);
+}
 static BOOL g_fixMercs, g_canMercs;   // [Game] MercenariesHiredOnce (F10 > General; h_combine): off unless chosen (1.10.3's MercenaryFix, shipped on, isn't read)
 static BOOL mercs_ruled(void);        // the host's, in a multiplayer game
+static BOOL g_lordsSet, g_lordsOk, g_allyOk;   // [Game] SmarterLords (F9 > County map, lords_ai.h); its hooks went in
 static BOOL g_castleUp;   // [Game] CastleUpgrades (F9 > Castles): computer lords rebuild castles as better ones (castle_upgrade)
 static BOOL g_canCastleCap;
 static BOOL fix_on(BOOL fix);
@@ -6297,19 +6466,20 @@ static const DWORD kIconSites[2] = { 0x00465257, 0x004652b7 };
 //                   the live sell price
 //   ranged          archers' and crossbowmen's at 0x4d97b0 + 20 k: range in cells x 8, attack speed (25, 50 or 100:
 //                   the time between shots), ranged strength at + 12
-#define UNITS 7
+#define UNITS 8
+#define UNIT_SPEAR 7   // a neutral county's militia: kept in g_mil, not in the game's tables
 enum { US_MELEE, US_RDEF, US_AUTO, US_RSTR, US_RANGE, US_SPEED, UC_WOOD, UC_IRON, UC_SELL, UC_BUY, US_COUNT };
 #define UNIT_STATS 6   // the Unit stats tab's (US_*), then the Unit costs tab's 4 (UC_*)
 #define UNIT_COSTS 4
-static const char *const kUnitName[UNITS] = { "Peasants", "Archers", "Swordsmen", "Macemen", "Pikemen", "Crossbowmen", "Knights" };
-static const char *const kUnitKey[UNITS] = { "Peasant", "Archer", "Swordsman", "Maceman", "Pikeman", "Crossbowman", "Knight" };
+static const char *const kUnitName[UNITS] = { "Peasants", "Archers", "Swordsmen", "Macemen", "Pikemen", "Crossbowmen", "Knights", "Spearmen (neutral)" };
+static const char *const kUnitKey[UNITS] = { "Peasant", "Archer", "Swordsman", "Maceman", "Pikeman", "Crossbowman", "Knight", "Spearman" };
 static const char *const kStatKey[US_COUNT] = { "MeleeStrength", "RangedDefence", "AutoCalcStrength", "RangedStrength",
 	"AttackRange", "AttackSpeed", "WoodCost", "IronCost", "SellPrice", "BuyPrice" };
 static const int kStatMin[US_COUNT] = { 1, 0, 0, 0, 0, 25, 0, 0, 1, 1 }, kStatMax[US_COUNT] = { 100, 100, 100, 1000, 50, 100, 10000, 10000, 10000, 10000 };
-static const signed char kUnitMelee[UNITS] = { 0, 5, 3, 2, 4, 1, 6 }, kUnitAuto[UNITS] = { 0, 5, 3, 2, 4, 1, 6 },
-	kUnitCost[UNITS] = { -1, 4, 2, 1, 3, 0, 5 }, kUnitPrice[UNITS] = { -1, 10, 13, 11, 9, 12, 14 }, kUnitRanged[UNITS] = { -1, 1, -1, -1, -1, 2, -1 };
-static const DWORD kUnitRdefAt[UNITS] = { 0x00482640, 0x00482a7d, 0x004828cb, 0x004827f2, 0x004829a4, 0x00482719, 0x00482b56 };
-static const WORD kMeleeGame[UNITS][4] = { { 5, 4, 3, 2 }, { 5, 4, 3, 2 }, { 15, 12, 10, 6 }, { 15, 12, 10, 6 }, { 10, 8, 6, 5 }, { 5, 4, 3, 2 }, { 20, 15, 11, 6 } };
+static const signed char kUnitMelee[UNITS] = { 0, 5, 3, 2, 4, 1, 6, -1 }, kUnitAuto[UNITS] = { 0, 5, 3, 2, 4, 1, 6, -1 },
+	kUnitCost[UNITS] = { -1, 4, 2, 1, 3, 0, 5, -1 }, kUnitPrice[UNITS] = { -1, 10, 13, 11, 9, 12, 14, -1 }, kUnitRanged[UNITS] = { -1, 1, -1, -1, -1, 2, -1, -1 };
+static const DWORD kUnitRdefAt[UNITS] = { 0x00482640, 0x00482a7d, 0x004828cb, 0x004827f2, 0x004829a4, 0x00482719, 0x00482b56, 0 };
+static const WORD kMeleeGame[UNITS][4] = { { 5, 4, 3, 2 }, { 5, 4, 3, 2 }, { 15, 12, 10, 6 }, { 15, 12, 10, 6 }, { 10, 8, 6, 5 }, { 5, 4, 3, 2 }, { 20, 15, 11, 6 }, { 7, 6, 4, 3 } };
 // The game's values as the panel shows them (range in cells; buy 0: the game's own price; -1: the unit has none)
 static const int kUnitGame[UNITS][US_COUNT] = {
 	{ 5, 0, 2, -1, -1, -1, -1, -1, -1, -1 },          // peasants
@@ -6319,11 +6489,13 @@ static const int kUnitGame[UNITS][US_COUNT] = {
 	{ 10, 35, 9, -1, -1, -1, 6, 3, 13, 0 },          // pikemen
 	{ 5, 12, 16, 200, 8, 100, 6, 10, 24, 0 },        // crossbowmen
 	{ 20, 25, 22, -1, -1, -1, 4, 18, 44, 0 },        // knights
+	{ 7, 17, 5, -1, -1, -1, -1, -1, -1, -1 },         // the militia (ours; as kMilGame)
 };
 static const DWORD kRangedRest[UNITS] = { 0, 4, 0, 0, 0, 4, 0 }; // (+8 of the ranged record, not changed; checked)
 static BOOL unit_has(int u, int s) { return kUnitGame[u][s] >= 0; }
 static DWORD unit_at(int u, int s) // where it is kept
 {
+	if (u == UNIT_SPEAR) return (DWORD)(s == US_MELEE ? (void *)g_mil.melee : s == US_RDEF ? (void *)&g_mil.rdef : (void *)&g_mil.calc);
 	switch (s) {
 	case US_MELEE: return 0x004d98f8 + 8 * kUnitMelee[u];
 	case US_RDEF: return kUnitRdefAt[u];
@@ -6410,7 +6582,10 @@ static void unit_read_ini(void)
 // player with the rules (dplayx's rules.c) and are fixed when the game starts, so every PC works the game out with the
 // same ones. The castle designs need the game's STNFIEL2.PL8 too, so they have a rule of their own (RU_DESIGNS). The game
 // speed stays each player's own dial (the players' steps wait for each other): the host allows going past 10 or not.
-// What goes over the wire: every player has this same DLL then (the rules' id), so the layout needs no version.
+// What goes over the wire. The layout has no version of its own: it differs between releases (1.10.5 added the spearmen's
+// stats, UNITS 7 -> 8), and only its size is checked. A host's block of another size is refused (jen_host_vals), and the
+// rules' id already gives players with different DLLs the original rules: whoever changes this without changing its size
+// relies on that id alone.
 typedef struct {
 	int doorIn, doorOut;
 	short fieldOff, pillageOff, work, men, plague, uncap, resMul, pop, army, icons, speed, gar, spear, spare, garMen[5], design[5], unit[UNITS][US_COUNT];
@@ -6487,7 +6662,7 @@ static void unit_text_of(const JenShared *j, int u, int s, char *v, int n)
 		else if (x < sell) snprintf(v, n, "%d (the sell price)", sell);   // (held there)
 		else snprintf(v, n, "%d", x);
 	}
-	else if (x == o) snprintf(v, n, "Original (%d%s)", x, s == US_RANGE ? " cells" : "");
+	else if (x == o) snprintf(v, n, u == UNIT_SPEAR ? "Default (%d%s)" : "Original (%d%s)", x, s == US_RANGE ? " cells" : "");
 	else snprintf(v, n, "%d%s", x, s == US_RANGE ? " cells" : "");
 	int l = (int)strlen(v);
 	if (!g_jeOk[s == UC_BUY ? JE_BUY : JE_UNITS] && l < n) snprintf(v + l, n - l, " (unavailable)");
@@ -6598,10 +6773,11 @@ static void jen_econ_check(void)
 	g_jeOk[JE_ARMY] = dwords_hold(kArmySites, 2, ARMY_SIZE);
 	g_jeOk[JE_ICONS] = *(const DWORD *)kIconSites[0] == ICON_1 && *(const DWORD *)kIconSites[1] == ICON_2;
 	BOOL units = TRUE;
+	g_mil = kMilGame;
 	for (int u = 0; u < UNITS; u++) {
 		for (int s = 0; s < UC_BUY; s++) if (unit_has(u, s) && !unit_holds(u, s, unit_orig(u, s))) units = FALSE;
 		if (kUnitRanged[u] >= 0 && *(const DWORD *)(0x004d97b0 + 20 * kUnitRanged[u] + 8) != kRangedRest[u]) units = FALSE;
-		if (*(const BYTE *)(kUnitRdefAt[u] - 6) != 0xC6 || *(const DWORD *)(kUnitRdefAt[u] - 4) != 0x005545f2) units = FALSE;
+		if (u != UNIT_SPEAR && (*(const BYTE *)(kUnitRdefAt[u] - 6) != 0xC6 || *(const DWORD *)(kUnitRdefAt[u] - 4) != 0x005545f2)) units = FALSE;
 	}
 	g_jeOk[JE_UNITS] = units;
 	g_jeOk[JE_BUY] = g_jeHooked[JE_BUY];
@@ -6621,6 +6797,8 @@ static void jen_castle_check(void)
 	g_jcOk[JC_FIELD] = sites_hold(kFieldLossSites, 2, FALSE) && memcmp((const void *)0x00449c5e, "\x50\xE8\xC8\xF7\x01\x00", 6) == 0;
 	g_jcOk[JC_PILLAGE] = sites_hold(kPillageSites, 2, FALSE) && sites_hold(kRaidSite, 1, FALSE);
 	g_jcOk[JC_NEUTRAL] = neutral_hook();
+	militia_hook();
+	militia_names();
 	g_flagOk = sites_hold(kFlagSite, 1, FALSE) && !memcmp((const void *)0x00490c2f, "\xC7\x05\x3C\x3F", 4); g_flagOffNow = FALSE;
 	if (!g_flagOk) logf_("not hooked: unexpected code at 00490c2f (the castle's flag)");
 	g_jcOk[JC_DOOR] = dwords_hold(kDoorInSites, 2, DOOR_IN) && dwords_hold(kDoorOutSites, 2, DOOR_OUT);
@@ -6822,8 +7000,8 @@ static void castle_design_check(void)
 	g_cdKind = g_cdLayout = g_cdLastKind = g_cdLastLayout = -1;
 }
 enum { M_UPSCALE, M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_LIMIT, M_TUTORIAL, M_WASD, M_CYCLE, M_WIDE, M_ZOOM, M_ARMY, M_LETTERS, M_RESOUND, M_RENDERER, M_FPS, M_MINIPOP, M_ARROWS, M_WHEEL,
-	M_COUNTY, M_SEASONS, M_DARKTOWN, M_TOWNART, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
-	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, M_MERCS, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
+	M_COUNTY, M_SEASONS, M_DARKTOWN, M_TOWNART, M_NEWART, M_RUNASADMIN, M_ABAR, M_AGAUGE, M_AREPORT, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_AI,
+	M_BSKEYS, M_BCTRL, M_ASTAR, M_GSPEED, M_LANES, M_CHOKE, M_CATSTOP, M_ENGWAIT, M_MOATMUD, M_MUARCH, M_MOREFIG, M_LSIEGE, M_GARRISON, M_GKIND, M_GMEN, M_FLAG, M_CASTLEUP, M_LORDS, M_MERCS, M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_CREST_PICK, M_CREST_DIR, M_CREST,
 	M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, M_JEN, M_JEN_RATION, M_JEN_MPMSG,
 	M_JEN_FIELDS, M_JEN_PILLAGE, M_JEN_DOOR_IN, M_JEN_DOOR_OUT, M_JEN_WORK, M_JEN_MEN, M_JEN_GARRISON,
 	M_JEN_DESIGN, M_JEN_DESIGN_LAST = M_JEN_DESIGN + 4, M_JEN_SPEED, M_JEN_PLAGUE, M_JEN_POP, M_JEN_UNCAP, M_JEN_RESMUL,
@@ -6866,8 +7044,8 @@ static const char *menu_title(void) { return "Lords II HD  " L2HD_VERSION; }   /
 static const char *const kMenuTab[MENU_TABS] = { "Display", "Performance", "General", "System", "Battles", "Battle screen",
 	"Movement", "Castles", "Controls", "Game", "Economy", "Buildings", "Units", "Unit stats", "Unit costs", "Fixes", "Experimental", "Alerts", "County map", "Coats of arms", "Profiles" };
 static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
-	{ M_SCREENS, M_TILES, M_TEXT, M_WAVES, M_WIDE, M_SEASONS, M_DARKTOWN, M_TOWNART, -1 },
-	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, -1 },
+	{ M_SCREENS, M_NEWART, M_TILES, M_TEXT, M_WIDE, M_SEASONS, M_DARKTOWN, M_TOWNART, -1 },
+	{ M_UPSCALE, M_RENDERER, M_LIMIT, M_FPS, M_WAVES, -1 },
 	{ M_TUTORIAL, M_WASD, M_ARROWS, M_CYCLE, M_ARMY, M_LETTERS, M_RESOUND, M_MERCS, -1 },
 	{ M_RUNASADMIN, M_MODS, -1 },   // (System: kSystemNote under them)
 	{ M_AI, M_LSIEGE, M_BF_PATH, M_BF_GROUP, M_BF_ENGAGE, M_BF_MOPUP, M_ZOOM, M_WHEEL, -1 },
@@ -6884,7 +7062,7 @@ static const int kMenuTabItems[MENU_TABS][MENU_ROWS + 1] = { // -1 ends a tab
 	{ M_JEN_RATION, M_JEN_MPMSG, -1 },
 	{ M_DBG_25D, M_DBG_TILT, M_DBG_HG, M_CLOOKS, M_QSAVE, M_BSAVE, M_CAPTAINS, -1 },
 	{ M_AL_GOTO, M_AL_HIST, M_AL_ENEMY, M_AL_REPORT, M_AL_FOOD, M_AL_TIPFIX, M_AL_PAUSE, -1 },
-	{ M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_COUNTY, -1 },
+	{ M_LORDS, M_CO_VIEW, M_CO_HOVER, M_CO_KEYS, M_COUNTY, -1 },
 	{ M_CREST_PICK, M_CREST_DIR, M_CREST, -1 },
 	{ -1 },   // (Profiles: menu_prof_draw)
 };
@@ -6913,6 +7091,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_WHEEL] = { "The mouse wheel zooms in on a battle", "" },
 	[M_COUNTY] = { "The mouse wheel zooms the county map out", "" },
 	[M_SEASONS] = { "The town and the battlefields follow the season,", "from the next town visit or battle" },
+	[M_NEWART] = { "The menus, merchant, armoury, castles, nobles and scores:", "new in late 2026 or the original look, from the next visit" },
 	[M_TOWNART] = { "The Town Center's pictures: the newer, sharper ones or", "1.9.0's softer ones, from the next visit" },
 	[M_DARKTOWN] = { "A deeper, less washed-out Town Center, from the next", "visit" },
 	[M_ABAR] = { "Your groups as cards at the foot of the battle", "" },
@@ -6922,7 +7101,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_BF_GROUP] = { "A group keeps together on the march.", "From the next battle. Single player" },
 	[M_BF_ENGAGE] = { "Soldiers near a fight join it instead of standing by.", "From the next battle. Single player" },
 	[M_BF_MOPUP] = { "On Mop-Up your troops go on until the last enemy.", "From the next battle. Single player" },
-	[M_AI] = { "How well the computer fights. Normal is the original.", "From the next battle. Single player" },
+	[M_AI] = { "How well the computer fights and besieges. Normal is the", "original. From the next battle. Single player" },
 	[M_BSKEYS] = { "Plus and minus change the battle's speed.", "Single player" },
 	[M_BCTRL] = { "Modern: drag to select, right-click to give orders (its", "keys are on the Controls page). From the next battle" },
 	[M_ASTAR] = { "Shorter ways around walls, rivers and woods.", "From the next battle. Single player" },
@@ -6940,6 +7119,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_GMEN] = { "The most men this kind of castle holds; never more than", "an army. " DESC_HOST },
 	[M_FLAG] = { "Off: a siege goes on until one side has no men left,", "even with the flag taken. Single player" },
 	[M_CASTLEUP] = { "On: computer lords rebuild a castle as a better one when", "they have the crowns for it. Single player" },
+	[M_LORDS] = { "On: computer lords weigh the defenders, arm their men,", "guard, and keep their alliances. Single player" },
 	[M_DBG_25D] = { "Work in progress: the battlefield drawn anew, with", "height and shadows. From the next battle" },
 	[M_DBG_TILT] = { "Work in progress: the field seen at an angle. Needs", "the 2.5D battlefield. From the next battle" },
 	[M_DBG_HG] = { "Work in progress: men on high ground fight better.", "Needs the 2.5D battlefield. Single player" },
@@ -6979,7 +7159,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 	[M_JEN_RESMUL] = { "Wood, iron and stone a season times this; 2x and more", "turn Uncapped resources on. " DESC_HOST },
 	[M_JEN_ARMY] = { "The most men in an army (original 1500); castle", "garrisons follow it. " DESC_HOST },
 	[M_JEN_ICONS] = { "An army's icon shows 2 and 3 men from these shares of", "the army size (in men). " DESC_HOST },
-	[M_JEN_NEUTRAL] = { "Spearmen: unarmed defenders get spears, so a neutral", "county is harder to take. " DESC_HOST },
+	[M_JEN_NEUTRAL] = { "Spearmen: weaker than pikemen, stronger than peasants.", "Peasants: the original. " DESC_HOST },
 	[M_JEN_UNIT] = { "The unit the rows below change (each has its own)", "" },
 	[M_JEN_STAT + US_MELEE] = { "Its strength in close combat.", DESC_HOST },
 	[M_JEN_STAT + US_RDEF] = { "How well it stands up to arrows and bolts.", DESC_HOST },
@@ -6996,6 +7176,7 @@ static const char *const kMenuDesc[M_COUNT][2] = {
 static const char *menu_desc(int i, int line)
 {
 	if (menu_design(i)) return line ? "skirmish castles, from the next siege. Multiplayer: the host's" : "The map its sieges are fought on: its own or one of the";
+	if (i == M_JEN_UNIT && g_unitSel == UNIT_SPEAR) return line ? "Game rules, Units, is on Spearmen" : "Neutral counties' spearmen, when Neutral defenders in";
 	return i >= 0 && i < M_COUNT ? kMenuDesc[i][line != 0] : NULL;
 }
 static int menu_tab_count(int tab)
@@ -7161,6 +7342,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_CO_HOVER: snprintf(v, n, "%s", g_coHover ? "On" : "Off"); break;
 	case M_CO_KEYS: snprintf(v, n, "%s", g_coKeys ? "On (L: the ledger, O: the overlay)" : "Off"); break;
 	case M_SEASONS: snprintf(v, n, "%s", g_seasons ? "On" : "Off (original)"); *restart = g_seasons && !g_hdTiles && !g_artLite; break;
+	case M_NEWART: snprintf(v, n, "%s%s", g_newArt ? "Late 2026 (new)" : "Original look", g_newArt && !g_hdScreens ? " (needs AI art)" : ""); break;
 	case M_TOWNART: snprintf(v, n, "%s", g_town190 ? "Softer (1.9.0)" : "Sharper (new)"); break;
 	case M_DARKTOWN: snprintf(v, n, "%s", !g_darkTown ? "Off" : g_seasons ? "On" : "On (needs the seasons)"); break;
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: { // from the next battle
@@ -7213,6 +7395,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	}
 	case M_FLAG: snprintf(v, n, "%s%s", g_flagWins || *(int *)0x00553030 ? "On (original)" : "Off", g_flagOk ? "" : " (unavailable)"); break;
 	case M_MERCS: snprintf(v, n, "%s%s", (jen_mp_state() == 2 ? mercs_ruled() : g_fixMercs) ? "On" : "Off (original)", g_canMercs ? "" : " (unavailable)"); break;
+	case M_LORDS: snprintf(v, n, "%s%s", fix_on(g_lordsSet) ? "On" : "Off (original)", g_lordsOk && g_allyOk ? "" : " (unavailable)"); break;   // (their next turn)
 	case M_CASTLEUP: snprintf(v, n, "%s%s", fix_on(g_castleUp) ? "On" : "Off (original)", g_canCastleCap ? "" : " (unavailable)"); break;
 	case M_JEN_SPEED: snprintf(v, n, "%s%s", js->speed ? "On" : "Off (original)", g_jeOk[JE_SPEED] ? "" : " (unavailable)"); break;
 	case M_JEN_PLAGUE: snprintf(v, n, "%s%s", js->plague == 2 ? "Off" : js->plague ? "Milder" : "On (original)", g_jeOk[JE_PLAGUE] ? "" : " (unavailable)"); break;
@@ -7223,7 +7406,7 @@ static void menu_value_own(int i, const JenShared *js, char *v, int n, BOOL *res
 	case M_JEN_UNCAP: snprintf(v, n, "%s%s", js->uncap ? "On (99,999,999)" : "Off (original: 999)", g_jeOk[JE_RESCAP] ? "" : " (unavailable)"); break;
 	case M_JEN_RESMUL: snprintf(v, n, "%dx%s%s", js->resMul, js->resMul == 1 ? " (original)" : "", g_jeOk[JE_RESMUL] ? "" : " (unavailable)"); break;
 	case M_JEN_ARMY: snprintf(v, n, "%d%s%s", js->army, js->army == ARMY_SIZE ? " (original)" : "", g_jeOk[JE_ARMY] ? "" : " (unavailable)"); break;
-	case M_JEN_NEUTRAL: snprintf(v, n, "%s%s", js->spear ? "Spearmen" : "Peasants (original)", g_jcOk[JC_NEUTRAL] ? "" : " (unavailable)"); break;
+	case M_JEN_NEUTRAL: snprintf(v, n, "%s%s", js->spear ? "Spearmen (militia)" : "Peasants (original)", g_jcOk[JC_NEUTRAL] ? "" : " (unavailable)"); break;
 	case M_JEN_ICONS:
 		// (about 32 letters fit the scroll beside the labels)
 		if (js->icons && g_jeOk[JE_ICONS]) snprintf(v, n, "%d/5 and %d/5 (%d and %d)", js->icons, js->icons + 1, js->army * js->icons / 5, js->army * (js->icons + 1) / 5);
@@ -7250,11 +7433,11 @@ static const char *const kSystemNoWrite[] = {   // and after it, when Off can't 
 static const char *const kMenuLabel[M_COUNT] = { "Upscaling", "AI art: paintings", "AI art: map, units", "Sharp lettering",
 	"Shore waves", "Frame limit", "Tutorial scrolls", "WASD scrolling", ", and . cycle", "Widescreen *", "Battle zoom-out *",
 	"Army panel", "Fresh letters", "Lords2Resounded", "Drawing", "FPS counter", "Minimap outlines", "Arrow key scrolling",
-	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center", "Town Center art",
+	"Wheel zoom", "County map zoom-out", "Seasons: town, battles", "Darker Town Center", "Town Center art", "Painted screens",
 	"Run as administrator *", "Army bar", "Strength gauge", "Battle report",
 	"Improved pathfinding", "Group cohesion", "Improved engagement", "Mop-Up fix", "Enemy tactics",
 	"Battle speed keys", "Battle controls", "A* routes", "Group speed", "Group lanes", "Waits after chokes", "Catapult stop", "Towers and rams wait", "Mud in filled moats", "Mop-Up archers", "Soldiers in big battles",
-	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "Enemy castle upgrades", "Mercenary fix", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
+	"Enemy sieges need", "Garrison sizes", "Garrison of", "Its garrison", "Flag ends the siege", "Enemy castle upgrades", "Smarter lords", "Mercenary fix", "2.5D battlefield", "Tilted view", "High ground", "County looks", "Your coat of arms", "Open the crests folder", "Show coats of arms",
 	"Go there on letters", "Message history", "Enemy army warning", "Enemy army reports", "Food warning", "Invasion tip fix", "Auto-pause on alerts",
 	"Jen With a B's Mods", "Food ration fix", "Multiplayer messages", "Weather wrecks fields", "Pillaging", "Inner castle door",
 	"Outer castle door", "Field reclaim work", "Reclaim work a season", "Castle garrisons", "Wooden palisade", "Motte and bailey",
@@ -7352,6 +7535,7 @@ static void menu_change(int i)
 	case M_CO_HOVER: g_coHover = !g_coHover; ini_set("Display", "CountyHover", g_coHover); break;
 	case M_CO_KEYS: g_coKeys = !g_coKeys; ini_set("Display", "CountyLedger", g_coKeys); break;
 	case M_SEASONS: g_seasons = !g_seasons; ini_set("Display", "Seasons", g_seasons); seasons_rebind(); break; // the Town Center from its next visit (season_name), its peasants at once
+	case M_NEWART: g_newArt = !g_newArt; ini_set("Display", "PaintedScreens", g_newArt); break; // from the next visit: the screen loads its files then
 	case M_TOWNART: g_town190 = !g_town190; ini_set("Display", "TownCenterArt", !g_town190); seasons_rebind(); break; // likewise
 	case M_DARKTOWN: g_darkTown = !g_darkTown; ini_set("Display", "DarkTownCenter", g_darkTown); seasons_rebind(); break; // likewise
 	case M_BF_PATH: case M_BF_GROUP: case M_BF_ENGAGE: case M_BF_MOPUP: {
@@ -7384,6 +7568,7 @@ static void menu_change(int i)
 	case M_GARRISON: g_garOwn = !g_garOwn; ini_set("Game", "OwnGarrisons", g_garOwn); break;
 	case M_FLAG: g_flagWins = !g_flagWins; ini_set("Game", "FlagVictory", g_flagWins); break;
 	case M_MERCS: g_fixMercs = !g_fixMercs && g_canMercs; ini_set("Game", "MercenariesHiredOnce", g_fixMercs); break;
+	case M_LORDS: g_lordsSet = !g_lordsSet; ini_set("Game", "SmarterLords", g_lordsSet); break;
 	case M_CASTLEUP: g_castleUp = !g_castleUp; ini_set("Game", "CastleUpgrades", g_castleUp); break;   // (their next turn)
 	case M_GKIND: g_garSel = menu_turn(g_garSel, 5); break;
 	case M_GMEN:   // (the next size; Castle garrisons then use the own sizes)
@@ -13787,7 +13972,9 @@ static void cz_span(const cz_buf *cz, int sw, int Y, int x0, int x1);
 static void window_shift(int screen, int sx, int sw, const cz_buf *cz)
 {
 	InterlockedExchange(&g_winShift, 0);
-	if (g_capUi) return;   // the captain's panel is drawn over the whole window, in its own place
+	// The captain's panel and the settings window are drawn over the whole window, in their own place (F10 over an open
+	// scroll moved the settings window with it and cut its left side off).
+	if (g_capUi || g_menuOpen) return;
 	BOOL linger = screen == 0 && g_winLeftT && GetTickCount() - g_winLeftT < 500;
 	if (screen == 0 && g_winLeftT && !linger) { g_winLeftT = 0; g_snapW = 0; g_winLockS = 0; }
 	if (!g_snapW || g_snapW != sw || (!window_screen(screen) && !linger)) return;
@@ -13935,6 +14122,28 @@ static void cz_field_over(const cz_buf *cz, int sw)
 	}
 }
 
+// A save loaded (or a game started) from the menus: the game draws its map (screen 0) while it still counts as the menus
+// (mode 2), so the first pictures of the map were in 4:3 and it then jumped wide (0.2 s; reported 2026-12-27). The last
+// picture stays up instead until a whole frame copied after the wide map was drawn (copies: g_copySeq) is there;
+// LOAD_HOLD_MS at most, so nothing can stay frozen. mapOn: county_map_on; canWide: this map view has a wide form.
+#define LOAD_HOLD_MS 2000
+static BOOL g_wideOverview;   // (below)
+static struct { BOOL on, spent, ready; DWORD t; LONG seq; int lastMode; } g_loadHold;
+static BOOL load_hold(int screen, int mode, BOOL canWide, BOOL mapOn, LONG copies, DWORD now)
+{
+	BOOL starts = mode == 2 || (mode == 3 && g_loadHold.lastMode == 2);
+	g_loadHold.lastMode = mode;
+	if (screen != 0 || !canWide || (mode != 2 && mode != 3)) { g_loadHold.on = g_loadHold.spent = FALSE; return FALSE; }
+	if (!g_loadHold.on) {
+		if (!starts || g_loadHold.spent) return FALSE;
+		g_loadHold.on = TRUE; g_loadHold.ready = FALSE; g_loadHold.t = now;
+	}
+	if (mode == 3 && mapOn && !g_loadHold.ready) { g_loadHold.ready = TRUE; g_loadHold.seq = copies; }
+	else if (g_loadHold.ready && copies != g_loadHold.seq) { g_loadHold.on = FALSE; return FALSE; }
+	if (now - g_loadHold.t >= LOAD_HOLD_MS) { g_loadHold.on = FALSE; g_loadHold.spent = TRUE; return FALSE; }
+	return TRUE;
+}
+
 // Returns FALSE when nothing changed since the last present: the game copies its whole frame to
 // the screen on every pass of its loop, paused or not.
 static BOOL present(void)
@@ -13968,6 +14177,7 @@ static BOOL present(void)
 	}
 	// The county map (mode 3; screen 0, or 39 with a message scroll on it) uses the whole frame.
 	InterlockedExchange(&g_wideScreen, g_off && county_map_on());
+	if (load_hold(screen, mode, g_off && !IN_BATTLE_NOW() && (g_wideOverview || *(int *)0x0057cb18 != 2), g_wideScreen, g_copySeq, GetTickCount())) return FALSE;
 
 	EnterCriticalSection(&g_lock);
 	g_showX = g_wideScreen ? g_off - g_extra : g_off;
@@ -14116,6 +14326,7 @@ static BOOL present(void)
 		tip_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
+		SetRectEmpty(&g_filmOver);
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
@@ -15084,6 +15295,78 @@ static BOOL esc_before_menu(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	return TRUE;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The game's own lists by wheel and page keys: the new game screen's maps (5 rows of up to 40) and the saves and skirmish
+// armies (10 rows). The game moves them a row a click on their arrows. The picking and the arrows are its own routines, so
+// its pictures, sounds, limits and (as a multiplayer host) what the other players are sent stay as they are.
+enum { LIST_NONE, LIST_MAPS, LIST_FILES };
+#define MAP_PICK   ((BYTE *)0x00433905)   // a click on a row of the map list: the row + 1 in 0x59154c
+#define FILES_STEP ((BYTE *)0x00434346)   // the arrows of the file lists: how far in 0x59154c, the list's kind in 0x591550
+#define LIST_ARG   (*(int *)0x0059154c)
+enum { MAP_ROWS = 5, FILE_ROWS = 10, LIST_NOTCH = 3 };
+static void (__cdecl *g_mapPick)(void), (__cdecl *g_filesStep)(void);
+static void lists_init(void)
+{
+	static const BYTE kPick[] = { 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0xa1, 0x4c, 0x15, 0x59, 0x00 }, kStep[] = { 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57 };
+	if (!memcmp(MAP_PICK, kPick, sizeof kPick)) g_mapPick = (void (__cdecl *)(void))MAP_PICK;
+	if (!memcmp(FILES_STEP, kStep, sizeof kStep)) g_filesStep = (void (__cdecl *)(void))FILES_STEP;
+	logf_("lists by wheel and page keys: maps %s, saves %s", g_mapPick ? "on" : "off", g_filesStep ? "on" : "off");
+}
+// The list on the screen now, and its kind for the file lists' arrows (1: saves, three a row; 2: skirmish armies, one a row)
+static int list_now(int *kind)
+{
+	BYTE scr = *(BYTE *)0x004eac50;
+	int page = *(int *)0x005530f0;
+	*kind = 0;
+	if (g_menuOpen || g_capUi) return LIST_NONE;
+	if (scr == 0x35 || scr == 0x36 || (scr == 0x1f && page == 3)) { *kind = 1; return LIST_FILES; }
+	if (scr != 0x1f) return LIST_NONE;
+	if (page == 0xd) { *kind = 2; return LIST_FILES; }
+	if (page == 7 || (page == 8 && *(int *)0x00553248)) return LIST_MAPS;   // (8: a multiplayer lobby, where only the host picks)
+	return LIST_NONE;
+}
+// Moves the list on the screen by rows (+ down). A key's page that finds the map list at its end picks the last (or first) map.
+static BOOL list_scroll(int rows, BOOL key)
+{
+	int kind, list = list_now(&kind);
+	if (list == LIST_FILES && g_filesStep) {
+		int d = kind == 1 ? 3 : 1, wasArg = LIST_ARG, wasKind = *(int *)0x00591550;
+		for (int i = rows < 0 ? -rows : rows; i > 0; i--) { LIST_ARG = rows < 0 ? -d : d; *(int *)0x00591550 = kind; g_filesStep(); }
+		LIST_ARG = wasArg; *(int *)0x00591550 = wasKind;
+		return TRUE;
+	}
+	if (list != LIST_MAPS || !g_mapPick) return FALSE;
+	int n = *(int *)0x00554018, top = *(int *)0x0053e90c, row = *(int *)0x0057cacc;
+	int last = max(0, n - MAP_ROWS), to = max(0, min(last, top + rows)), pick = row;
+	if (n <= 0) return TRUE;
+	if (key && to == top) pick = rows < 0 ? 0 : min(n, MAP_ROWS) - 1;
+	if (to == top && pick == row) return TRUE;
+	int wasArg = LIST_ARG;
+	if (g_clickLog) logf_("map list: %+d rows, from %d to %d of %d, row %d", rows, top, to, n, pick);
+	*(int *)0x0053e90c = to;
+	LIST_ARG = pick + 1;
+	g_mapPick();
+	LIST_ARG = wasArg;
+	return TRUE;
+}
+static BOOL list_key(WPARAM vk)
+{
+	if (vk != VK_PRIOR && vk != VK_NEXT) return FALSE;
+	int kind, page = list_now(&kind) == LIST_FILES ? FILE_ROWS : MAP_ROWS;
+	return list_scroll(vk == VK_PRIOR ? -page : page, TRUE);
+}
+static BOOL list_wheel(WPARAM wp)
+{
+	static int acc;
+	int kind, d = (short)HIWORD(wp);
+	if (!list_now(&kind)) { acc = 0; return FALSE; }
+	if ((acc < 0) != (d < 0)) acc = 0;
+	acc += d;   // (fine wheels send parts of a notch)
+	int by = -(acc / WHEEL_DELTA);
+	acc %= WHEEL_DELTA;
+	return by ? list_scroll(by * LIST_NOTCH, FALSE) : TRUE;
+}
+
 static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
 	int n = msg - WM_REMOTE;
@@ -15202,6 +15485,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
 		ClientToScreen(g_hwnd, &p);   // (the game's window, as wz_wheel converts back with it)
 		WPARAM w = MAKEWPARAM(0, (short)((int)wp * WHEEL_DELTA)); LPARAM l = MAKELPARAM((WORD)(short)p.x, (WORD)(short)p.y);
+		if (list_wheel(w)) return 0;
 		BOOL county = cz_wheel(w, l), ours = county || wz_wheel(w, l);
 		logf_("remote wheel %d at %ld,%ld: %s, zoom level %ld, county map %s", (int)wp, (long)p.x, (long)p.y, ours ? "zoom" : "the game's",
 			(long)g_wzLevel, g_czOut == CZ_MIDDLE ? "middle" : g_czOut ? "zoomed out" : "normal");
@@ -15257,6 +15541,7 @@ static LRESULT remote_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		if (bspeed_key(wp, 0)) { g_bsEatChar = FALSE; return 0; }   // (the driver types no character after it)
 		if (hold_key(wp, 0)) { g_holdEatChar = FALSE; return 0; }   // (as bspeed_key)
 		if (save_key(wp, 0)) return 0;
+		if (list_key(wp)) return 0;   // (as window_proc)
 		if ((wp == VK_OEM_COMMA || wp == VK_OEM_PERIOD) && cycle_key(wp == VK_OEM_PERIOD ? 1 : -1)) return 0;
 		if (alerts_key(WM_KEYDOWN, wp)) { alerts_key(WM_CHAR, 0); return 0; }   // (as window_proc; no character follows)
 		if (co_key(WM_KEYDOWN, wp)) return 0;   // (as window_proc)
@@ -16095,6 +16380,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_CHAR && menu_char((int)wp)) return 0;   // a number or a name typed in it
 	if (msg == WM_KEYDOWN && bspeed_key(wp, lp)) return 0;   // the battle speed keys
 	if (msg == WM_KEYDOWN && save_key(wp, lp)) return 0;     // quicksave and quickload (F6, F7)
+	if (msg == WM_KEYDOWN && list_key(wp)) return 0;         // Page Up and Page Down in the map list and the saves
 	if (msg == WM_CHAR && bspeed_char(wp)) return 0;
 	if (msg == WM_KEYDOWN && hold_key(wp, lp)) return 0;   // H: hold position
 	if (msg == WM_CHAR && hold_char(wp)) return 0;
@@ -16140,6 +16426,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	// was lost, and so was A's click soon after another: there it is a press. Classic's battle keeps the game's own.
 	if (msg == WM_LBUTTONDBLCLK && bc_input()) msg = WM_LBUTTONDOWN;
 	if (msg == WM_LBUTTONDOWN) bc_press(FALSE);
+	if (msg == WM_MOUSEWHEEL && list_wheel(wp)) return 0;    // the map list and the saves
 	if (msg == WM_MOUSEWHEEL && (cz_wheel(wp, lp) || wz_wheel(wp, lp))) return 0;   // the county map or a battle's field: the wheel zoom
 	if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_LBUTTONDBLCLK) {   // the army bar's cards: theirs, not the game's (press and release)
 		int px, py, pw;
@@ -17049,6 +17336,18 @@ static int player_armies(void);
 // game coords: < and >, at the name plate's outer edges (its parchment is about x 480..637): long county
 // names ("Gloucestershire") reach almost from edge to edge, and bigger arrows further in covered their letters
 static const RECT kCycleBtn[2] = { { 483, 164, 495, 179 }, { 623, 164, 635, 179 } };
+// The selected county (0x57c93c), for the presenter's thread too. The game works it out again in every draw of the map
+// (from the cells in view): in the zoomed-out one (cz_draw), until its values are put back, it is the
+// county most in that wider view, and the arrows vanished for a picture whenever one was shown just then.
+static volatile LONG g_czCounty;   // what it was before that draw, while it runs (0: none runs)
+static int county_shown(void)
+{
+	int held = g_czCounty;
+	if (held) return held;
+	int c = *(volatile int *)0x0057c93c;
+	held = g_czCounty;   // (one began meanwhile)
+	return held ? held : c;
+}
 static BOOL cycle_btn_rect(int b, RECT *r)
 {
 	if (!g_cycleOn || g_menuOpen || g_capUi || *(int *)0x0052af94 != 3 || *(int *)0x0057c8fc != 0 || *(int *)0x0057cb18 == 2) return FALSE;
@@ -17059,7 +17358,7 @@ static BOOL cycle_btn_rect(int b, RECT *r)
 		SetRect(r, b ? AP_X + AP_W - 24 : AP_X + 8, AP_Y + AP_H - 40, b ? AP_X + AP_W - 8 : AP_X + 24, AP_Y + AP_H - 22);
 		return TRUE;
 	}
-	int c = *(int *)0x0057c93c; // the name plate is up for the player's own county
+	int c = county_shown(); // the name plate is up for the player's own county
 	if (s != 0 || c <= 0 || c >= 32 || ((BYTE *)0x0053f9b5)[c * 0x300] != *(int *)0x0057c8cc) return FALSE;
 	*r = kCycleBtn[b];
 	return TRUE;
@@ -20284,6 +20583,7 @@ static BOOL cz_draw(void)
 	// the game's data as it is; then what the last zoomed-out draw left (still the game's own underneath)
 	BYTE *data = (BYTE *)CZ_LO;
 	memcpy(snap, data, CZ_HI - CZ_LO);
+	InterlockedExchange(&g_czCounty, *(int *)0x0057c93c);   // (county_shown)
 	for (int i = 0; i < g_czKeptN; i++) {
 		BYTE *q = data + (g_czKept[i].addr - CZ_LO);
 		if (*q == g_czKept[i].game) *q = g_czKept[i].ours;
@@ -20318,6 +20618,7 @@ static BOOL cz_draw(void)
 		}
 	}
 	g_czKeptN = kept;
+	InterlockedExchange(&g_czCounty, 0);
 	if (check && memcmp(data, snap, CZ_HI - CZ_LO)) {
 		int j = 0; while (j < CZ_HI - CZ_LO && data[j] == snap[j]) j++;
 		logf_("county zoom: the game's data not put back (0x%08lx: %02x, was %02x)", (unsigned long)(CZ_LO + j), j < CZ_HI - CZ_LO ? data[j] : 0, j < CZ_HI - CZ_LO ? snap[j] : 0);
@@ -22872,6 +23173,91 @@ static BOOL ai_hold_hill(int g, int side)
 	return TRUE;
 }
 
+// Hits, kept until the side thinks. The game's own mark on a hit group (+0x0c) lasts about 50 steps and the groups
+// think every 200, so most hits were never seen: men stood under arrows (issue 37, the audit of 2026-12-27). Looked at
+// every step (ai_hits_note); a hit counts for AI_HIT_KEEP steps. A group under fire that has lost AI_GRP_LOSS percent of
+// its men since the shooting began makes its side act, also in defence.
+#define AI_HIT_KEEP 220
+#define AI_GRP_LOSS 10
+static unsigned g_aiHitAt[0x51];     // the step the group was last hit (+ 1; 0 = never; per battle)
+static short g_aiHitMen[0x51];       // its men when this shooting began
+static unsigned g_aiHitStep;
+static BOOL ai_hit_now(int h, int side)
+{
+	int att = GRP_S(h, 0x0a);
+	return GRP_B(h, 0x0c) && att > 0 && att < 0x51 && GRP_B(att, 0x00) && GRP_B(att, 0x00) != side;
+}
+static BOOL ai_hit(int h) { return g_aiHitAt[h] && g_btick + 1 - g_aiHitAt[h] <= AI_HIT_KEEP; }
+static void ai_hits_note(void)
+{
+	if (g_aiHitStep == g_btick + 1) return;   // (once a step, whichever group comes first)
+	g_aiHitStep = g_btick + 1;
+	for (int h = 1; h < 0x51; h++) {
+		int side = GRP_B(h, 0x00);
+		if (!side || GRP_B(h, 0x01) || !GRP_B(h, 0x02) || !ai_hit_now(h, side)) continue;
+		if (!ai_hit(h)) g_aiHitMen[h] = (short)ai_group_men(h);
+		g_aiHitAt[h] = g_btick + 1;
+	}
+}
+static int ai_shot_loss(int h)   // the percent of its men a group under fire has lost to it (0: not under fire)
+{
+	return ai_hit(h) && g_aiHitMen[h] > 0 ? 100 - ai_group_men(h) * 100 / g_aiHitMen[h] : 0;
+}
+
+// Stuck groups. A group that comes no nearer to the enemy for AI_STUCK_STEPS while its side attacks (behind a wood, at
+// a bank) held up the whole side: no group goes more than a step ahead of the rearmost. It isn't waited for any more,
+// and is sent along the way its men can really walk (ai_way_step) until it has come AI_LEG_MIN nearer; a side whose
+// groups are all stuck goes over to the charge (each unit then finds its own way).
+#define AI_STUCK_STEPS 1200
+#define AI_WAY_STEP 10
+static short g_aiNearest[0x51];      // the least distance to the enemy it has come to in this attack
+static unsigned g_aiNearSince[0x51]; // ... and when (+ 1; 0 = not attacking)
+static BYTE g_aiStuck[0x51];
+static void ai_stuck_note(int h, int side, int d)
+{
+	if (!g_aiNearSince[h] || d + (g_aiStuck[h] ? AI_LEG_MIN - 1 : 0) < g_aiNearest[h]) {
+		if (g_aiStuck[h] && g_blog) blog("ai %s g%d: on its way again, %d cells from the enemy", kAiLevel[g_aiLevel], h, d);
+		g_aiNearest[h] = (short)d; g_aiNearSince[h] = g_btick + 1; g_aiStuck[h] = 0;
+	}
+	else if (!g_aiStuck[h] && d > AI_CHARGE_DIST + AI_LINE_SLACK && g_btick + 1 - g_aiNearSince[h] >= AI_STUCK_STEPS) {
+		// (a group only waiting for a slower one isn't stuck: then somebody else of its side is behind it)
+		for (int o = 1; o < 0x51; o++)
+			if (o != h && ai_melee_group(o, side) && !g_aiStuck[o] && ai_nearest_enemy_at(side, GRP_S(o, 0x1e), GRP_S(o, 0x20), NULL, NULL, FALSE) > d + 1) return;
+		g_aiStuck[h] = 1;
+		for (int o = 1; o < 0x51; o++) if (o != h && g_aiNearSince[o] && !g_aiStuck[o] && GRP_B(o, 0x00) == side) g_aiNearSince[o] = g_btick + 1;   // (those that waited for it start afresh)
+		if (g_blog) blog("ai %s g%d %s: stuck %d cells from the enemy, not waited for", kAiLevel[g_aiLevel], h, ai_kind_name(GRP_B(h, 0x08)), d);
+	}
+}
+// The cell AI_WAY_STEP along the shortest walk from x,y to tx,ty over open ground; FALSE when there is no such walk
+// (a crossing the men can't pass, or x,y is shut in).
+static BOOL ai_way_step(int side, int *x, int *y, int tx, int ty)
+{
+	static short q[6400], far_[6400];
+	int head = 0, tail = 0, sx = *x, sy = *y;
+	ai_reach_build(side);
+	if (!ai_reach_near(&sx, &sy, 4) || !ai_reach_near(&tx, &ty, 6)) return FALSE;
+	for (int i = 0; i < 6400; i++) far_[i] = -1;
+	far_[ty * 80 + tx] = 0; q[tail++] = (short)(ty * 80 + tx);
+	while (head < tail && far_[sy * 80 + sx] < 0) {
+		int u = q[head++], ux = u % 80, uy = u / 80;
+		for (int k = 0; k < 8; k++) {   // (straight steps first: a straighter way)
+			static const signed char dx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, dy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+			int vx = ux + dx[k], vy = uy + dy[k], v = vy * 80 + vx;
+			if (!ai_open(vx, vy) || !g_aiReach[v] || far_[v] >= 0) continue;
+			far_[v] = far_[u] + 1; q[tail++] = (short)v;
+		}
+	}
+	if (far_[sy * 80 + sx] < 1) return FALSE;
+	for (int n = 0; n < AI_WAY_STEP && far_[sy * 80 + sx] > AI_CHARGE_DIST; n++) {
+		int bx = sx, by = sy;
+		for (int yy = sy - 1; yy <= sy + 1; yy++) for (int xx = sx - 1; xx <= sx + 1; xx++)
+			if (far_[yy * 80 + xx] >= 0 && far_[yy * 80 + xx] < far_[by * 80 + bx]) { bx = xx; by = yy; }
+		sx = bx; sy = by;
+	}
+	*x = sx; *y = sy;
+	return TRUE;
+}
+
 static void ai_melee_think(int g)
 {
 	int side = GRP_B(g, 0x00);
@@ -22879,17 +23265,20 @@ static void ai_melee_think(int g)
 	if (ai_rescue(g)) return;
 	if (as_parked(side)) return;   // parked before a crossing the enemy holds: the assault moves it (ai_assault_step)
 	if (g_aiCharge[side]) { ai_charge(g); return; }
-	int farthest = 0, groups = 0, fighting = 0, archers = 0, close = 0, sx = 0, sy = 0, units = 0;
-	BOOL hit = FALSE;
+	int farthest = 0, groups = 0, stuckGroups = 0, fighting = 0, archers = 0, close = 0, sx = 0, sy = 0, units = 0, shotLoss = 0;
+	BOOL hit = FALSE, attack = *(int *)0x004eea98 > *(int *)0x0057c8b4;
 	for (int h = 1; h < 0x51; h++) {
 		if (GRP_B(h, 0x00) != side || GRP_B(h, 0x01) || !GRP_B(h, 0x02)) continue;
-		int att = GRP_S(h, 0x0a);
-		if (GRP_B(h, 0x0c) && att > 0 && att < 0x51 && GRP_B(att, 0x00) && GRP_B(att, 0x00) != side) hit = TRUE;
+		if (ai_hit_now(h, side) || ai_hit(h)) hit = TRUE;
 		if (GRP_B(h, 0x08) == 1) archers++;
 		if (!ai_melee_group(h, side)) continue;
-		int d = ai_nearest_enemy_at(side, GRP_S(h, 0x1e), GRP_S(h, 0x20), NULL, NULL, FALSE);
-		if (d < 999 && d > farthest) farthest = d;
+		int d = ai_nearest_enemy_at(side, GRP_S(h, 0x1e), GRP_S(h, 0x20), NULL, NULL, FALSE), l = ai_shot_loss(h);
+		if (l > shotLoss) shotLoss = l;
+		if (!attack) { g_aiNearSince[h] = 0; g_aiStuck[h] = 0; }
+		else if (d < 999) ai_stuck_note(h, side, d);
 		groups++;
+		if (g_aiStuck[h]) { stuckGroups++; continue; }
+		if (d < 999 && d > farthest) farthest = d;
 	}
 	for (int i = 1; i < 0x51; i++) {
 		BYTE *f = FIG(i);
@@ -22897,10 +23286,10 @@ static void ai_melee_think(int g)
 		if (f[0x31] == 4) fighting++;
 		if (!f[0x16a]) { sx += FIG_S(i, 0x20); sy += FIG_S(i, 0x22); units++; }
 	}
-	if (*(int *)0x004eea98 > *(int *)0x0057c8b4) {   // attack
+	if (attack) {
 		// (the steps are kept as step + 1, so 0 means not yet)
 		if (!g_aiAttackSince[side]) g_aiAttackSince[side] = g_btick + 1;
-		if (!g_aiReadySince[side] && groups && farthest <= AI_CHARGE_DIST + AI_LINE_SLACK) g_aiReadySince[side] = g_btick + 1;
+		if (!g_aiReadySince[side] && groups > stuckGroups && farthest <= AI_CHARGE_DIST + AI_LINE_SLACK) g_aiReadySince[side] = g_btick + 1;
 		unsigned attacking = g_btick + 1 - g_aiAttackSince[side];
 		char why[64] = "";
 		BOOL planned = !hit && !fighting;   // (no contact yet: the side picks its moment)
@@ -22911,17 +23300,28 @@ static void ai_melee_think(int g)
 			int men = ai_side_men(side), lost = g_aiMenStart[side] ? 100 - men * 100 / g_aiMenStart[side] : 0;
 			if (gap <= AI_FIRE_NEAR) snprintf(why, sizeof why, "hit, %d cells away", gap);
 			else if (lost >= AI_FIRE_LOSS) snprintf(why, sizeof why, "hit, lost %d%% of its men", lost);
+			else if (shotLoss >= AI_GRP_LOSS && gap <= AI_CHARGE_FAR) snprintf(why, sizeof why, "a group lost %d%% of its men to shots", shotLoss);
 			hit = FALSE;
 		}
 		if (why[0]) {}
 		else if (hit) snprintf(why, sizeof why, "hit");
 		else if (fighting) snprintf(why, sizeof why, "%d units fighting", fighting);
+		else if (groups && stuckGroups == groups) snprintf(why, sizeof why, "every group is stuck");
 		else if (attacking >= AI_CHARGE_STEPS && farthest <= AI_CHARGE_FAR) snprintf(why, sizeof why, "attacking for %u steps", attacking);
 		else if (g_aiReadySince[side] && (!archers || g_btick + 1 - g_aiReadySince[side] >= AI_VOLLEY_STEPS))
 			snprintf(why, sizeof why, "in place, %d cells away", farthest);
 		if (why[0]) { ai_side_charges(side, why); g_aiChargeAtt[side] = planned; ai_charge(g); return; }
 		int tx, ty, x, y;
 		if (!units || ai_nearest_enemy_at(side, sx / units, sy / units, &tx, &ty, FALSE) >= 999) return;
+		if (g_aiStuck[g]) {
+			x = GRP_S(g, 0x1e); y = GRP_S(g, 0x20);
+			if (ai_way_step(side, &x, &y, tx, ty)) {
+				if (!ai_group_walking(g)) GRP_S(g, 0x22) = GRP_S(g, 0x24) = -99;   // (sent even next to the old point)
+				if (cheb(x, y, GRP_S(g, 0x22), GRP_S(g, 0x24)) > AI_LEG_SAME && ai_order(g, x, y) && g_blog)
+					blog("ai %s g%d %s: the long way round, to %d,%d", kAiLevel[g_aiLevel], g, ai_kind_name(GRP_B(g, 0x08)), x, y);
+			}
+			return;
+		}
 		int d = ai_nearest_enemy_at(side, GRP_S(g, 0x1e), GRP_S(g, 0x20), NULL, NULL, FALSE);
 		int line = max(AI_CHARGE_DIST, farthest - AI_ADVANCE_STEP), want = max(line, d - AI_ADVANCE_STEP);
 		if (want >= d) return;
@@ -22964,6 +23364,7 @@ static void ai_melee_think(int g)
 	if (close >= AI_DEF_UNITS) snprintf(why, sizeof why, "%d enemy units close", close);
 	else if (fighting >= AI_DEF_UNITS) snprintf(why, sizeof why, "%d units fighting", fighting);
 	else if (lost >= AI_DEF_LOSS) snprintf(why, sizeof why, "lost %d%% of its men", lost);
+	else if (shotLoss >= AI_GRP_LOSS) snprintf(why, sizeof why, "a group lost %d%% of its men to shots", shotLoss);
 	if (why[0]) { ai_side_charges(side, why); ai_charge(g); }
 	else ai_hold_hill(g, side);
 }
@@ -22973,6 +23374,7 @@ static void ai_melee_tick(int g)
 	int side = GRP_B(g, 0x00);
 	if (!g_aiMenStart[side]) g_aiMenStart[side] = ai_side_men(side);
 	if (!g_aiGrpMen[g]) g_aiGrpMen[g] = (short)ai_group_men(g);
+	ai_hits_note();
 	if (++GRP_S(g, 0x1c) > 199 && !GRP_B(g, 0x0d)) {
 		GRP_S(g, 0x1c) = 0;
 		ai_melee_think(g);
@@ -26864,6 +27266,7 @@ static void __cdecl h_cl_think(void)
 	}
 	o_cl_think();
 }
+#include "siege_ai.h"
 static void ew_install(BOOL figLoop)
 {
 	static const BYTE kT[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C }, kF[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x04 };   // push ebp; mov ebp,esp; sub esp,n
@@ -26874,6 +27277,7 @@ static void ew_install(BOOL figLoop)
 		hook_code((BYTE *)0x0048ce81, kF, sizeof kF, h_ew_fill, &o_ew_fill) &&
 		hook_code((BYTE *)0x0048d013, kR, sizeof kR, h_ew_gather, &o_ew_gather);
 	logf_("towers and rams wait %s", !g_ewOk ? "failed" : g_fixEngineWait ? "on" : "off");
+	sa_install();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -28367,9 +28771,12 @@ static void battle_reset(void)
 	g_scDraw = g_scCan && (g_scKey > 0 || g_b25dSet);
 	g_hgValid = FALSE; g_hgSeq = 0; g_hgSteps[0] = g_hgSteps[1] = 0; memset(g_aiPosSet, 0, sizeof g_aiPosSet);
 	g_aiLevel = g_aiOk ? g_aiLevelSet : 0; g_aiDecided = FALSE; g_aiAttack = FALSE; g_aiWeighs = 0; g_aiInvader = FALSE;
+	sa_reset();
 	memset(g_aiCharge, 0, sizeof g_aiCharge); memset(g_aiChargeAtt, 0, sizeof g_aiChargeAtt); memset(g_aiMenStart, 0, sizeof g_aiMenStart); memset(g_aiReadySince, 0, sizeof g_aiReadySince);
 	memset(g_aiAttackSince, 0, sizeof g_aiAttackSince);
 	memset(g_aiGrpMen, 0, sizeof g_aiGrpMen); memset(g_aiTarget, 0, sizeof g_aiTarget);
+	memset(g_aiHitAt, 0, sizeof g_aiHitAt); memset(g_aiHitMen, 0, sizeof g_aiHitMen); g_aiHitStep = 0;
+	memset(g_aiNearest, 0, sizeof g_aiNearest); memset(g_aiNearSince, 0, sizeof g_aiNearSince); memset(g_aiStuck, 0, sizeof g_aiStuck);
 	memset(g_aiCharged, 0, sizeof g_aiCharged); memset(g_aiBack, 0, sizeof g_aiBack); memset(g_aiRescue, 0, sizeof g_aiRescue);
 	// F10, Battles: the fixes switched between battles only, never in the middle of one
 	g_fixJitter = g_bfSet[BF_PATH] && g_bfOk[BF_PATH]; g_fixGroupMove = g_bfSet[BF_GROUP] && g_bfOk[BF_GROUP];
@@ -28711,17 +29118,29 @@ static BOOL ab_report_ready(void)
 	ab_report_log();
 	return TRUE;
 }
+static BOOL ab_militia(void)   // the enemy is a neutral county whose pikemen are the militia
+{
+	for (int i = 1; i < 0x51; i++) if (g_abT.side[i] == MILITIA_OWNER && g_abT.me != MILITIA_OWNER) return militia_owner(MILITIA_OWNER);
+	return FALSE;
+}
 // The report's lines: the kinds either side had, theirs at the start and left (0 you, 1 the enemy). 0: no report.
 static int ab_report_get(int start[2][16], int left[2][16], int *secs, const char *name[16])
 {
 	int lf[2][AB_KINDS], n = 0;
-	_Static_assert(AB_KINDS <= 16, "the report's lines");
+	_Static_assert(AB_KINDS < 16, "the report's lines");
 	if (!ab_report_ready()) return 0;
 	ab_left(g_abLast, g_abT.me, lf);
 	for (int k = 0; k < AB_KINDS; k++) {
 		if (!g_abT.startSum[0][k] && !g_abT.startSum[1][k]) continue;
 		for (int a = 0; a < 2; a++) { start[a][n] = g_abT.startSum[a][k]; left[a][n] = lf[a][k]; }
 		name[n++] = kAbKind[k];
+		if (k != 4 || !g_abT.startSum[1][k] || !ab_militia()) continue;
+		if (g_abT.startSum[0][k]) {   // your pikemen and their militia: a row each
+			start[1][n - 1] = left[1][n - 1] = start[0][n] = left[0][n] = 0;
+			start[1][n] = g_abT.startSum[1][k]; left[1][n] = lf[1][k];
+			n++;
+		}
+		name[n - 1] = "Spearmen";
 	}
 	*secs = (int)(g_abMs / 1000);
 	return n;
@@ -29455,6 +29874,7 @@ static int __cdecl h_wheat_scale(int county, int grain)
 static BOOL g_fixLoadMap = TRUE;   // [Game] LoadFix
 static void (*g_buildCostMap)(void) = (void (*)(void))0x0046ff43;   // (a test's own in the tests)
 static int g_loadMapBuilt;   // loads after which the map was built (the log's)
+static void sl_forget(void);   // lords_ai.h: the computer lords' waiting starts afresh
 static int __cdecl h_save_read(const char *name)
 {
 	ev_load_in();
@@ -29462,6 +29882,7 @@ static int __cdecl h_save_read(const char *name)
 	int r = o_save_read(name);
 	if (g_mapsReading && r == 0) maps_for_save();
 	g_mapsReading = FALSE;
+	if (r == 0) sl_forget();
 	if (r == 0 && rule_on(RU_LOADMAP, g_fixLoadMap)) {
 		g_buildCostMap();
 		if (g_loadMapBuilt++ < 20) logf_("load fix: move-cost map built after loading %s", name ? name : "?");
@@ -29752,11 +30173,12 @@ static int lsiege_garrison(int a, int c)
 	if (S3_CTY(c, 0x1c2) || (S3_CTY(c, 0x1c3) == 1 && !S3_CTY(c, 0x1c1)) || S3_ARMY(g, 0x19a)) return -1;
 	return S3_MEN(g);
 }
-// TRUE: on Legendary, that siege would start with fewer men than needed.
+#include "lords_ai.h"
+// TRUE: that siege would start with fewer men than needed (Enemy sieges), or the county is too strong (Smarter lords).
 static BOOL lsiege_weak(int a, int c)
 {
 	int g;
-	return lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g);
+	return lords_weak(a, c) || (lsiege_on() && (g = lsiege_garrison(a, c)) >= 0 && S3_MEN(a) < lsiege_need(g));
 }
 // FUN_004a0649 (player, from county), with the army: the same scores, castles this army is too weak for left out.
 static int lsiege_pick(unsigned player, int from, int army)
@@ -29793,17 +30215,54 @@ static void lsiege_log(int a, int c, const char *what, int to)
 	if (a <= 0 || a >= 0x97 || (last[a][0] == c && last[a][1] == (BYTE)(what[0] + to))) return;
 	last[a][0] = (BYTE)c; last[a][1] = (BYTE)(what[0] + to);
 	int g = S3_GARRISON(c);
+	if (!lsiege_on() || lsiege_garrison(a, c) < 0) {
+		logf_("enemy lords: army %d (lord %d, %d men, strength %d) too weak for county %d (its defence %d): %s %d", a, (signed char)S3_ARMY(a, 0), S3_MEN(a), g_armyStr(a), c, sl_def(c), what, to);
+		return;
+	}
 	logf_("enemy sieges: army %d (lord %d, %d men) too weak for county %d's castle (garrison %d, needs %d): %s %d",
 		a, (signed char)S3_ARMY(a, 0), S3_MEN(a), c, g > 0 && g < 0x97 ? S3_MEN(g) : 0,
 		lsiege_need(g > 0 && g < 0x97 ? S3_MEN(g) : 0), what, to);
 }
 // The lord's too-weak armies gather (1.9.1: before, a turned-away army was left with no target and marked busy, so
 // neither its roaming step nor the lord's campaign moved it again: the lord kept raising armies that stood apart).
+// Since 1.10.5 they gather across the lord's counties (lsiege_rally): before, each waited in the county it stood in, so
+// two armies in neighbouring counties that were strong enough together never met (the user's save 000).
 // b waits in county home: one of the lord's armies on the map there, roaming, with no target, not in a castle or a siege.
 static BOOL lsiege_waits(int b, unsigned owner, int home)
 {
 	return b > 0 && b < 0x97 && S3_ARMY(b, 8) == 1 && (unsigned)(signed char)S3_ARMY(b, 0) == owner && S3_ARMY(b, 0x10) == home &&
 		S3_ARMY(b, 0x1a) == 2 && !S3_ARMY(b, 0x151) && !S3_ARMY(b, 0x198) && !S3_ARMY(b, 0x199);
+}
+// Where army a gathers: the lord's biggest waiting army in his counties joined to county home (a itself when it is the
+// biggest: it waits). The others that fit with it under the army limit, the biggest first, are marked in in[]: they walk
+// to it. 0: a doesn't fit. Every army of the lord reckons the same, so they agree without keeping any orders.
+static int lsiege_rally(int a, unsigned owner, int home, BYTE in[0x97])
+{
+	BYTE own[64] = { 0 }, seen[0x97] = { 0 };
+	int todo[64], n = 0, cn = counties_n(), best = 0, sum = 0;
+	DWORD lim = army_limit();
+	memset(in, 0, 0x97);
+	if (home <= 0 || home > cn) return 0;
+	own[home] = 1; todo[n++] = home;
+	for (int i = 0; i < n; i++)
+		for (int k = 0; k < 16; k++) {   // its neighbours (county +0x5c, ended by 0)
+			int c = S3_CTY(todo[i], 0x5c + k);
+			if (!c || c > cn) break;
+			if (!own[c] && S3_CTY(c, 5) == owner) own[c] = 1, todo[n++] = c;
+		}
+	for (;;) {
+		int m = 0;
+		for (int b = 1; b < 0x97; b++) {
+			int c = S3_ARMY(b, 0x10);
+			if (!seen[b] && (b == a || (c > 0 && c <= cn && own[c] && lsiege_waits(b, owner, c))) && (!m || S3_MEN(b) > S3_MEN(m))) m = b;
+		}
+		if (!m) break;
+		seen[m] = 1;
+		if (best && lim && (DWORD)(sum + S3_MEN(m)) > lim) continue;
+		if (!best) best = m;
+		sum += S3_MEN(m); in[m] = 1;
+	}
+	return in[a] ? best : 0;
 }
 static void lsiege_glog(int a, const char *what, int to)
 {
@@ -29814,7 +30273,7 @@ static void lsiege_glog(int a, const char *what, int to)
 	logf_("enemy sieges: army %d (lord %d, %d men) gathers men: %s %d", a, (signed char)S3_ARMY(a, 0), S3_MEN(a), what, to);
 }
 // For army a with no target in reach: walk to the biggest waiting army of its lord in the lord's county nearest it, to
-// merge with it (the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
+// merge with it, or to his biggest one in the counties joined to it (lsiege_rally; the game merges two of a lord's armies on one cell, up to the army limit), else to that county's
 // centre; TRUE: the game should walk it there. FALSE: it waits where it stands, free for the lord's orders (+0x150,
 // as the game marks an army that has arrived), as the biggest one there or with no room to merge.
 static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
@@ -29823,12 +30282,16 @@ static BOOL lsiege_gather(int a, int from)   // (from: the county it stands in)
 	int now = S3_ARMY(a, 0x10), home = lsiege_home(owner, from);
 	S3_ARMY(a, 0x151) = 0;
 	if (home) {
+		lords_call_guards((int)owner, home);
 		int m = 0, best = -1;
+		BYTE in[0x97];
+		int r = lsiege_rally(a, owner, home, in);
 		if (now == home) m = a, best = S3_MEN(a);
 		for (int b = 1; b < 0x97; b++)
-			if (b != a && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
+			if (b != a && (r || !in[b]) && lsiege_waits(b, owner, home) && (S3_MEN(b) > best || (S3_MEN(b) == best && b < m))) m = b, best = S3_MEN(b);
 		DWORD lim = army_limit();
 		if (m && m != a && lim && (DWORD)(S3_MEN(a) + S3_MEN(m)) > lim) m = now == home ? a : 0;   // no room: wait apart
+		if (r && r != a) m = r;   // (in another of his counties, maybe)
 		if (m && m != a) {
 			lsiege_glog(a, "joins army", m);
 			S3_ARMY(a, 0x150) = 0;
@@ -29896,19 +30359,22 @@ static void __cdecl h_ai_walk(int army, unsigned county)
 }
 static int __cdecl h_ai_target(unsigned player, int from)
 {
-	if (g_lsiegeArmy && lsiege_on() && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
+	if (g_lsiegeArmy && (lsiege_on() || lords_on()) && computer_army(g_lsiegeArmy)) return lsiege_pick(player, from, g_lsiegeArmy);
 	return o_ai_target(player, from);
 }
 static int __cdecl h_ai_roam(int army)
 {
+	sl_season();
+	if (lords_duty(army)) return 1;
 	int was = g_lsiegeArmy, skipped = g_lsiegeSkipped;
 	g_lsiegeArmy = army; g_lsiegeSkipped = 0; g_lsiegeHold = 0;
 	int r = o_ai_roam(army);
 	if (g_lsiegeHold == army) r = 0;   // turned away to wait where it stands
 	// nothing in reach because of the rule (not a siege of its own, not an order): it gathers with the lord's others
-	if (!r && g_lsiegeSkipped && lsiege_on() && computer_army(army) && !S3_ARMY(army, 0x199) && !S3_ARMY(army, 0x151) &&
+	if (!r && g_lsiegeSkipped && (lsiege_on() || lords_on()) && computer_army(army) && !S3_ARMY(army, 0x199) && !S3_ARMY(army, 0x151) &&
 		S3_ARMY(army, 0x1a) == 2)
 		r = lsiege_gather(army, S3_ARMY(army, 0x10));
+	sl_wait_set(army, !r && lords_on() && computer_army(army) && !S3_ARMY(army, 0x199) ? min(sl_wait(army) + 1, 20) : r && !S3_ARMY(army, 0x151) ? sl_wait(army) : 0);
 	g_lsiegeArmy = was; g_lsiegeSkipped = skipped;
 	return r;
 }
@@ -30460,6 +30926,7 @@ static void mp_session_start(char *dir, size_t size)
 		kBcName[g_battleControls], kBcHostName[g_hostBattleControls]);
 	fprintf(f, "  MopUpFix=%d CastleCapFix=%d CastleUpgrades=%d WheatFix=%d SiegeGarrisonFix=%d LoadFix=%d MarchFix=%d MercenariesHiredOnce=%d RunInBackground=%d RetreatFix=%d\n",
 		g_fixMopUp, g_fixCastleCap, g_castleUp, g_fixWheat, g_fixSiegeGarrison, g_fixLoadMap, g_fixMarch, g_fixMercs, g_runBackground, g_fixRetreat);
+	fprintf(f, "  SmarterLords=%d\n", g_lordsSet);
 	fprintf(f, "this player: %d; game speed %d\n\n", *(int *)0x0057c8cc, *(int *)0x0053f230);
 	fclose(f);
 	logf_("multiplayer session log: %s (connection: %s)", dir, conn);
@@ -31308,6 +31775,7 @@ static void mf_install(void)
 {
 	g_moreFigures = GetPrivateProfileIntA("Game", "MoreFigures", 0, g_iniPath) != 0;
 	g_mfParts = GetPrivateProfileIntA("Debug", "MoreFiguresParts", MF_ALL, g_iniPath) & MF_ALL;
+	g_milTest = GetPrivateProfileIntA("Debug", "TestMilitia", 0, g_iniPath) != 0;
 	GetPrivateProfileStringA("Debug", "TestArmies", "", g_mfTest, sizeof g_mfTest, g_iniPath);
 	static const BYTE kBuild[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10 };   // push ebp; mov ebp,esp; sub esp,10h
 	static const BYTE kTiers[] = { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57 };   // push ebp; mov ebp,esp; push ebx/esi/edi
@@ -31616,6 +32084,15 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x004a0649, kStep10, sizeof kStep10, h_ai_target, &o_ai_target) &&
 		hook_code((BYTE *)0x004a5b1f, kStep04, sizeof kStep04, h_ai_roam, &o_ai_roam) &&
 		hook_code((BYTE *)0x0049fda5, kStep04, sizeof kStep04, h_ai_campaign, &o_ai_campaign);
+	static const BYTE kStep0c[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C };
+	g_allyOk = hook_code((BYTE *)0x004a16f7, kNoLocals, sizeof kNoLocals, h_la_war, &o_la_war) &&
+		hook_code((BYTE *)0x004a01ea, kStep04, sizeof kStep04, h_la_leader, &o_la_leader);
+	g_lordsOk = g_lsiegeOk && hook_code((BYTE *)0x004a03f2, kStep10, sizeof kStep10, h_la_pick, &o_la_pick) &&
+		hook_code((BYTE *)0x0049f977, kStep0c, sizeof kStep0c, h_la_campaign, &o_la_campaign) &&
+		hook_code((BYTE *)0x004a50ae, kStep18, sizeof kStep18, h_la_levy, &o_la_levy) &&
+		hook_code((BYTE *)0x004673b8, kStep0c, sizeof kStep0c, h_la_nearest, &o_la_nearest);
+	g_lordsSet = GetPrivateProfileIntA("Game", "SmarterLords", 1, g_iniPath) != 0;
+	logf_("smarter lords %s%s%s", g_lordsSet ? "on" : "off", g_lordsOk ? "" : " (hooks failed: off)", g_allyOk ? "" : " (alliances: hooks failed)");
 	int ls = GetPrivateProfileIntA("Game", "EnemySieges", 0, g_iniPath);   // (0 = Any army, the default)
 	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
 	if (g_lsiegeSet) logf_("enemy sieges (%dx the garrison) %s", g_lsiegeSet, g_lsiegeOk ? "ready" : "hooks failed: off");
@@ -31644,6 +32121,14 @@ static void install_game_fixes(void)
 	logf_("wheat fix %s", g_fixWheat ? "on" : "off");
 	g_fixLoadMap = GetPrivateProfileIntA("Game", "LoadFix", 1, g_iniPath) != 0;
 	static const BYTE kLoadPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18 }; // FUN_004adfe6: push ebp; mov ebp,esp; sub esp,18h
+	if (g_logLoads) {   // (testing: which effects play)
+		static const BYTE kLoad[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x34 }, kPlay[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08 };
+		static const BYTE kAgain[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x04 }, kVoice[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x38 };
+		hook_code((BYTE *)0x00425e4b, kLoad, sizeof kLoad, h_sfx_load, &o_sfx_load);
+		hook_code((BYTE *)0x00426120, kPlay, sizeof kPlay, h_sfx_play, &o_sfx_play);
+		hook_code((BYTE *)0x00426216, kAgain, sizeof kAgain, h_sfx_again, &o_sfx_again);
+		hook_code((BYTE *)0x00427990, kVoice, sizeof kVoice, h_sfx_voice, &o_sfx_voice);
+	}
 	g_canLoadMap = hook_code((BYTE *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue, h_save_read, &o_save_read);
 	if (!g_canLoadMap) g_fixLoadMap = FALSE;
 	logf_("load fix %s", g_fixLoadMap ? "on" : "off");
@@ -32042,6 +32527,7 @@ static void install(void)
 	cap_screens_install();
 	if (g_modFileN && hook_code(FILE_SIZE, kFileSizePrologue, sizeof kFileSizePrologue, h_file_size, &o_file_size)) logf_("file sizes hooked (mods)");
 	if (g_modFileN && hook_code(FILE_EXISTS, kFileSizePrologue, sizeof kFileSizePrologue, h_file_exists, &o_file_exists)) logf_("file checks hooked (mods)");
+	lists_init();
 	if (g_mapN && hook_code(MAP_LIST, kLoadPrologue, sizeof kLoadPrologue, h_map_list, &o_map_list)) logf_("map list hooked (%d map%s from mods)", g_mapN, g_mapN == 1 ? "" : "s");
 }
 

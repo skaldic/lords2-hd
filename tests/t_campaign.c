@@ -506,6 +506,24 @@ TEST(lsiege_weak_armies_gather_and_merge)
 	ARMY_B(9, 0x0052f0b0) = 1;                     // the human lord's army: the game's own pick, nothing changed
 	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(t_s3Pick, 77); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 0);
 }
+TEST(lsiege_armies_gather_across_the_lords_counties)
+{
+	t_s3_gather();                                // 9 (500 men) and 11 (700) in counties 2 and 5, both his and neighbours
+	COUNTY_B(5, 0x0053f9b5) = 2; ARMY_B(11, 0x0052f0c0) = 5;
+	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 5; *(BYTE *)(0x0053fa0c + 5 * 0x300) = 2;
+	CHECK_EQ(h_ai_roam(11), 0); CHECK_EQ(ARMY_B(11, 0x0052f200), 1);   // the biggest waits
+	CHECK_EQ(h_ai_roam(9), 1);                    // the other walks to it, in the next county
+	CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 21);
+	t_s3_wait(12, 400, 30, 31);                   // a third, which fits with 11 but not with both: the bigger one goes
+	CHECK_EQ(h_ai_roam(12), 0); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 30);
+	CHECK_EQ(h_ai_roam(9), 1); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 20);
+	T_MEN(12) = 300;                              // all three fit
+	CHECK_EQ(h_ai_roam(12), 1); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 20);
+	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 0;        // no way over his own land: 9 waits at home, 12 joins it
+	CHECK_EQ(h_ai_roam(9), 0); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 10);
+	CHECK_EQ(h_ai_roam(12), 1); CHECK_EQ(ARMY_B(12, 0x0052f0c6), 10);
+	ARMY_B(12, 0x0052f0b8) = 0; *(BYTE *)(0x0053fa0c + 5 * 0x300) = 0;
+}
 TEST(lsiege_gathering_only_because_of_the_rule)
 {
 	t_s3_gather();
@@ -596,4 +614,150 @@ TEST(county_minimap_without_hd_drops_the_last_maps)
 	h_mini_paint(1, -60, GAME_H - 40, 0);       // partly off the frame: nothing written outside it
 	for (int i = -1; i <= 2; i++) g_sprValid[at + i] = 0;
 	g_layer = layer;
+}
+
+/* ================================ Smarter lords (hd\lords_ai.h): the land of t_s3, lord 2's army 9 */
+static int t_laStr[0x97], t_laShare, t_laNear;
+static int __cdecl t_la_str(int a) { return t_laStr[a]; }
+static int __cdecl t_la_pick(unsigned p, int f, int first, unsigned r) { (void)p; (void)f; (void)first; (void)r; t_calls++; return 1; }
+static int __cdecl t_la_levy(int c, int share, int least, int mode) { (void)c; (void)least; (void)mode; t_laShare = share; return 1; }
+static int __cdecl t_la_near(int a) { (void)a; *(int *)0x00553f8c = t_laNear; return 3; }
+static int __cdecl t_la_war(unsigned p, int o) { (void)p; t_calls++; return o != 0; }
+static void __cdecl t_la_leader(int p) { (void)p; t_calls++; }
+static void t_la(void)
+{
+	t_s3();
+	g_lsiegeSet = 0; g_lordsOk = g_allyOk = g_lordsSet = TRUE; g_armyStr = t_la_str;
+	SL_SEASONS = 0; sl_forget(); memset(t_laStr, 0, sizeof t_laStr);
+	o_la_pick = t_la_pick; o_la_levy = t_la_levy; o_la_nearest = t_la_near; o_la_war = t_la_war; o_la_leader = t_la_leader;
+	t_laStr[7] = 1000; t_laStr[8] = 100; t_laStr[9] = 1200;
+	ARMY_B(9, 0x0052f0b8) = 1; ARMY_B(9, 0x0052f0ca) = 2;
+	g_slCampaign = 0; t_calls = 0;
+}
+TEST(lords_weigh_the_defenders)
+{
+	t_la();
+	CHECK_EQ(sl_def(4), 4000);                    // the royal castle: its garrison times 4
+	CHECK_EQ(sl_def(6), 160);                     // a palisade: times 1.6
+	CHECK(lords_weak(9, 4)); CHECK(!lords_weak(9, 6));
+	*(BYTE *)(0x0057bf81 + 2 * 0x160) = 1; CHECK(!lords_weak(9, 4)); *(BYTE *)(0x0057bf81 + 2 * 0x160) = 0;   // his ally's county: it comes to help
+	sl_wait_set(9, 6); t_laStr[9] = 2400; CHECK(!lords_weak(9, 4));   // after six turns of waiting 60% is enough
+	t_laStr[9] = 2399; CHECK(lords_weak(9, 4));
+	*(int *)(0x0053f9d4 + 5 * 0x300) = 1000; CHECK_EQ(sl_def(5), 800);   // no garrison: 40% of its people, as peasants
+	ARMY_B(10, 0x0052f0b0) = 1; ARMY_B(10, 0x0052f0b8) = 1; ARMY_B(10, 0x0052f0c0) = 5; t_laStr[10] = 3000;
+	CHECK_EQ(sl_def(5), 3000);                    // an army of its owner's stands there
+	g_lordsSet = FALSE; CHECK(!lords_weak(9, 4)); g_lordsSet = TRUE;
+	MP_SESSION = 1; CHECK(!lords_weak(9, 4)); MP_SESSION = 0;
+	ARMY_B(9, 0x0052f0b0) = 1; CHECK(!lords_weak(9, 6));   // the player's army: never
+}
+TEST(lords_storm_a_human_lords_castle_with_twice_its_men)
+{
+	t_la();
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 1; COUNTY_B(4, 0x0053f9b5) = 1;   // the royal castle is the player's, 600 men in it
+	T_MEN(7) = 600; T_MEN(9) = 1200; t_laStr[9] = 1200;
+	CHECK(!lords_weak(9, 4));                     // twice the men, and stronger man for man
+	T_MEN(9) = 1199; CHECK(lords_weak(9, 4)); T_MEN(9) = 1200;
+	t_laStr[9] = 1199; CHECK(lords_weak(9, 4)); t_laStr[9] = 1200;
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 0; CHECK(lords_weak(9, 4));   // a computer lord's: its walls count, as the game reckons it
+	*(BYTE *)(0x0057bf05 + 1 * 0x160) = 1;
+	T_MEN(9) = 700; t_laStr[9] = 700; ARMY_B(9, 0x0052f200) = 1;      // two armies together: the lord's campaign counts both
+	t_s3_wait(11, 500, 20, 21); ARMY_B(11, 0x0052f200) = 1; t_laStr[11] = 500;
+	int men = 0; CHECK_EQ(sl_can(2, &men), 1200); CHECK_EQ(men, 1200);
+}
+static int __cdecl t_la_load(const char *name) { return name ? 0 : 1; }
+TEST(lords_waiting_belongs_to_one_army_in_one_game)
+{
+	save_read_t was = o_save_read; void (*map)(void) = g_buildCostMap; BOOL fix = g_fixLoadMap;
+	t_la();
+	o_save_read = t_la_load; g_fixLoadMap = FALSE;
+	sl_wait_set(9, 6); g_slPass[2] = 2; CHECK_EQ(sl_wait(9), 6);
+	h_save_read(NULL); CHECK_EQ(sl_wait(9), 6); CHECK_EQ(g_slPass[2], 2);   // not loaded: the same game goes on
+	h_save_read("x"); CHECK_EQ(sl_wait(9), 0); CHECK_EQ(g_slPass[2], 0);    // another game
+	sl_wait_set(9, 6);
+	ARMY_B(9, 0x0052f0b8) = 0; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f0b8) = 1;   // it is gone
+	CHECK_EQ(sl_wait(9), 6);
+	ARMY_B(9, 0x0052f1ff) ^= 1; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f1ff) ^= 1;   // the slot holds an army of another name,
+	ARMY_B(9, 0x0052f214) ^= 1; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f214) ^= 1;   // raised in another season,
+	BYTE lord = ARMY_B(9, 0x0052f0b0);
+	ARMY_B(9, 0x0052f0b0) = 3; CHECK_EQ(sl_wait(9), 0); ARMY_B(9, 0x0052f0b0) = lord;  // or of another lord
+	SL_SEASONS = 5; sl_season(); SL_SEASONS = 6; g_slPass[2] = 2; sl_season();
+	CHECK_EQ(sl_wait(9), 6); CHECK_EQ(g_slPass[2], 2);                       // the next season
+	SL_SEASONS = 0; sl_season(); CHECK_EQ(sl_wait(9), 0); CHECK_EQ(g_slPass[2], 0);   // a new campaign
+	o_save_read = was; g_buildCostMap = map; g_fixLoadMap = fix;
+	g_lordsSet = g_lordsOk = g_allyOk = FALSE;
+}
+TEST(lords_neutral_militia_by_the_difficulty)
+{
+	t_la();
+	COUNTY_B(3, 0x0053f9bc) = 50; *(int *)(0x0053f9d4 + 3 * 0x300) = 600;
+	*(int *)0x0053f23c = 0; CHECK_EQ(sl_def(3), 60 * 12 + 90 * 2);      // 25%: 150 men, 60 armed
+	*(int *)0x0053f23c = 3; CHECK_EQ(sl_def(3), 170 * 12 + 190 * 2);    // 60%: 360 men, 170 armed
+	COUNTY_B(3, 0x0053f9bc) = 10; CHECK_EQ(sl_def(3), 0);               // unhappy: nobody comes
+	*(int *)0x0053f23c = 0;
+}
+TEST(lords_campaign_target_is_one_he_can_take)
+{
+	t_la();
+	ARMY_B(9, 0x0052f200) = 1; g_slCampaign = 2;
+	CHECK_EQ(h_la_pick(2, 2, 0, 0), 1); CHECK_EQ(COUNTY_B(0, 0x0053f9b5), 0);
+	CHECK_EQ(*(BYTE *)(0x0057bf4b + 2 * 0x160), 6);   // the palisade, not the nearer royal castle
+	CHECK_EQ(t_calls, 0);
+	t_laStr[8] = 5000;                                   // that one too strong as well; county 5 has nobody
+	CHECK_EQ(h_la_pick(2, 2, 0, 0), 1); CHECK_EQ(*(BYTE *)(0x0057bf4b + 2 * 0x160), 5);
+	*(int *)(0x0053f9d4 + 5 * 0x300) = 100000;
+	for (int i = 0; i < LA_WAITS; i++) CHECK_EQ(h_la_pick(2, 2, 0, 0), 0);
+	CHECK_EQ(t_calls, 0);
+	CHECK_EQ(h_la_pick(2, 2, 0, 0), 1); CHECK_EQ(t_calls, 1);   // then as the game would
+	CHECK_EQ(g_slPass[2], 0);
+	h_la_pick(2, 2, 1, 3); CHECK_EQ(t_calls, 2);              // the raids' target: the game's
+	g_slCampaign = 0;
+}
+TEST(lords_levy_follows_the_weapons)
+{
+	t_la();
+	g_slCampaign = 2; *(int *)(0x0053f9d4 + 2 * 0x300) = 1000; *(int *)(0x0057c038 + 2 * 0x160) = 160;
+	h_la_levy(2, 50, 100, 1); CHECK_EQ(t_laShare, 18);        // 160 weapons: 180 men
+	h_la_levy(2, 10, 100, 1); CHECK_EQ(t_laShare, 10);        // never more than the game
+	h_la_levy(2, 50, 100, 0); CHECK_EQ(t_laShare, 50);        // (not a campaign's levy)
+	*(int *)(0x0057c038 + 2 * 0x160) = 10; h_la_levy(2, 50, 100, 1); CHECK_EQ(t_laShare, 10);   // the least: 100 men
+	g_slCampaign = 0; h_la_levy(2, 50, 100, 1); CHECK_EQ(t_laShare, 50);
+}
+TEST(lords_leave_a_stronger_army_alone)
+{
+	t_la();
+	t_laNear = 8; CHECK_EQ(h_la_nearest(9), 3);
+	t_laNear = 8; t_laStr[8] = 1201; CHECK_EQ(h_la_nearest(9), 1000);
+	g_lordsSet = FALSE; CHECK_EQ(h_la_nearest(9), 3); g_lordsSet = TRUE;
+}
+TEST(lords_guard_a_border_and_relieve_a_castle)
+{
+	t_la();
+	CHECK(!lords_duty(9));                               // the lord's only army: it goes on
+	ARMY_B(11, 0x0052f0b0) = 2; ARMY_B(11, 0x0052f0b8) = 1; ARMY_B(11, 0x0052f0ca) = 2; ARMY_B(11, 0x0052f0c0) = 3; t_laStr[11] = 500;
+	CHECK(!lords_duty(9));                               // no rival next door
+	*(BYTE *)(0x0053fa0c + 2 * 0x300) = 4;
+	ARMY_B(9, 0x0052f201) = 6; CHECK(!lords_duty(9)); ARMY_B(9, 0x0052f201) = 2;   // sent to attack: it goes; a taken target is done
+	CHECK(lords_duty(9)); CHECK_EQ(ARMY_B(9, 0x0052f0ca), 3); CHECK_EQ(ARMY_B(9, 0x0052f0c1), 2);
+	CHECK(!lords_duty(11));                              // the lord's last roaming army
+	ARMY_B(9, 0x0052f0ca) = 2;
+	COUNTY_B(2, 0x0053fb70) = 2; COUNTY_GARRISON(2) = 12; ARMY_B(12, 0x0052f0b0) = 2; ARMY_B(12, 0x0052f24a) = 13;
+	ARMY_B(13, 0x0052f0b0) = 1; ARMY_B(13, 0x0052f0b8) = 1; ARMY_B(13, 0x0052f0ba) = 9; ARMY_B(13, 0x0052f0bb) = 4; t_laStr[13] = 1300;
+	CHECK(lords_duty(9)); CHECK_EQ(ARMY_B(9, 0x0052f0c6), 9); CHECK_EQ(ARMY_B(9, 0x0052f0c7), 4);
+	t_laStr[13] = 1400; CHECK(!lords_duty(9));           // too strong a besieger
+	ARMY_B(11, 0x0052f0ca) = 3; ARMY_B(11, 0x0052f0c0) = 2; ARMY_B(11, 0x0052f200) = 1;   // an idle guard at home
+	T_MEN(11) = 300; CHECK(lsiege_gather(9, 2) || ARMY_B(9, 0x0052f200)); CHECK_EQ(ARMY_B(11, 0x0052f0ca), 2);   // joins the army that gathers
+	ARMY_B(9, 0x0052f0ca) = 2; COUNTY_GARRISON(2) = 0; CHECK(!lords_duty(9));   // and nobody goes on guard where they gather
+}
+TEST(lords_alliances_dont_wear_out_and_the_leader_is_found)
+{
+	t_la();
+	*(BYTE *)(0x0057bf81 + 2 * 0x160) = 3;
+	CHECK_EQ(h_la_war(2, 3), 0); CHECK_EQ(t_calls, 0);   // only asked: nothing counted
+	CHECK_EQ(h_la_war(2, 1), 1); CHECK_EQ(t_calls, 1);
+	g_lordsSet = FALSE; h_la_war(2, 3); CHECK_EQ(t_calls, 2); g_lordsSet = TRUE;
+	*(BYTE *)(0x0057bf04 + 5 * 0x160) = 1; *(BYTE *)(0x0057bf2b + 5 * 0x160) = 1; *(BYTE *)(0x0057bf60 + 5 * 0x160) = 45;
+	h_la_leader(2); CHECK_EQ(*(BYTE *)(0x0057bf48 + 2 * 0x160), 5);   // past the dead lords 1, 3 and 4
+	*(BYTE *)(0x0057bf48 + 2 * 0x160) = 0; *(BYTE *)(0x0057bf60 + 5 * 0x160) = 39;
+	h_la_leader(2); CHECK_EQ(*(BYTE *)(0x0057bf48 + 2 * 0x160), 0);
+	g_lordsSet = g_lordsOk = g_allyOk = FALSE;
 }

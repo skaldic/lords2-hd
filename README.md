@@ -4,16 +4,21 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.4** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.4](https://github.com/skaldic/lords2-hd/releases/download/v1.10.4/lords2hd-1.10.4.mp4) ·
+Current version: **1.10.5** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.10.5](https://github.com/skaldic/lords2-hd/releases/download/v1.10.5/lords2hd-1.10.5.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
-![The Town Center in spring, summer, autumn and winter](https://github.com/skaldic/lords2-hd/releases/latest/download/seasons.jpg)
+![The main menu, painted anew](https://github.com/skaldic/lords2-hd/releases/latest/download/menu.jpg)
 
 ## Screenshots
 
 <p>
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/merchant.jpg" alt="The merchant, painted anew" title="The merchant, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/armoury.jpg" alt="The armoury, painted anew" title="The armoury, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/castle.jpg" alt="The castle builder, painted anew" title="The castle builder, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/nobles.jpg" alt="The greatest nobles, painted anew" title="The greatest nobles, painted anew" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/seasons.jpg" alt="The Town Center in spring, summer, autumn and winter" title="The Town Center in spring, summer, autumn and winter" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battleseasons.jpg" alt="The same battlefield in spring, summer, autumn and winter" title="The same battlefield in spring, summer, autumn and winter" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-spring.jpg" alt="The county map in spring" title="The county map in spring" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-autumn.jpg" alt="The county map in autumn" title="The county map in autumn" width="49%">
@@ -23,7 +28,6 @@ Current version: **1.10.4** · [Download](https://github.com/skaldic/lords2-hd/r
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/siege.jpg" alt="A siege of a stone castle" title="A siege of a stone castle" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battle-report.jpg" alt="The battle report on the result scroll" title="The battle report on the result scroll" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/army-report.jpg" alt="Your peasants report an enemy army" title="Your peasants report an enemy army" width="49%">
-<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/castle.jpg" alt="Castle builder" title="Castle builder" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/crests.jpg" alt="Players' own coats of arms in a multiplayer game" title="Players' own coats of arms in a multiplayer game" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/captains.jpg" alt="Army captains on the battle report" title="Army captains on the battle report" width="49%">
 </p>
@@ -32,7 +36,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.4-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.5-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -46,27 +50,29 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.4.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.5.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
 
 - The GOG or Steam version of Lords of the Realm II (they share the same game files)
-- Windows, a screen of 720p (1280x720) or larger, and about 2 GB of disk space
+- Windows, a screen of 720p (1280x720) or larger, and about 2.5 GB of disk space
 - For drawing on the graphics card: Direct3D 11 (feature level 11.0) graphics from any maker, such as
   NVIDIA GeForce GTX 400 or newer, AMD Radeon HD 5000 or newer, or Intel HD Graphics 4000 or newer.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.4
+## New in 1.10.5
 
-- **One settings window** on F10 for everything, with a line of help for each setting. Any number can be typed.
-- **Profiles:** keep your own sets of rules and battle settings under a name, switch between them, and share them as
-  files (F10 → Profiles).
-- **Maps from a link:** a `lords2hd://map/...` link brings a map from Korvus's community maps into the game.
-- **Town Center art:** the newer, sharper pictures or the softer ones of 1.9.0 (F10 → Display).
-- **New choice:** computer lords that rebuild their castles as better ones (F9 → Castles; off by default).
-- **Changed:** the mercenary fix of 1.10.3 is now a choice, off by default (F10 → General).
+- **New paintings:** the main menu, merchant, armoury, castle builder, greatest nobles, custom game, skirmish and score screens
+  are painted anew. Prefer the originals? F10 → Display → Painted screens → Original look.
+- **Smarter lords:** computer lords weigh the defenders before they attack, join weak armies into one, bring fewer peasants, guard
+  their borders and relieve their castles (F9 → County map; on by default, single player).
+- **Livelier Hard and Legendary battles:** soldiers react when they are shot at, and a stuck group no longer holds up the army.
+- **Neutral spearmen are a militia now**, between peasants and pikemen, with a Spearmen entry of their own in Unit stats.
+- **Long lists scroll** with the mouse wheel and Page Up / Page Down.
+- **Smaller fixes:** saved games open straight on the wide map, cleaner castle clips, better fields at the county borders, and
+  red county arrows that no longer flicker.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -260,7 +266,18 @@ Legendary plays like Hard, and also:
 
 At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a computer lord besiege a castle
 only with 2x or 3x the men inside it, or 1350 men (9/10 of the army limit) when that is more; too weak, its army goes for
-another county or gathers with its lord's other armies until it is strong enough. It starts at Any army (original).
+another county or gathers with its lord's other armies, from all his neighbouring counties, until it is strong enough. It starts at Any army (original).
+
+On Hard and Legendary the computer also reacts better: soldiers shot at between two of its decisions no longer stand there,
+and a group that is stuck behind rocks or water goes the long way round while the others stop waiting for it. In sieges its
+men set to work when they are shot at, all of them go in once there is a way in, and a garrison comes out when it is 2.5
+times (Legendary: twice) as strong as the besiegers; the original waits for about 3.6 times.
+
+**Smarter lords** (`SmarterLords`, F9 → County map, on by default; single player) is the same choice for the county map. The
+original lords attack without counting the defenders and call up about half their men without weapons. With it on they pick
+counties they can take, join armies that are too weak alone into one (from neighbouring counties too), call up as many men as they can arm and a few more, leave a
+stronger army alone, leave guards on a border and march to a besieged castle of theirs. Alliances no longer break by
+themselves (your own with a computer lord too), and the others do turn on a lord who holds much of the map.
 
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
@@ -292,6 +309,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   If any player doesn't have this same version of the patch, everyone plays Classic. A Modern
   order given while the battle is paused goes out when it runs again. In Classic, clicks
   give no orders while it's paused, as in the original game.
+- **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
+  Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.4.
 - **1.10.2 and 1.10.3 players can play together**, but then everyone plays the original rules with
@@ -516,9 +535,9 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Tab | Setting | Choices | Default | In `lords2hd.ini` |
 |---|---|---|---|---|
 | Display | AI art: paintings | On, Off | On | `HDScreens` |
+| Display | Painted screens | Late 2026 (new), Original look | Late 2026 (new) | `PaintedScreens` |
 | Display | AI art: map, units | On, Off | On | `HDTiles` |
 | Display | Sharp lettering | On, Off | On | `SharpText` |
-| Display | Shore waves | On, Off | On | `ShoreWaves` |
 | Display | Widescreen * | On, Off | On | `Wide` |
 | (ini only) | County map: a middle zoom level on the way out | 1, 0 | 1 | `CountyZoomMiddle` |
 | (ini only) | New game: the Difficulty list says what each level changes | 1, 0 | 1 | `DifficultyHelp` |
@@ -529,6 +548,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Performance | Drawing * | Graphics card, Processor | Graphics card | `Renderer` |
 | Performance | Frame limit | 120 a second, Off (as the original) | 120 a second | `FrameLimit` |
 | Performance | FPS counter | Off, Simple, Detailed | Off | `FpsCounter` |
+| Performance | Shore waves | On, Off | On | `ShoreWaves` |
 | General | Tutorial scrolls | Off, Once, Every time | Once | `TutorialOnce` |
 | General | WASD scrolling | On, Off | On | `WASD` |
 | General | Arrow key scrolling | On, Off | On | `ArrowKeys` |
@@ -589,8 +609,8 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Units | Pillaging | On (original), No raiding parties, Off | On | `Pillaging` |
 | Units | Army size | 500, 1000, 1500, 2000, 3000, 5000, 10000 | 1500 | `ArmySize` |
 | Units | Scaled army icons | Off (original: 300 and 600), 1/5 and 2/5, 2/5 and 3/5, 3/5 and 4/5 of the army size | Off | `ScaledArmyIcons` |
-| Units | Neutral defenders | Peasants (original), Spearmen | Peasants | `NeutralSpearmen` |
-| Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights | Archers | (the unit the rows below show) |
+| Units | Neutral defenders | Peasants (original), Spearmen (militia) | Peasants | `NeutralSpearmen` |
+| Unit stats | Stats of | Peasants, Archers, Swordsmen, Macemen, Pikemen, Crossbowmen, Knights, Spearmen (neutral) | Archers | (the unit the rows below show) |
 | Unit stats | Melee strength | 1 to 100, by 1 or typed | Original | `<Unit>MeleeStrength` in `[Units]` |
 | Unit stats | Ranged defence | 0 to 100, by 1 or typed | Original | `<Unit>RangedDefence` in `[Units]` |
 | Unit stats | Auto-calc strength | 0 to 100, by 1 or typed | Original | `<Unit>AutoCalcStrength` in `[Units]` |
@@ -618,6 +638,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
 | Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
 | Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
+| County map | Smarter lords | Off (original), On (computer lords plan better; single player) | On | `SmarterLords` |
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
@@ -706,7 +727,7 @@ wrecks fields: droughts and storms destroy fields. Pillaging: armies in an enemy
 fields; No raiding parties only stops computer lords sending bands of 50 peasants to destroy crops. Off
 stops those bands too, and computer lords raising the people of a threatened county that has no castle,
 as in Jen's. Neutral defenders: Spearmen gives the unarmed defenders of an attacked neutral county spears,
-so it is harder to take; lords' armies don't change. The castle doors take that many blows before they give way in a siege. A destroyed
+so it is harder to take. With this on, a neutral county's spearmen (also the few the game itself arms with pikes) are a militia: weaker than pikemen, stronger than peasants (their stats are in Unit stats, Spearmen). On Peasants nothing changes, and lords' armies never do. The castle doors take that many blows before they give way in a siege. A destroyed
 field needs the reclaim work in all, and a season puts at most the second number into it. Castle
 garrisons: every castle holds as many men as an army may; computer lords still plan their garrisons
 by the original sizes. In a multiplayer game the host decides: all of the host's mods on these

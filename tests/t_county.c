@@ -266,8 +266,8 @@ TEST(county_views_f10_tab)
 	t_co_setup();
 	CHECK(menu_tab_shown(TAB_COUNTY));         // in the window's County map section
 	CHECK(!strcmp(kMenuTab[TAB_COUNTY], "County map"));
-	CHECK_EQ(menu_tab_count(TAB_COUNTY), 4);
-	CHECK_EQ(kMenuTabItems[TAB_COUNTY][0], M_CO_VIEW);
+	CHECK_EQ(menu_tab_count(TAB_COUNTY), 5);
+	CHECK_EQ(kMenuTabItems[TAB_COUNTY][0], M_LORDS); CHECK_EQ(kMenuTabItems[TAB_COUNTY][1], M_CO_VIEW);
 	CHECK_EQ(menu_section_of(TAB_COUNTY), SEC_COUNTY); CHECK_EQ(menu_section_of(TAB_ALERTS), SEC_COUNTY);
 	char v[96]; BOOL rs;
 	menu_value(M_CO_VIEW, v, sizeof v, &rs); CHECK(!strcmp(v, "Off"));

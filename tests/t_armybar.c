@@ -361,6 +361,15 @@ TEST(armybar_report_lines_for_the_result_scroll)
 	CHECK_EQ(ab_report_get(start, left, &secs, name), 2); CHECK_EQ(secs, 155);
 	CHECK(!strcmp(name[0], "Swordsmen")); CHECK_EQ(start[0][0], 75); CHECK_EQ(left[0][0], 0); CHECK_EQ(start[1][0], 0);
 	CHECK(!strcmp(name[1], "Pikemen")); CHECK_EQ(start[1][1], 125);
+	BOOL mh = g_milHooked; int ms = g_liveSpear; g_milHooked = TRUE; g_liveSpear = 1;
+	CHECK_EQ(ab_report_get(start, left, &secs, name), 2); CHECK(!strcmp(name[1], "Pikemen"));   // a lord's stay pikemen
+	g_abT.side[60] = 6;                                                                          // a neutral county's: the militia
+	CHECK_EQ(ab_report_get(start, left, &secs, name), 2); CHECK(!strcmp(name[1], "Spearmen")); CHECK_EQ(start[1][1], 125);
+	g_abT.startSum[0][4] = 50;                                                                   // your pikemen too: a row each
+	CHECK_EQ(ab_report_get(start, left, &secs, name), 3); CHECK(!strcmp(name[1], "Pikemen")); CHECK(!strcmp(name[2], "Spearmen"));
+	CHECK_EQ(start[0][1], 50); CHECK_EQ(start[1][1], 0); CHECK_EQ(start[0][2], 0); CHECK_EQ(start[1][2], 125);
+	g_liveSpear = 0; CHECK_EQ(ab_report_get(start, left, &secs, name), 2); CHECK(!strcmp(name[1], "Pikemen"));   // the switch off
+	g_milHooked = mh; g_liveSpear = ms;
 	g_abReport = FALSE; CHECK_EQ(ab_report_get(start, left, &secs, name), 0);   // switched off
 	memset(&g_abT, 0, sizeof g_abT); g_abHave = g_abReportDone = FALSE; g_abMs = 0;
 	t_ab_off();

@@ -63,6 +63,18 @@ static LONG CALLBACK t_crash_handler(EXCEPTION_POINTERS *ep)
 static void t_reset(void);         // per test: defined by tests.c
 
 /* Runs every test whose name contains filter (NULL: all). Returns the number of failed tests. */
+/* TRUE: the name has one of the filter's comma-separated parts in it. */
+static int t_wanted(const char *filter, const char *name)
+{
+	char one[128];
+	while (*filter) {
+		int n = (int)strcspn(filter, ",");
+		snprintf(one, sizeof one, "%.*s", n, filter);
+		if (*one && strstr(name, one)) return 1;
+		filter += n + (filter[n] == ',');
+	}
+	return 0;
+}
 static int t_run(const char *filter)
 {
 	static PVOID veh;
@@ -73,7 +85,7 @@ static int t_run(const char *filter)
 	else parts = 0;
 	for (int i = 0; i < t_ncases; i++) {
 		if (parts && i % parts != part - 1) continue;
-		if (filter && *filter && !strstr(t_cases[i].name, filter)) continue;
+		if (filter && *filter && !t_wanted(filter, t_cases[i].name)) continue;
 		t_current = t_cases[i].name;
 		t_failed_now = 0;
 		t_reset();

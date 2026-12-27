@@ -3,6 +3,9 @@
 # large scale), stored as JPEGs in one file per video, <out>\<name>.bin, which the DLL draws over the
 # playing video frame by frame (the .smk keeps playing for sound and timing).
 #   python -I tools\build_videos.py <game folder> <out folder> <work folder> [names...]
+# The castle clips (CLEAN; 320x200, heavily dithered) are cleaned first: each pixel averaged with the ones whose
+# surroundings look the same, in its own frame and the two before and after (non-local means), 0.3 of what that takes
+# away put back so the brickwork stays, then 60% of the model's picture over the cleaned one.
 # Needs PyAV, numpy, scipy, Pillow, and realesrgan-ncnn-vulkan (tools\tools_dir.ps1's folder\realesrgan).
 #
 # File: 8 DWORDs (magic "L2HV", version 1, width, height, frames, source width, source height, 0), then
@@ -11,13 +14,35 @@ import sys, os, glob, shutil, struct, subprocess, io
 import numpy as np
 import av
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
+from multiprocessing import Pool
 
 # The 500x312 event clips are already shown from their large disc version (h_SmackOpen) and gain
 # little at 2x; LOM.SMK is the Lords of Magic advert. AXMEN.SMK is a copy of Axemen.smk.
 SKIP = {"lom", "axmen", "axemen", "cart_brn", "cart_bsp", "cart_kgt", "hang", "jail", "pill_brn", "pill_cts",
         "pill_kgt", "win_game"}
 QUALITY = 90
+CLEAN = {"castle1", "castle2", "castle3", "castle4", "castle5"}
+
+def shifted(a, dy, dx, p=3):
+    q = np.pad(a, ((p, p), (p, p), (0, 0)), "reflect")
+    return q[p + dy:p + dy + a.shape[0], p + dx:p + dx + a.shape[1]]
+
+# Frame b cleaned with its neighbours (near: b among them). Matches are judged on slightly smoothed pictures, so the
+# speckle itself doesn't steer them; the frames as they are get averaged.
+def clean(near, b, h=4.5, reach=3, back=0.3):
+    smooth = lambda a: gaussian_filter(a, (0.8, 0.8, 0))
+    base = smooth(b); num = np.zeros_like(base); den = np.zeros(base.shape[:2] + (1,), np.float32)
+    for f in near:
+        g = smooth(f)
+        for dy in range(-reach, reach + 1):
+            for dx in range(-reach, reach + 1):
+                d = uniform_filter(((shifted(g, dy, dx) - base) ** 2).mean(2), 5)
+                w = np.exp(-d / (h * h))[..., None].astype(np.float32)
+                num += w * shifted(f, dy, dx); den += w
+    n = num / den
+    return np.clip(n + back * gaussian_filter((b - n).mean(2), 0.55)[..., None], 0, 255).astype(np.float32)
+def clean_at(a): return clean(*a)
 
 def frames_of(path):
     c = av.open(path)
@@ -42,6 +67,11 @@ def build(smk, outdir, work, esrgan, models):
     if len(src) != n:
         raise SystemExit("%s: decoded %d frames, header says %d" % (name, len(src), n))
     W, H = 2 * w, 2 * h
+    cleaned = name in CLEAN
+    if cleaned:
+        fl = [f.astype(np.float32) for f in src]
+        with Pool(6) as p:
+            src = [np.rint(f).astype(np.uint8) for f in p.map(clean_at, [(fl[max(i - 2, 0):i + 3], fl[i]) for i in range(n)], 4)]
     tmp = os.path.join(work, name)
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(os.path.join(tmp, "src")); os.makedirs(os.path.join(tmp, "x4"))
@@ -54,6 +84,13 @@ def build(smk, outdir, work, esrgan, models):
     src = [f.astype(np.float32) for f in src]
     blobs = []
     for i in range(n):
+        if cleaned:
+            esr = np.asarray(Image.open(os.path.join(tmp, "x4", "%05d.png" % i)).convert("RGB").resize((W, H), Image.LANCZOS), np.float32)
+            base = up(src[i], W, H, Image.BICUBIC)
+            esr = esr + gaussian_filter(base, (3, 3, 0)) - gaussian_filter(esr, (3, 3, 0))
+            o = np.clip(0.6 * esr + 0.4 * base, 0, 255).astype(np.uint8)
+            bio = io.BytesIO(); Image.fromarray(o).save(bio, "JPEG", quality=QUALITY, optimize=True); blobs.append(bio.getvalue())
+            continue
         a, b, c = src[max(i - 1, 0)], src[i], src[min(i + 1, n - 1)]
         # gentle de-dither: a 3-frame median where the picture stands still, a light blur, Lanczos, mild sharpening
         still = (np.abs(a - b).max(2, keepdims=True) < 24) & (np.abs(c - b).max(2, keepdims=True) < 24)

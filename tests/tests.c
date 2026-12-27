@@ -76,6 +76,7 @@ static void t_reset(void)
 	hv_free_file(); g_hv.smk = NULL; g_hv.dest = NULL; InterlockedExchange(&g_hv.on, 0);
 	g_hdVideos = TRUE;
 	g_modN = g_modFileN = 0; g_modHash = 0; maps_free();   // (no mods: t_mods.c sets them up itself)
+	g_off = 0; g_frameW = GAME_W; g_frameH = GAME_H; g_extra = 0; g_winShift = 0;   // (4:3: a widescreen hook test left its frame)
 	t_rand_state = 12345;
 	t_battle_reset();
 }
@@ -93,6 +94,7 @@ static BOOL t_value_waits(int i, char *v, int n) { BOOL r; menu_value(i, v, n, &
 #include "t_orders.c"
 #include "t_campaign.c"
 #include "t_saves.c"      /* (after t_battle.c: its stand-in for dplayx's rules) */
+#include "t_lists.c"      /* (the map list and the save lists by wheel and page keys) */
 #include "t_alerts.c"
 #include "t_countylooks.c"
 #include "t_settings.c"
@@ -106,6 +108,7 @@ static BOOL t_value_waits(int i, char *v, int n) { BOOL r; menu_value(i, v, n, &
 #include "t_text.c"
 #include "t_astar.c"
 #include "t_groupspeed.c"
+#include "t_siegeai.c"
 #include "t_catstop.c"     /* (after t_groupspeed.c: its stand-in mover) */
 #include "t_enginewait.c"
 #include "t_catapults.c"

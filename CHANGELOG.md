@@ -3,6 +3,31 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.5
+
+- **New paintings** (F10 → Display → Painted screens: Late 2026 (new), the default, or Original look): the main menu, the merchant,
+  the armoury, the castle builder with its pictures and plans, the greatest nobles, the custom game, skirmish and score screens.
+  They were painted with an AI image model from the game's own scenes. The original merchant is cleaned up too: its broken pot is whole.
+- **Long lists scroll faster:** the mouse wheel and Page Up / Page Down move the new game's map list, the save and load lists and
+  the skirmish armies. In multiplayer only the host moves the map list, as before.
+
+- **Smarter lords** (F9 → County map, on by default; Off is the original; single player): computer lords weigh the defenders before they attack, gather
+  armies that are too weak alone (also with **Enemy sieges need**, and now from all their neighbouring counties), call up fewer unarmed peasants, guard their borders and march to a besieged castle of theirs.
+  Alliances no longer break by themselves, your own with a computer lord too, and the others do turn on a lord who holds much of the map.
+  It changes how campaigns you already play go on from here: an army that has waited to gather attacks at worse and worse odds, after six
+  turns with as little as 60% of the defenders' strength; your castle is besieged by an army with twice its garrison's men (or as many as
+  **Enemy sieges need** asks for; near the army limit fewer do) that is a fifth stronger than its defenders, without counting its walls;
+  and roaming armies no longer chase a stronger one.
+- **Enemy tactics on Hard and Legendary:** soldiers under fire react, and a group stuck behind rocks or water no longer keeps the whole
+  army waiting. In sieges the attackers set to work when they are shot at, and a strong garrison comes out sooner.
+- **Neutral spearmen are a militia now** (F11 → Units → Neutral defenders): they fought as full pikemen, which made neutral counties
+  too hard to take. They now fight between peasants and pikemen. Only with this setting on Spearmen; on Peasants everything is as in the original.
+  The battle screens call them Spearmen, and yours Pikemen. Unit stats has a Spearmen entry, to make them stronger or weaker.
+- **The red arrows by the county's name** no longer flicker on the zoomed-out map.
+- **Smoother loading:** a saved game opens on the wide map at once, without a flash of the small 4:3 one.
+- **Cleaner castle clips:** the short films after you choose a castle, without the speckle.
+- **Fields at the county borders** have their furrows and grass back, in every season; they looked washed out.
+
 ## New in 1.10.4
 
 - **One settings window:** F10, F9 and F11 open the same window, with its sections on the left, in place of three panels. Values
