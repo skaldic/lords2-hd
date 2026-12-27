@@ -63,7 +63,7 @@ static BOOL tc_on(void) { return g_abBar == 2 && g_tcReady == 1; }
 static int tc_layout(int fw, int n, int k, RECT *r)   // card k's strip; returns how many cards fit
 {
 	if (n <= 0 || fw < 100) return 0;
-	int room = fw - 12 - (fw > 700 ? 210 : 0);   // (clear of "Battle Paused" and its arrow at the right)
+	int room = fw - 12 - (battle_zoom_on() ? 210 : 0);   // (zoomed out: clear of "Battle Paused" and its arrow at the right; its lettering is too wide for that close up)
 	int cw = (room - (n - 1) * TC_GAP) / n;
 	cw = max(TC_WMIN, min(TC_W, cw));
 	int shown = min(n, (room + TC_GAP) / (cw + TC_GAP)), w = shown * cw + (shown - 1) * TC_GAP, x0 = min((fw - w) / 2, 6 + room - w);
