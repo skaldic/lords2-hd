@@ -15,6 +15,7 @@ every release, with its installer and notes, is on the [releases page](https://g
   army waiting. In sieges the attackers set to work when they are shot at, and a strong garrison comes out sooner.
 - **Smoother loading:** a saved game opens on the wide map at once, without a flash of the small 4:3 one.
 - **Cleaner castle clips:** the short films after you choose a castle, without the speckle.
+- **Fields at the county borders** have their furrows and grass back, in every season; they looked washed out.
 
 ## New in 1.10.4
 

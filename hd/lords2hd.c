@@ -1845,7 +1845,11 @@ static void room_load(const char *base)
 // The picture the game copied whole over the painting (the castle builder's window: caspics, stamp_sprite), until the
 // painting is loaded again: none of the painting shows in it, not even where the two have the same colour number.
 static RECT g_picOver;
-static BOOL pic_over(int x, int y) { return x >= g_picOver.left && x < g_picOver.right && y >= g_picOver.top && y < g_picOver.bottom; }
+static BOOL in_rect(const RECT *r, int x, int y) { return x >= r->left && x < r->right && y >= r->top && y < r->bottom; }
+static BOOL pic_over(int x, int y) { return in_rect(&g_picOver, x, y); }
+// The same for a film playing in the room (the castle clips showed specks of the painting, 2026-12-27): where hv_overlay
+// laid it in this picture.
+static RECT g_filmOver;
 
 // The frame as the room: the art where the painting is still showing, dimmed along with any fade,
 // and the doubled frame wherever the game has drawn on it.
@@ -1865,7 +1869,7 @@ static void room_compose(const PALETTEENTRY *pal, int sw)
 		const BYTE *fr = g_frame8 + y * GAME_W, *sh = g_hdPic.shadow + y * GAME_W;
 		for (int x = 0; x < sw; x++) {
 			int art, g = room_col(x, y, &art);
-			BOOL drawn = g >= 0 && (fr[g] != sh[g] || pic_over(g, y));
+			BOOL drawn = g >= 0 && (fr[g] != sh[g] || pic_over(g, y) || in_rect(&g_filmOver, g, y));
 			for (int b = 0; b < 2; b++) {
 				const DWORD *a = g_room.px + 2 * y * lw + 2 * art + b * lw;
 				const DWORD *f = g >= 0 ? g_frame2x + 2 * y * 2 * GAME_W + 2 * g + b * 2 * GAME_W : NULL;
@@ -4816,6 +4820,37 @@ static HMMIO pak_sound(const char *loosePath, const char *base, DWORD flags)
 	return h;
 }
 static LONG g_streamVolWas[2]; static BOOL g_streamVolKept[2];   // a stream's volume, carried over to its next buffer
+// [Debug] LogLoads=1: every sound effect the game asks for, by its file, and whether it started. The game keeps up to 20
+// effects loaded (FUN_00425e4b: a table of 16-byte names; the buffers at 0x00522b00) and plays them by number, from 1:
+// FUN_00426120 (not while the same one still sounds) and FUN_00426216 (from its start again).
+static char g_sfxName[20][16];
+static int (__cdecl *o_sfx_load)(const char *names, int n), (__cdecl *o_sfx_play)(int k), (__cdecl *o_sfx_again)(int k);
+static int (__cdecl *o_sfx_voice)(const char *name, int a, int b);
+static int __cdecl h_sfx_load(const char *names, int n)
+{
+	int r = o_sfx_load(names, n);
+	memset(g_sfxName, 0, sizeof g_sfxName);
+	for (int k = 0; k < n && k < 20; k++) {
+		lstrcpynA(g_sfxName[k], names + k * 16, 16);
+		if (!((void **)0x00522b00)[k] && lstrcmpiA(g_sfxName[k], "null.wav")) logf_("effect %d %s: not loaded", k + 1, g_sfxName[k]);
+	}
+	logf_("effects: a set of %d loaded (%s)", n, r ? "ok" : "failed");
+	return r;
+}
+static void sfx_log(int k, int r, BOOL was, const char *how)
+{
+	logf_("effect %d %s: %s%s", k, k > 0 && k <= 20 ? g_sfxName[k - 1] : "?", r ? "plays" : was ? "still sounding" : "SILENT", how);
+}
+static BOOL sfx_sounding(int k)
+{
+	IDirectSoundBuffer *b = k > 0 && k <= 20 ? ((IDirectSoundBuffer **)0x00522b00)[k - 1] : NULL;
+	DWORD st = 0;
+	return b && IDirectSoundBuffer_GetStatus(b, &st) == DS_OK && (st & DSBSTATUS_PLAYING);
+}
+static int __cdecl h_sfx_play(int k) { BOOL was = sfx_sounding(k); int r = o_sfx_play(k); sfx_log(k, r, was, ""); return r; }
+static int __cdecl h_sfx_again(int k) { int r = o_sfx_again(k); sfx_log(k, r, FALSE, " (from the start)"); return r; }
+static int __cdecl h_sfx_voice(const char *name, int a, int b) { int r = o_sfx_voice(name, a, b); logf_("voice %.15s %d %d: %d", name, a, b, r); return r; }
+
 static HMMIO WINAPI h_mmioOpenA(LPSTR name, LPMMIOINFO info, DWORD flags)
 {
 	DWORD a = (DWORD)name;
@@ -5350,6 +5385,7 @@ static void hv_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		return;
 	}
 	g_hv.misses = 0;
+	SetRect(&g_filmOver, x0 + ox0, g_hv.fy + oy0, x0 + ox1, g_hv.fy + oy1);
 	int W = g_hv.W;
 	for (int oy = oy0; oy < oy1; oy++) {
 		const BYTE *fr = g_frame8 + (g_hv.fy + oy) * sw + x0, *sh = shadow + oy * w;
@@ -14183,6 +14219,7 @@ static BOOL present(void)
 		tip_lay(sw);
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
+		SetRectEmpty(&g_filmOver);
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
@@ -31911,6 +31948,14 @@ static void install_game_fixes(void)
 	logf_("wheat fix %s", g_fixWheat ? "on" : "off");
 	g_fixLoadMap = GetPrivateProfileIntA("Game", "LoadFix", 1, g_iniPath) != 0;
 	static const BYTE kLoadPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18 }; // FUN_004adfe6: push ebp; mov ebp,esp; sub esp,18h
+	if (g_logLoads) {   // (testing: which effects play)
+		static const BYTE kLoad[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x34 }, kPlay[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x08 };
+		static const BYTE kAgain[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x04 }, kVoice[] = { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x38 };
+		hook_code((BYTE *)0x00425e4b, kLoad, sizeof kLoad, h_sfx_load, &o_sfx_load);
+		hook_code((BYTE *)0x00426120, kPlay, sizeof kPlay, h_sfx_play, &o_sfx_play);
+		hook_code((BYTE *)0x00426216, kAgain, sizeof kAgain, h_sfx_again, &o_sfx_again);
+		hook_code((BYTE *)0x00427990, kVoice, sizeof kVoice, h_sfx_voice, &o_sfx_voice);
+	}
 	g_canLoadMap = hook_code((BYTE *)0x004adfe6, kLoadPrologue, sizeof kLoadPrologue, h_save_read, &o_save_read);
 	if (!g_canLoadMap) g_fixLoadMap = FALSE;
 	logf_("load fix %s", g_fixLoadMap ? "on" : "off");
