@@ -1274,9 +1274,60 @@ TEST(ai_hard_timed_charge_waits_until_the_line_is_close)
 	g_btick = 100 + AI_CHARGE_STEPS;                                // 60 s on, the line still 30 cells off
 	t_ai_think_melee(4);
 	CHECK_EQ(t_nCharged, 0); CHECK(!g_aiCharge[2]);                 // no charge from there: it advances
-	CHECK_EQ(GRP_S(4, 0x22), 26);                                   // (6 cells on, as ordered at the first think)
+	CHECK(g_aiStuck[4]); CHECK_EQ(GRP_S(4, 0x22), 30);             // (it never moved: stuck, sent 10 cells along the walkable way)
 	t_unit_at(4, 31, 40); GRP_S(4, 0x1e) = 31; GRP_S(4, 0x22) = 31; // the line 19 cells off: the timed charge
 	t_unit_at(5, 32, 41); GRP_S(5, 0x1e) = 32; GRP_S(5, 0x20) = 41;
 	t_ai_think_melee(4);
 	CHECK(g_aiCharge[2]);
+}
+
+/* The audit of 2026-12-27 (issue 37): the game's mark on a hit group lasts about 50 steps, the groups think every 200 */
+TEST(ai_hit_between_two_thinks_is_not_missed)
+{
+	t_ai_battle(2); AI_RATIO = 30; g_aiParts = AI_ALL & ~AI_TARGETS;
+	t_typed(t_unit(4, 2, 40, 40, 4), 3, 30); t_group(4, 2, 3, 1, 40, 40);
+	t_typed(t_human(t_unit(6, 1, 50, 40, 6)), 5, 30); t_group(6, 1, 1, 1, 50, 40);
+	g_btick = 1000; GRP_B(4, 0x0c) = 50; GRP_S(4, 0x0a) = 6;
+	ai_hits_note();
+	GRP_B(4, 0x0c) = 0; g_btick = 1150;                             // the mark is gone when it thinks
+	t_ai_think_melee(4);
+	CHECK_EQ(t_nCharged, 1); CHECK(g_aiCharge[2]);
+	t_ai_battle(2); AI_RATIO = 30; g_btick = 1000; GRP_B(4, 0x0c) = 50; GRP_S(4, 0x0a) = 6;
+	ai_hits_note();
+	GRP_B(4, 0x0c) = 0; g_btick = 1000 + AI_HIT_KEEP + 1;           // long ago: no reason to charge
+	t_ai_think_melee(4);
+	CHECK(!g_aiCharge[2]);
+}
+TEST(ai_defending_group_shot_to_pieces_makes_its_side_charge)
+{
+	t_ai_battle(1); AI_RATIO = -30;                                 // Hard, defending
+	t_typed(t_unit(4, 2, 40, 40, 4), 3, 30); t_group(4, 2, 3, 1, 40, 40);
+	t_typed(t_unit(5, 2, 30, 40, 5), 3, 300); t_group(5, 2, 3, 1, 30, 40);   // (most of the army, untouched)
+	t_typed(t_human(t_unit(6, 1, 52, 40, 6)), 5, 30); t_group(6, 1, 1, 1, 52, 40);
+	g_btick = 1000; GRP_B(4, 0x0c) = 50; GRP_S(4, 0x0a) = 6;
+	t_ai_think_melee(4);
+	CHECK_EQ(t_nCharged, 0);                                        // the first arrows: it holds
+	t_men(4, 26); g_btick = 1100;
+	t_ai_think_melee(4);
+	CHECK(g_aiCharge[2]);                                           // 14% of the group shot, 1% of the army
+}
+TEST(ai_stuck_group_is_not_waited_for)
+{
+	t_ai_battle(1); AI_RATIO = 30;
+	t_unit(4, 2, 20, 40, 4); t_group(4, 2, 3, 1, 20, 40);           // the rearmost, which gets nowhere
+	t_unit(5, 2, 30, 40, 5); t_group(5, 2, 2, 1, 30, 40);
+	t_human(t_unit(6, 1, 60, 40, 6)); t_group(6, 1, 3, 1, 60, 40);
+	g_btick = 100;
+	t_ai_think_melee(4); t_ai_think_melee(5);
+	CHECK_EQ(t_ordG, 0);                                            // 5 waits for 4
+	g_btick = 100 + AI_STUCK_STEPS;
+	t_ai_think_melee(5);
+	CHECK(g_aiStuck[4]); CHECK(!g_aiStuck[5]);
+	CHECK_EQ(t_ordG, 5); CHECK_EQ(t_ordX, 36);                      // on without it
+	t_ordG = 0; GRP_S(4, 0x22) = 26; GRP_S(4, 0x24) = 40;
+	t_ai_think_melee(4);
+	CHECK_EQ(t_ordG, 4); CHECK_EQ(t_ordX, 30);                      // and 4 takes the walkable way
+	GRP_S(4, 0x1e) = 27; t_unit_at(4, 27, 40);
+	t_ai_think_melee(4);
+	CHECK(!g_aiStuck[4]);                                           // moving again: back in the line
 }

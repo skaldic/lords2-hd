@@ -319,7 +319,7 @@ static int t_panel(int i)
 	case M_JEN_NEUTRAL: return g_jenSpear;
 	case M_JEN_ICONS: return g_jenIcons;  case M_JEN_UNIT: case M_JEN_UNIT_C: return g_unitSel;
 	case M_QSAVE: return g_saveKeys;      case M_BSAVE: return g_saveBattle;   case M_CAPTAINS: return g_capSet;
-	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins; case M_CASTLEUP: return g_castleUp; case M_MERCS: return g_fixMercs;
+	case M_GARRISON: return g_garOwn; case M_GKIND: return g_garSel;   case M_GMEN: return g_garMen[g_garSel]; case M_FLAG: return g_flagWins; case M_CASTLEUP: return g_castleUp; case M_LORDS: return g_lordsSet; case M_MERCS: return g_fixMercs;
 	case M_RUNASADMIN: return g_runAsAdminSet; case M_MODS: return g_modN;   // (Mods: only shows them)
 	default: return g_bfSet[i - M_BF_PATH];
 	}

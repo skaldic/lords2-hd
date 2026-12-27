@@ -262,6 +262,17 @@ At any Enemy tactics level, F9 → Battles → Enemy sieges need can make a comp
 only with 2x or 3x the men inside it, or 1350 men (9/10 of the army limit) when that is more; too weak, its army goes for
 another county or gathers with its lord's other armies until it is strong enough. It starts at Any army (original).
 
+On Hard and Legendary the computer also reacts better: soldiers shot at between two of its decisions no longer stand there,
+and a group that is stuck behind rocks or water goes the long way round while the others stop waiting for it. In sieges its
+men set to work when they are shot at, all of them go in once there is a way in, and a garrison comes out when it is 2.5
+times (Legendary: twice) as strong as the besiegers; the original waits for about 3.6 times.
+
+**Smarter lords** (`SmarterLords`, F9 → County map, off by default; single player) is the same choice for the county map. The
+original lords attack without counting the defenders and call up about half their men without weapons. With it on they pick
+counties they can take, gather armies that are too weak alone, call up as many men as they can arm and a few more, leave a
+stronger army alone, leave guards on a border and march to a besieged castle of theirs. Alliances no longer break by
+themselves, and the others do turn on a lord who holds much of the map.
+
 In multiplayer, Enemy tactics, the battle fixes and the new battle movement stay off, so everyone plays
 the same battles.
 
@@ -516,7 +527,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Tab | Setting | Choices | Default | In `lords2hd.ini` |
 |---|---|---|---|---|
 | Display | AI art: paintings | On, Off | On | `HDScreens` |
-| Display | Painted screens | New (2026), Original look | New | `PaintedScreens` |
+| Display | Painted screens | New (late 2026), Original look | New (late 2026) | `PaintedScreens` |
 | Display | AI art: map, units | On, Off | On | `HDTiles` |
 | Display | Sharp lettering | On, Off | On | `SharpText` |
 | Display | Widescreen * | On, Off | On | `Wide` |
@@ -619,6 +630,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
 | Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
 | Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
+| County map | Smarter lords | Off (original), On (computer lords plan better; single player) | Off | `SmarterLords` |
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |
