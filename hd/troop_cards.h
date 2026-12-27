@@ -477,21 +477,21 @@ static void tc_draw_card(const tc_cv *c, const ab_card *d, const RECT *r, int fl
 	tc_put(c, TCF_STRIP, x0, y0, x1 - x0, y1 - y0, 256);
 	if (flash) tc_fill(c, x0, y0, x1, y1, tc_pre(0xd02818, flash));   // it has just lost men
 	if (d->sel) {
-		int t = max(2, tc_px(c, 3)), e = max(1, one / 2);
-		tc_box(c, x0 - t - e, y0 - t - e, x1 + t + e, y1 + t + e, e, 0xff281806);
-		tc_box(c, x0 - t, y0 - t, x1 + t, y1 + t, 2 * t - e, 0xffffc81e);
-		tc_box(c, x0 + t - e, y0 + t - e, x1 - t + e, y1 - t + e, e, 0xff3c260a);
+		int t = max(2, tc_px(c, 2.4f)), o = max(1, tc_px(c, 1.6f)), e = max(1, one / 2);   // a thin dull gold frame
+		tc_box(c, x0 - o - e, y0 - o - e, x1 + o + e, y1 + o + e, e, 0xff1e1810);
+		tc_box(c, x0 - o, y0 - o, x1 + o, y1 + o, t, 0xffceaa60);
+		tc_box(c, x0 - o + t, y0 - o + t, x1 + o - t, y1 + o - t, e, 0xff281e12);
 	}
-	else tc_box(c, x0, y0, x1, y1, one, 0xff4a3418);
+	else tc_box(c, x0, y0, x1, y1, one, 0xff2e2822);
 	char s[16];
 	snprintf(s, sizeof s, "%d", d->men);
-	tc_text(c, (r->left + r->right) / 2.0f, r->top + 9.5f, s, 14, 0x221408, FALSE);
+	tc_text(c, (r->left + r->right) / 2.0f, r->top + 9.5f, s, 14, 0x1c1610, FALSE);
 	const char *num = tc_roman(d->key);   // across his chest
-	if (num[0]) tc_text(c, (r->left + r->right) / 2.0f, r->top - 11.0f, num, 17, d->sel ? 0xffd84a : 0xfff6de, TRUE);
+	if (num[0]) tc_text(c, (r->left + r->right) / 2.0f, r->top - 11.0f, num, 17, d->sel ? 0xe2c07a : 0xfff6de, TRUE);
 	int fr = d->full > 0 ? max(0, min(100, d->men * 100 / d->full)) : 100;
 	int bx0 = tc_px(c, r->left + 6), bx1 = tc_px(c, r->right - 6), by0 = tc_px(c, r->bottom - 7), by1 = max(by0 + 1, tc_px(c, r->bottom - 4));
 	tc_fill(c, bx0, by0, bx1, by1, 0xff3c2c1a);
-	tc_fill(c, bx0, by0, bx0 + (bx1 - bx0) * fr / 100, by1, fr > 60 ? 0xff5c9634 : fr > 30 ? 0xffd8a020 : 0xffc83c28);
+	tc_fill(c, bx0, by0, bx0 + (bx1 - bx0) * fr / 100, by1, fr > 60 ? 0xff4e7c34 : fr > 30 ? 0xffd8a020 : 0xffc83c28);
 }
 static int tc_flash(const ab_card *c, DWORD now)   // in steps, so the layer isn't drawn again for every picture
 {
@@ -520,7 +520,7 @@ static void tc_draw(const tc_cv *c, const ab_view *v, int fw, DWORD now)
 			float R = w / 2.0f, t = max(2.0f, 2.6f * c->s);
 			for (int y = 0; y < w; y++) for (int x = 0; x < w; x++) {
 				float d = sqrtf((x + .5f - R) * (x + .5f - R) + (y + .5f - R) * (y + .5f - R)), a = min(1.0f, min(R - d, d - (R - t) + .5f));
-				if (a > 0) tc_fill(c, x0 + x, y0 + y, x0 + x + 1, y0 + y + 1, tc_pre(0xffc81e, (int)(a * 255)));
+				if (a > 0) tc_fill(c, x0 + x, y0 + y, x0 + x + 1, y0 + y + 1, tc_pre(0xceaa60, (int)(a * 255)));
 			}
 		}
 		tc_text(c, (r.left + r.right) / 2.0f, r.top - 9.0f, name[i], 12, can ? 0xfff6de : 0xa89c84, TRUE);
