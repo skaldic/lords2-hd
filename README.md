@@ -267,7 +267,7 @@ and a group that is stuck behind rocks or water goes the long way round while th
 men set to work when they are shot at, all of them go in once there is a way in, and a garrison comes out when it is 2.5
 times (Legendary: twice) as strong as the besiegers; the original waits for about 3.6 times.
 
-**Smarter lords** (`SmarterLords`, F9 → County map, off by default; single player) is the same choice for the county map. The
+**Smarter lords** (`SmarterLords`, F9 → County map, on by default; single player) is the same choice for the county map. The
 original lords attack without counting the defenders and call up about half their men without weapons. With it on they pick
 counties they can take, gather armies that are too weak alone, call up as many men as they can arm and a few more, leave a
 stronger army alone, leave guards on a border and march to a besieged castle of theirs. Alliances no longer break by
@@ -630,7 +630,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Alerts | Food warning | On (1 season left), Off | Off | `AlertFood` |
 | Alerts | Invasion tip fix | On, Off | Off | `InvasionTipFix` |
 | Alerts | Auto-pause on alerts | On (single player), Off | Off | `AlertPause` |
-| County map | Smarter lords | Off (original), On (computer lords plan better; single player) | Off | `SmarterLords` |
+| County map | Smarter lords | Off (original), On (computer lords plan better; single player) | On | `SmarterLords` |
 | County map | Overlay | Off, Happiness, Food, People, Garrison | Off | `CountyOverlay` |
 | County map | Info on hover | Off, On | Off | `CountyHover` |
 | County map | Ledger and keys | Off, On (L: the ledger, O: the overlay) | Off | `CountyLedger` |

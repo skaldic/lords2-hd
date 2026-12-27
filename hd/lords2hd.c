@@ -31858,7 +31858,7 @@ static void install_game_fixes(void)
 		hook_code((BYTE *)0x0049f977, kStep0c, sizeof kStep0c, h_la_campaign, &o_la_campaign) &&
 		hook_code((BYTE *)0x004a50ae, kStep18, sizeof kStep18, h_la_levy, &o_la_levy) &&
 		hook_code((BYTE *)0x004673b8, kStep0c, sizeof kStep0c, h_la_nearest, &o_la_nearest);
-	g_lordsSet = GetPrivateProfileIntA("Game", "SmarterLords", 0, g_iniPath) != 0;
+	g_lordsSet = GetPrivateProfileIntA("Game", "SmarterLords", 1, g_iniPath) != 0;
 	logf_("smarter lords %s%s%s", g_lordsSet ? "on" : "off", g_lordsOk ? "" : " (hooks failed: off)", g_allyOk ? "" : " (alliances: hooks failed)");
 	int ls = GetPrivateProfileIntA("Game", "EnemySieges", 0, g_iniPath);   // (0 = Any army, the default)
 	g_lsiegeSet = ls <= 0 ? 0 : ls >= 3 ? 3 : 2;
