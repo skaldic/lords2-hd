@@ -87,7 +87,6 @@ NEW IN 1.10.6
   30 pictures a second (Windows' own video decoder plays them)
 - Unit cards in battles (F9, Battle screen, Army bar: Portraits; off by default): a portrait card for every
   unit with its men, its health and the key that selects it, and four orders: Hold, Mop up, line or column, Split
-- The Modern battle controls are gone: battles play with the game's own controls
 - An army standing where a castle was begun can be clicked again (the click used to go to the castle)
 
 NEW IN 1.10.5

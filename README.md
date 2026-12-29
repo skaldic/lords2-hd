@@ -24,8 +24,8 @@ Current version: **1.10.6** · [Download](https://github.com/skaldic/lords2-hd/r
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-autumn.jpg" alt="The county map in autumn" title="The county map in autumn" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-winter.jpg" alt="The county map in winter, with pillaged counties" title="The county map in winter, with pillaged counties" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/county-middle.jpg" alt="The county map at the middle zoom" title="The county map at the middle zoom" width="49%">
+<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/unit-cards.jpg" alt="Unit cards in a siege, with their four orders" title="Unit cards in a siege, with their four orders" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/siege-mud.jpg" alt="A siege: filled moat squares turn to mud" title="A siege: filled moat squares turn to mud" width="49%">
-<img src="https://github.com/skaldic/lords2-hd/releases/latest/download/siege.jpg" alt="A siege of a stone castle" title="A siege of a stone castle" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/battle-report.jpg" alt="The battle report on the result scroll" title="The battle report on the result scroll" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/army-report.jpg" alt="Your peasants report an enemy army" title="Your peasants report an enemy army" width="49%">
 <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/crests.jpg" alt="Players' own coats of arms in a multiplayer game" title="Players' own coats of arms in a multiplayer game" width="49%">
@@ -67,7 +67,6 @@ game's folder, replacing the old files, and your settings stay.
 - **New castle films:** the five films that play when you start a castle are painted anew, sharper and smooth at 30 pictures a second.
 - **Unit cards in battles:** a portrait card for every unit, with its men, its health and the key that selects it, and four orders:
   Hold, Mop up, line or column, and Split. Off until you choose them: F9 → Battle screen → Army bar → Portraits ([how they work](#unit-cards)).
-- **The Modern battle controls are gone.** Battles play with the game's own controls.
 - **Fixed:** an army standing where you began a castle can be clicked again; the click used to go to the castle.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
