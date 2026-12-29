@@ -59,10 +59,10 @@ MULTIPLAYER
 - MULTIPLAYER LOGS: each multiplayer game writes a folder lords2hd-mp\<date and time>\ with what is
   needed to debug the session (versions, settings, all the logs and a summary of the session; the
   logs of all players share one clock, so they line up). If a game desyncs or crashes, every player zips their folder for that game and posts it
-  on the community Discord (https://discord.gg/RrNTvkjb3). The ten newest games are kept.
+  on the community Discord (https://discord.gg/EFrGMFjWHS). The ten newest games are kept.
 
 COMMUNITY
-Join the Lords of the Realm II community on Discord: https://discord.gg/RrNTvkjb3
+Join the Lords of the Realm II community on Discord: https://discord.gg/EFrGMFjWHS
 Multiplayer games, the multiplayer layer, and bugs and ideas for this patch.
 
 GAME FIXES (single player; lords2hd.ini [Game]; the battle ones are on F9's Battles tab)
@@ -372,5 +372,5 @@ older graphics the patch draws on the processor by itself, and FSR still works t
 BUGS
 After a crash, keep lords2hd.log from the game's folder straight away: it is rewritten at each start.
 For multiplayer problems, every player sends their lords2hd-mp folder of that game (see MULTIPLAYER).
-Report on the Discord (https://discord.gg/RrNTvkjb3) or at github.com/skaldic/lords2-hd/issues.
+Report on the Discord (https://discord.gg/EFrGMFjWHS) or at github.com/skaldic/lords2-hd/issues.
 Say which monitor you use and whether another ddraw.dll wrapper or an overlay is running.
