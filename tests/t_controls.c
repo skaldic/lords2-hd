@@ -191,6 +191,32 @@ TEST(cards_split_in_multiplayer_goes_out_as_an_order_for_those_men)
 	gp_mask = mask; mp_order_clear(); MP_SESSION = 0; g_rulesGet = NULL;
 	t_tc_end(); o_order = keep; g_ordOn = on; g_holdOn = hold;
 }
+// troopcards.bin: a file cut short, or with sizes or places that don't fit it, is refused whole (the text bar then)
+TEST(cards_a_broken_picture_file_is_refused)
+{
+	enum { HEAD = 8 + 8 * TCF_N, SIZE = HEAD + TCF_N * 4 * 4 };   // every picture 2 x 2
+	static BYTE d[SIZE];
+	tc_pic out[TCF_N];
+	memcpy(d, "L2TC", 4); *(int *)(d + 4) = TCF_N;
+	for (int i = 0; i < TCF_N; i++) {
+		BYTE *e = d + 8 + 8 * i;
+		*(WORD *)e = 2; *(WORD *)(e + 2) = 2; *(int *)(e + 4) = HEAD + i * 16;
+	}
+	CHECK(tc_parse(d, SIZE, out));
+	CHECK_EQ(out[TCF_N - 1].w, 2); CHECK(out[TCF_N - 1].px == (const DWORD *)(d + SIZE - 16));
+	CHECK(!tc_parse(NULL, SIZE, out)); CHECK(!tc_parse(d, 0, out)); CHECK(!tc_parse(d, HEAD - 1, out));
+	CHECK(!tc_parse(d, SIZE - 1, out));                       // the last picture is cut short
+	BYTE *e = d + 8 + 8 * (TCF_N - 1);
+	int at = *(int *)(e + 4);
+	static const int kBad[] = { -1, 0, HEAD - 4, SIZE, SIZE + 1, 0x7fffffff, (int)0x80000000 };
+	for (int k = 0; k < (int)(sizeof kBad / sizeof *kBad); k++) { *(int *)(e + 4) = kBad[k]; CHECK(!tc_parse(d, SIZE, out)); }
+	*(int *)(e + 4) = at;
+	static const WORD kSize[][2] = { { 0, 2 }, { 2, 0 }, { 3, 2 }, { 2049, 1 }, { 2048, 2048 }, { 0xffff, 0xffff }, { 0x8000, 0x8000 } };
+	for (int k = 0; k < (int)(sizeof kSize / sizeof *kSize); k++) { *(WORD *)e = kSize[k][0]; *(WORD *)(e + 2) = kSize[k][1]; CHECK(!tc_parse(d, SIZE, out)); }
+	*(WORD *)e = 2; *(WORD *)(e + 2) = 2; CHECK(tc_parse(d, SIZE, out));
+	*(int *)(d + 4) = TCF_N - 1; CHECK(!tc_parse(d, SIZE, out));
+	*(int *)(d + 4) = TCF_N; d[0] = 'X'; CHECK(!tc_parse(d, SIZE, out));
+}
 TEST(cards_mop_up_only_the_selected_units)
 {
 	order_t keep = o_order; BOOL on = g_ordOn, hold = g_holdOn;

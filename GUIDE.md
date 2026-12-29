@@ -85,7 +85,8 @@ bottom of the battlefield: its soldier, its number in Roman numerals (the 1-9 ke
 | **Line / column** | Changes their formation |
 | **Split** | Units made one become separate again; a single unit splits into two halves |
 
-The four orders show above the cards while a unit is selected.
+The four orders show above the cards while a unit is selected. If the pictures (`lords2hd\sprites\troopcards.bin`, in the
+pack) are missing or broken, the text bar shows instead, and `lords2hd.log` says so.
 
 ## Game fixes
 

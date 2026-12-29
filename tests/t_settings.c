@@ -1,5 +1,5 @@
-/* t_settings.c - the settings: lords2hd.ini, the code's defaults, the F10 panel and the README's table of it. Our own
- * code. Included by tests.c (after t_battle.c, whose kFixSites it uses). The shipped ini, the README and the patch's
+/* t_settings.c - the settings: lords2hd.ini, the code's defaults, the F10 panel and the table of it in GUIDE.md. Our own
+ * code. Included by tests.c (after t_battle.c, whose kFixSites it uses). The shipped ini, GUIDE.md and the patch's
  * source are read from the repository the tests were built from. */
 
 static void t_repo(char *out, size_t n, const char *rel) { snprintf(out, n, "%s\\..\\..\\%s", t_exeDir, rel); }
@@ -379,11 +379,11 @@ TEST(f10_changes_are_saved_and_read_back_4) { t_saved_and_read_back(3); }
 TEST(f10_changes_are_saved_and_read_back_5) { t_saved_and_read_back(4); }
 TEST(f10_changes_are_saved_and_read_back_6) { t_saved_and_read_back(5); }
 
-/* The README's table of the F10 settings: | Tab | Setting | Choices | Default | `key` | */
+/* The guide's table (GUIDE.md) of the F10 settings: | Tab | Setting | Choices | Default | `key` | */
 TEST(f10_readme_table_matches_the_panel)
 {
 	t_shipped_settings();
-	char *md = t_slurp("README.md");
+	char *md = t_slurp("GUIDE.md");
 	REQUIRE(md);
 	int rows = 0, tab = 0, row = 0;
 	for (char *line = strstr(md, "\n| "); line; line = strstr(line + 1, "\n| ")) {
@@ -408,12 +408,12 @@ TEST(f10_readme_table_matches_the_panel)
 		rows++;
 		char lab[96]; snprintf(lab, sizeof lab, "%s *", kMenuLabel[it]);
 		BOOL labelOk = !strcmp(cell[1], kMenuLabel[it]) || !strcmp(cell[1], lab);
-		if (!labelOk) printf("    README row %d: \"%s\", the panel's \"%s\"\n", rows, cell[1], kMenuLabel[it]);
+		if (!labelOk) printf("    GUIDE row %d: \"%s\", the panel's \"%s\"\n", rows, cell[1], kMenuLabel[it]);
 		CHECK(labelOk);
 		char v[96]; BOOL rs;
 		menu_value(it, v, sizeof v, &rs);
 		BOOL defOk = !strncmp(v, cell[3], strlen(cell[3]));
-		if (!defOk) printf("    README: %s defaults to \"%s\", the panel shows \"%s\" after an install\n", cell[1], cell[3], v);
+		if (!defOk) printf("    GUIDE: %s defaults to \"%s\", the panel shows \"%s\" after an install\n", cell[1], cell[3], v);
 		CHECK(defOk);
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
@@ -427,7 +427,7 @@ TEST(f10_readme_table_matches_the_panel)
 		if (it == M_CREST_PICK) t_crest_file("one.png", 0);   // (an empty folder has nothing to choose)
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
 		GetPrivateProfileStringA(sec, key, "?", after, sizeof after, g_iniPath);
-		if (!strcmp(before, after)) printf("    README: changing %s didn't write [%s] %s\n", cell[1], sec, key);
+		if (!strcmp(before, after)) printf("    GUIDE: changing %s didn't write [%s] %s\n", cell[1], sec, key);
 		CHECK(strcmp(before, after) != 0);
 		t_shipped_settings();
 	}
