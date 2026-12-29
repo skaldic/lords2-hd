@@ -203,7 +203,8 @@ Bugs of the original game are fixed in single player, each with its own switch u
   season ended. Found by the open-lords2 project (their B108). Multiplayer: the host decides
 - **Stuck armies** (`MarchFix`): an army no longer stops for good halfway into a square, unable to march and
   drawn half a square away from where a click picks it. An army already stuck in a saved game finishes its step
-  at the end of the turn, or as soon as it's given an order
+  at the end of the turn, or as soon as it's given an order. An army standing where a castle was begun can be clicked
+  again; the click used to go to the castle
 
 Two more are choices, off unless you turn them on:
 

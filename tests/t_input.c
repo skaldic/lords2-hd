@@ -30,6 +30,34 @@ TEST(remote_driver_types_characters_and_holds_modifiers)
 	g_gameProc = proc; g_remote = remote;
 }
 
+/* An army on another square of a castle than its first (a player's report): the click was the castle's. The game's own
+ * lookup finds nobody there; the square clicked counts too, for your own armies and with nothing selected. */
+static void __cdecl t_no_army(void) { *(int *)0x0052afbc = 0; }
+static void __cdecl t_other_army(void) { *(int *)0x0052afbc = 9; }
+TEST(army_on_a_castles_ground_is_clicked)
+{
+	cell_info_t was = o_cell_info; BOOL on = g_fixMarch;
+	o_cell_info = t_no_army; g_fixMarch = TRUE;
+	int rec = (30 * 64 + 13) * 8;
+	BYTE *a = (BYTE *)0x0052f0b0 + 14 * 0x1a4, *w = (BYTE *)0x0052f0b0 + 20 * 0x1a4;
+	*(int *)0x0057c8cc = 1; *(BYTE *)0x004eac50 = 0; *(int *)0x0056795c = rec;
+	a[0] = 1; a[8] = 1; *(short *)(a + 4) = 0;
+	((BYTE *)0x00522f95)[rec] = 14;
+	h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 14);
+	g_fixMarch = FALSE; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 0); g_fixMarch = TRUE;   // the switch off
+	*(int *)0x0056795c = rec - 8; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 0);   // the castle's other squares
+	*(int *)0x0056795c = rec;
+	*(BYTE *)0x004eac50 = 16; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 0);       // an army selected: as ever
+	*(BYTE *)0x004eac50 = 0;
+	a[0] = 2; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 0);                       // not yours
+	a[0] = 1;
+	((BYTE *)0x00522f95)[rec] = 20; w[0] = 0; w[8] = 3; *(short *)(w + 4) = 14;     // under a cart: next in the list
+	h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 14);
+	*(short *)(w + 4) = 20; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 0);         // a list that goes round ends
+	o_cell_info = t_other_army; h_cell_info(); CHECK_EQ(*(int *)0x0052afbc, 9);     // what the game found stays
+	o_cell_info = was; g_fixMarch = on;
+}
+
 /* WASD and the arrow keys, each on its own switch; only the letters are kept from the game as typed characters. */
 TEST(scroll_keys_letters_and_arrows)
 {

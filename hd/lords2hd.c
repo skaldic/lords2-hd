@@ -19615,6 +19615,9 @@ static void end_wide_view(void)
 // game adds its own scroll column to it, so it is moved back by k (negative over the spare
 // columns, which every user of it handles: they add the scroll column or work out a screen x).
 #define PICKED_COL (*(int *)0x00553f04)
+typedef void (__cdecl *cell_info_t)(void);
+static cell_info_t o_cell_info;
+static void __cdecl h_cell_info(void);
 typedef int (__cdecl *pick_cell_t)(int);
 static pick_cell_t o_pick_cell;
 // The county map zoomed out (cz_draw): the cell under the mouse is the one its picture shows there. The game's
@@ -20730,6 +20733,8 @@ static void install_wide(void)
 		if (!patch_dword(kPlainLand[i].addr, kPlainLand[i].from, kPlainLand[i].from & ~0xff)) logf_("map: plain land off the map is not always drawn (0x%08lx)", (unsigned long)kPlainLand[i].addr);
 	static const BYTE kPickPrologue[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x28 }; // push ebp; mov ebp,esp; sub esp,28h
 	hook_code((BYTE *)0x00429ba4, kPickPrologue, sizeof kPickPrologue, h_pick_cell, &o_pick_cell);
+	static const BYTE kCellInfo[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14 };   // push ebp; mov ebp,esp; sub esp,0x14
+	hook_code((BYTE *)0x0046d5fe, kCellInfo, sizeof kCellInfo, h_cell_info, &o_cell_info);
 	hook_code((BYTE *)0x0040464c, kBlockPrologue, sizeof kBlockPrologue, h_clip_x, &o_clip_x);
 	hook_code((BYTE *)0x0040477b, kBlockPrologue, sizeof kBlockPrologue, h_clip_y, &o_clip_y);
 	hook_code((BYTE *)0x00426b92, kBlockPrologue, sizeof kBlockPrologue, h_stream_play, &o_stream_play);
@@ -31207,6 +31212,28 @@ static void __cdecl h_turn_marches(void)
 		if (!o[0x08] || (o[0x14b] & 1) || o[0x149] <= 0 || o[0x149] >= 16) continue;
 		o[0x149] = 0; o[0x14a] = 0; o[0x14b] |= 1; o[0x1b] = 0;   // as FUN_0046634d ends a step
 		logf_("march fix: army %d finished its half step on (%d,%d)", a, o[0x0a], o[0x0b]);
+	}
+}
+
+// An army on a castle's ground (a player's report). A castle or a town covers 2 x 2 squares; for a click on any of them
+// the game (FUN_0046d5fe) looks for an army on the first of the four only. An army that stood on another one when the
+// castle was begun was drawn there and couldn't be clicked: the click was the castle's. Now, with nothing selected yet
+// (screen 0), the square clicked counts too, for your own armies; the castle's other squares are still the castle's.
+// Goes with the stuck armies fix ([Game] MarchFix); it only selects, so in multiplayer each player's own.
+static void __cdecl h_cell_info(void)
+{
+	o_cell_info();
+	int rec = *(int *)0x0056795c;
+	if (!g_fixMarch || *(BYTE *)0x004eac50 || *(int *)0x0052afbc || rec < 0 || rec >= 0x8000) return;
+	int id = ((BYTE *)0x00522f95)[rec];
+	for (int guard = 0; id > 0 && id <= 150 && guard < 160; guard++) {
+		const BYTE *o = (const BYTE *)0x0052f0b0 + id * 0x1a4;
+		if (o[8] == 1 && (signed char)o[0] == *(int *)0x0057c8cc) {
+			*(int *)0x0052afbc = id;
+			if (g_clickLog) logf_("army %d on a castle's or town's ground: clicked", id);
+			return;
+		}
+		id = *(const short *)(o + 4);
 	}
 }
 
