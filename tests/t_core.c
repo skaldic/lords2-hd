@@ -655,6 +655,80 @@ TEST(video_jpeg_decoder)
 	free(out); free(j);
 }
 
+/* ================================ films (film.h): a clip's own film at more pictures a second */
+
+TEST(film_clock_keeps_to_the_video)
+{
+	fm_clock c = { 0 };
+	CHECK_EQ((int)fm_pos(&c, 5000), 0);           // before the first frame
+	double now = 1000;
+	fm_tick(&c, 0, 83, now);
+	CHECK_NEAR((int)(fm_pos(&c, now + 41.5) * 100), 50, 1);
+	int last = 0, back = 0, jump = 0, pic = 0;
+	for (int k = 1; k < 100; k++) {               // 12 a second, each up to 4 ms early or late, looked at every 5 ms
+		double next = 1000 + k * 83 + (k * 7 % 9) - 4;
+		for (; now < next; now += 5) {
+			pic = fm_pic(fm_pos(&c, now), 101, 252);
+			back += pic < last; jump += pic > last + 1; last = pic;
+		}
+		now = next;
+		fm_tick(&c, k, 83, now);
+	}
+	pic = fm_pic(fm_pos(&c, now), 101, 252);
+	CHECK_EQ(back, 0);                            // never backwards,
+	CHECK_EQ(jump, 0);                            // nor a picture passed over
+	CHECK_NEAR(pic, 98 * 252 / 101, 4);
+	CHECK_NEAR((int)(fm_pos(&c, now + 60000) * 10), 1000, 1);   // the video stopped: held, 2 frames on
+	fm_tick(&c, 50, 83, now + 60000);             // far off: straight there
+	CHECK_EQ((int)fm_pos(&c, now + 60000), 49);
+	fm_tick(&c, 51, 0, now + 60083);              // no frame time given: 12 a second
+	CHECK_NEAR((int)c.ms, 83, 0);
+}
+
+TEST(film_pictures_in_range)
+{
+	CHECK_EQ(fm_pic(0, 101, 252), 0);
+	CHECK_EQ(fm_pic(100.99, 101, 252), 251);
+	CHECK_EQ(fm_pic(500, 101, 252), 251);
+	CHECK_EQ(fm_pic(3, 0, 252), 0);
+}
+
+TEST(film_colours)
+{
+	// NV12, 4 x 2, a stride of 8: white, black, and red as BT.709 has it (63, 102, 240)
+	BYTE in[8 * 3] = { 235, 16, 63, 63, 0, 0, 0, 0,  235, 16, 63, 63, 0, 0, 0, 0,  128, 128, 102, 240, 0, 0, 0, 0 };
+	DWORD out[8];
+	fm_nv12(in, 8, out, 4, 2);
+	CHECK_EQ(out[0], 0xffffff);
+	CHECK_NEAR((out[3] >> 16) & 255, 255, 2);
+	CHECK_NEAR((out[3] >> 8) & 255, 0, 2);
+	CHECK_NEAR(out[3] & 255, 0, 2);
+	DWORD *a = malloc(FM_W * FM_H * 4), *b = malloc(FM_W * FM_H);
+	for (int i = 0; i < FM_W * FM_H; i++) a[i] = (i & 1) ? 0x204060 : 0x406080;
+	fm_half(a, b);
+	CHECK_EQ(b[0], 0x305070);
+	CHECK_EQ(b[FM_W / 2 * (FM_H / 2) - 1], 0x305070);
+	free(a); free(b);
+}
+
+TEST(film_that_is_no_film)
+{
+	// the .bin says there is one: not there, then not a film. The video's own frames stay
+	static int smk;
+	fm_start("Z:\\nowhere\\castle1.bin", 101, 252);
+	CHECK_EQ(g_fm.pic, -1);
+	t_hv_file("castle1", FM_W / 4, FM_H / 4, 2, 0);
+	t_write("lords2hd\\videohd\\castle1.mp4", "not a film", 10);
+	hv_open(&smk, "castle1.smk", FM_W / 4, FM_H / 4, 2);
+	REQUIRE(g_hv.smk == &smk);
+	char path[MAX_PATH];
+	snprintf(path, sizeof path, "%s\\lords2hd\\videohd\\castle1.bin", g_gameDir);
+	fm_start(path, 2, 5);
+	Sleep(300);
+	CHECK_EQ(g_fm.pic, -1);
+	fm_stop();
+}
+
 /* ================================ sound files */
 
 /* a WAV: RIFF, optional extra chunk before fmt, fmt, data (frames of ch x bits) */
@@ -944,4 +1018,30 @@ TEST(town_center_darker_look_files)
 	for (int i = 0; i < MAX_SPRITE_SETS; i++) if (g_spriteSets[i].buf == &a || g_spriteSets[i].buf == &b || g_spriteSets[i].buf == &c || g_spriteSets[i].data) sprite_set_free(i);
 	*(int *)0x0057c934 = wasSeason;
 	g_hdTiles = wasTiles; g_seasons = wasSeasons; g_darkTown = wasDark;
+}
+
+/* A film's first frame: nothing new is shown while the game copies it over the window's still picture, 150 ms at most. */
+TEST(film_first_frame_shows_whole)
+{
+	static BYTE bits[GAME_W * GAME_H], frame[16 * 8];
+	static Surface prim;
+	Surface *was = g_primary; BYTE *sh = g_hv.shadow[1]; int pic = g_fm.pic; BOOL show = g_showScreens;
+	void *smk = g_hv.smk; int w = g_hv.w, h = g_hv.h, fx = g_hv.fx, fy = g_hv.fy;
+	prim.w = GAME_W; prim.h = GAME_H; prim.pitch = GAME_W; prim.bits = bits; g_primary = &prim;
+	memset(bits, 1, sizeof bits); memset(frame, 5, sizeof frame);
+	g_hv.w = 16; g_hv.h = 8; g_hv.fx = 100; g_hv.fy = 50; g_hv.shadow[1] = frame; g_hv.newest = 1; g_hv.valid[1] = 1;
+	g_hv.first = 1; g_hv.firstAt = 1000; g_hv.on = 1; g_fm.pic = 0; g_showScreens = TRUE;
+	g_hv.smk = &prim;
+	g_hv.valid[1] = 0; CHECK(film_hold(1010)); g_hv.valid[1] = 1; // the game has drawn it, its film picture isn't ready
+	CHECK(film_hold(1010));                                       // the still
+	for (int y = 0; y < 7; y++) memset(bits + (50 + y) * GAME_W + 100, 5, 16);
+	CHECK(film_hold(1010));                                       // one row to go
+	CHECK(!film_hold(1151)); g_hv.first = 1;                      // never for long
+	g_fm.pic = -1; CHECK(!film_hold(1010)); g_fm.pic = 0; g_hv.first = 1; // a clip without a film: as ever
+	memset(bits + 57 * GAME_W + 100, 5, 16);
+	CHECK(!film_hold(1010));                                      // all there
+	bits[50 * GAME_W + 100] = 1; CHECK(!film_hold(1010));         // and no more holding after that
+	g_hv.first = 0; CHECK(!film_hold(1010));                      // the later frames
+	g_primary = was; g_hv.smk = smk; g_hv.shadow[1] = sh; g_fm.pic = pic; g_showScreens = show; g_hv.valid[1] = 0; g_hv.on = 0;
+	g_hv.w = w; g_hv.h = h; g_hv.fx = fx; g_hv.fy = fy;
 }

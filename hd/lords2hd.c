@@ -4414,6 +4414,7 @@ static void video_handle_close(void *s)
 // doubled picture (hv_overlay), wherever the game's frame still shows what the video put there.
 #define SMK_PALETTE 108   // HSMACK: Palette[772] (8-bit RGB)
 #define SMK_FRAMENUM 884  // HSMACK: FrameNum, the frame last decoded
+#define SMK_MSFRAME 16    // HSMACK: MSPerFrame
 #define HV_MAGIC 0x5648324C
 static struct {
 	void *smk;                  // the playing video with HD frames; NULL once closed
@@ -4428,7 +4429,8 @@ static struct {
 	DWORD *px[2], *back;
 	BYTE *shadow[2], *shadowBack;
 	BYTE pal[2][768], palBack[768];
-	int newest, valid[2];
+	int newest, valid[2], first;   // first: a film's first frame, 1 = on its way to the screen (since firstAt, film_hold), 2 = there
+	double firstAt;
 	int misses;                // pictures in a row where the frame no longer showed the video
 	volatile LONG on;
 	IWICImagingFactory *wic;
@@ -4488,6 +4490,11 @@ static void hv_start_read_ahead(const char *path)
 	if (t) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); } else free(a);
 }
 
+typedef HRESULT (WINAPI *MFStartup_t)(ULONG, DWORD);
+typedef HRESULT (WINAPI *MFShutdown_t)(void);
+typedef HRESULT (WINAPI *MFCreateMediaType_t)(IMFMediaType **);
+#include "film.h"   // the films (fm_*): the castle clips at 1280x800 and 30 pictures a second
+
 // The video just opened: its HD frames, if there are any and they fit it.
 static void hv_open(void *s, const char *name, int w, int h, int n)
 {
@@ -4523,7 +4530,7 @@ static void hv_open(void *s, const char *name, int w, int h, int n)
 	if (!ok || afread(offs, 4, n + 1, f) != (size_t)(n + 1)) {
 		// the buffers may now have this video's size: an HD video still open must stop using them
 		free(offs); afclose(f);
-		hv_free_file(); g_hv.smk = NULL;
+		hv_free_file(); g_hv.smk = NULL; fm_stop();
 		return;
 	}
 	hv_free_file();
@@ -4532,6 +4539,7 @@ static void hv_open(void *s, const char *name, int w, int h, int n)
 	g_hv.frame = -1; g_hv.dest = NULL;
 	hv_start_read_ahead(path);
 	logf_("video %s: HD frames %dx%d", name, 2 * w, 2 * h);
+	if (w == FM_W / 4 && h == FM_H / 4) fm_start(path, n, (int)head[7]); else fm_stop();
 }
 
 // One JPEG into BGRX pixels (Windows' own decoder).
@@ -4585,7 +4593,9 @@ static void hv_frame(void *s)
 	BYTE *u = g_hv.shadow[o]; g_hv.shadow[o] = g_hv.shadowBack; g_hv.shadowBack = u;
 	memcpy(g_hv.pal[o], g_hv.palBack, 768);
 	g_hv.newest = o; g_hv.valid[o] = 1;
+	if (k) g_hv.first = 0;
 	g_hv.misses = 0;
+	fm_tick(&g_fm.clock, k, *(int *)((BYTE *)s + SMK_MSFRAME), perf_now());
 	InterlockedExchange(&g_hv.on, 1);
 	LeaveCriticalSection(&g_lock);
 	g_hv.frame = k;
@@ -4671,6 +4681,7 @@ static DWORD __stdcall h_SmackToBuffer(void *s, DWORD x, DWORD y, DWORD pitch, D
 	if (s && s == g_hv.smk) {
 		g_hv.dest = (BYTE *)buf + y * pitch + x;
 		g_hv.pitch = (int)pitch;
+		g_hv.first = 0;
 		g_hv.fx = g_back && (BYTE *)buf >= g_back->bits ? (int)(((BYTE *)buf - g_back->bits) % pitch) + (int)x : (int)x;
 		g_hv.fy = (int)y;
 	}
@@ -4705,6 +4716,11 @@ static void video_pace_end(void *s)
 static DWORD __stdcall h_SmackDoFrame(void *s)
 {
 	video_pace(s);
+	if (s && s == g_hv.smk && g_fm.pic >= 0 && !*(int *)((BYTE *)s + SMK_FRAMENUM)) { // (film_hold)
+		EnterCriticalSection(&g_lock);   // (a refresh has its copy of the game's frame, from before this one)
+		g_hv.first = 1; g_hv.firstAt = perf_now(); g_hv.valid[0] = g_hv.valid[1] = 0;
+		LeaveCriticalSection(&g_lock);
+	}
 	DWORD r = o_SmackDoFrame(s);
 	if (s && s == g_hv.smk) hv_frame(s);
 	if (s && s == g_vid.smk && g_vid.dest) {
@@ -4733,6 +4749,7 @@ static void __stdcall h_SmackClose(void *s)
 		g_hv.dest = NULL;
 		hv_free_file();
 		InterlockedIncrement(&g_hvGen); // (stops its read-ahead)
+		InterlockedExchange(&g_fm.closed, 1); // (its film ends with the pictures due)
 	}
 	video_pace_end(s);
 	o_SmackClose(s);
@@ -5050,9 +5067,6 @@ static const char *music_track(const char *file)
 	return NULL;
 }
 
-typedef HRESULT (WINAPI *MFStartup_t)(ULONG, DWORD);
-typedef HRESULT (WINAPI *MFShutdown_t)(void);
-typedef HRESULT (WINAPI *MFCreateMediaType_t)(IMFMediaType **);
 typedef HRESULT (WINAPI *MFCreateSourceReaderFromURL_t)(LPCWSTR, IMFAttributes *, IMFSourceReader **);
 
 static BOOL music_decode(MFCreateSourceReaderFromURL_t open, MFCreateMediaType_t newtype, const char *src, const char *dst)
@@ -5363,7 +5377,9 @@ static void hv_overlay(const PALETTEENTRY *pal, int sx, int sw)
 		if (m > bestMatch) { best = s; bestMatch = m; total = t; }
 	}
 	if (best < 0) return;
-	const DWORD *px = g_hv.px[best];
+	BOOL film = g_fm.pic >= 0 && g_fm.half && g_hv.W == FM_W / 2 && g_hv.H == FM_H / 2;   // (the same place, more pictures: film.h)
+	if (film && g_hv.first == 1) return;   // (film_hold)
+	const DWORD *px = film ? g_fm.half : g_hv.px[best];
 	const BYTE *shadow = g_hv.shadow[best], *vpal = g_hv.pal[best];
 	int mul[256];
 	static int said;
@@ -5388,6 +5404,7 @@ static void hv_overlay(const PALETTEENTRY *pal, int sx, int sw)
 	g_hv.misses = 0;
 	SetRect(&g_filmOver, x0 + ox0, g_hv.fy + oy0, x0 + ox1, g_hv.fy + oy1);
 	int W = g_hv.W;
+	if (film) { memset(g_fm.mask, 0, sizeof g_fm.mask); g_fm.x = x0; g_fm.y = g_hv.fy; g_fm.drawn = TRUE; }
 	for (int oy = oy0; oy < oy1; oy++) {
 		const BYTE *fr = g_frame8 + (g_hv.fy + oy) * sw + x0, *sh = shadow + oy * w;
 		const DWORD *p0 = px + (2 * oy) * W, *p1 = p0 + W;
@@ -5397,6 +5414,7 @@ static void hv_overlay(const PALETTEENTRY *pal, int sx, int sw)
 			if (c != sh[ox] || mul[c] < 0) continue;
 			int m = mul[c], X = 2 * ox;
 			if (m == 256) {
+				if (film) g_fm.mask[oy * w + ox] = 1;
 				o0[X] = p0[X] & 0xffffff; o0[X + 1] = p0[X + 1] & 0xffffff;
 				o1[X] = p1[X] & 0xffffff; o1[X + 1] = p1[X + 1] & 0xffffff;
 			}
@@ -7943,12 +7961,16 @@ static const char kShaders[] =
 "float4 bil(float4 pos : SV_Position) : SV_Target { return float4(T.SampleLevel(S, (pos.xy - B.xy) / A.zw, 0).rgb, 1); }\n"
 "float4 key(float4 pos : SV_Position) : SV_Target {\n" // the overlay: magenta is see-through
 "  float3 c = T.Load(int3(int2(pos.xy - B.xy), 0)).rgb; if (c.r > 0.99 && c.b > 0.99 && c.g < 0.01) discard; return float4(c, 1); }\n"
-"float4 over(float4 pos : SV_Position) : SV_Target { return T.Load(int3(int2(pos.xy - B.xy), 0)); }\n"; // the troop cards: blended by their alpha
+"float4 over(float4 pos : SV_Position) : SV_Target { return T.Load(int3(int2(pos.xy - B.xy), 0)); }\n" // the troop cards: blended by their alpha
+"float4 film(float4 pos : SV_Position) : SV_Target {\n" // a film (film.h): enlarged as cr, made smaller by averaging; blended by its alpha
+"  float2 u = (pos.xy - B.xy) / A.zw, k = A.xy / A.zw; float a = T.SampleLevel(S, u, 0).a; if (k.x <= 1) return float4(cr(pos).rgb * a, a);\n"
+"  float2 d = k / A.xy * 0.25; float3 c = T.SampleLevel(S, u + d, 0).rgb + T.SampleLevel(S, u - d, 0).rgb + T.SampleLevel(S, u + float2(d.x, -d.y), 0).rgb + T.SampleLevel(S, u + float2(-d.x, d.y), 0).rgb;\n"
+"  return float4(c * 0.25 * a, a); }\n";
 
 static const GUID kIID_Tex2D = { 0x6f15aaf2, 0xd208, 0x4e89, { 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c } };
 static const GUID kIID_DXGIFactory = { 0x7b7166ec, 0x21c7, 0x44ae, { 0xb2, 0x1a, 0xc9, 0xae, 0x32, 0x1a, 0xe3, 0x69 } };
 static const GUID kIID_DXGIDevice1 = { 0x77db970f, 0x6276, 0x48ba, { 0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c } };
-enum { GP_EASU, GP_RCAS, GP_CR, GP_BIL, GP_KEY, GP_OVER, GP_N };
+enum { GP_EASU, GP_RCAS, GP_CR, GP_BIL, GP_KEY, GP_OVER, GP_FILM, GP_N };
 #define GPU_Q 4
 static struct {
 	int state;                                  // 0 not tried, 1 on, -1 off (the CPU path)
@@ -7998,6 +8020,7 @@ static void gpu_fail(const char *why, HRESULT hr)
 	gpu_teardown(-1);
 }
 // Everything released; state -1 (failed: the CPU draws) or 0 (switched off, may start again).
+static void fm_gpu_release(void);
 static void gpu_teardown(int state)
 {
 	g_gpu.state = state;
@@ -8008,6 +8031,7 @@ static void gpu_teardown(int state)
 	sc2_release();
 	ml_gpu_release();
 	tc_gpu_release();
+	fm_gpu_release();
 	REL(g_gpu.srcV); REL(g_gpu.src); REL(g_gpu.midV); REL(g_gpu.midR); REL(g_gpu.mid); REL(g_gpu.ovlV); REL(g_gpu.ovl); REL(g_gpu.stage);
 	for (int i = 0; i < GP_N; i++) REL(g_gpu.ps[i]);
 	for (int i = 0; i < GPU_Q; i++) { REL(g_gpu.qd[i]); REL(g_gpu.qa[i]); REL(g_gpu.qb[i]); }
@@ -8062,7 +8086,7 @@ static BOOL gpu_init(int cw, int ch)
 		if (ad) IDXGIAdapter_Release(ad);
 		IDXGIDevice1_Release(xd);
 	}
-	static const char *const entry[GP_N] = { "easu", "rcas", "cr", "bil", "key", "over" };
+	static const char *const entry[GP_N] = { "easu", "rcas", "cr", "bil", "key", "over", "film" };
 	ID3DBlob *code = NULL, *err = NULL;
 	hr = compile(kShaders, sizeof kShaders - 1, "lords2hd", NULL, NULL, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
 	if (FAILED(hr)) { if (err) logf_("shader: %s", (char *)ID3D10Blob_GetBufferPointer(err)); REL(err); gpu_fail("vertex shader", hr); return FALSE; }
@@ -8332,6 +8356,55 @@ static void bspeed_note_draw(HDC dc, int vw, int vh)
 
 // The picture to the window by the GPU; FALSE: draw it on the CPU instead.
 static double g_tUpload;   // Timing=1: the last picture's upload to the card, ms (present_battle's compose split)
+
+// A film over the finished picture at its own size (film.h): the texture has the film with an alpha of 0 where the
+// game's frame shows something else.
+static struct { ID3D11Texture2D *t; ID3D11ShaderResourceView *v; ID3D11BlendState *bs; unsigned made, mask; BOOL full; } g_fmG;
+static void fm_gpu_release(void) { REL(g_fmG.v); REL(g_fmG.t); REL(g_fmG.bs); g_fmG.full = FALSE; }
+static BOOL fm_gpu_upload(void)
+{
+	D3D11_MAPPED_SUBRESOURCE m;
+	unsigned mask = 2166136261u;
+	for (int i = 0; i < (int)sizeof g_fm.mask; i++) mask = (mask ^ g_fm.mask[i]) * 16777619u;
+	BOOL ok = TRUE;
+	EnterCriticalSection(&g_lock);
+	if (!g_fm.full || g_fm.pic < 0) ok = g_fmG.full;   // (just stopped: the picture the card has)
+	else if (!g_fmG.full || g_fmG.made != g_fm.made || g_fmG.mask != mask) {
+		if (FAILED(ID3D11DeviceContext_Map(g_gpu.ctx, (ID3D11Resource *)g_fmG.t, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) ok = FALSE;
+		else {
+			for (int y = 0; y < FM_H; y++) {
+				const DWORD *p = g_fm.full + (size_t)y * FM_W;
+				const BYTE *k = g_fm.mask + (y / 4) * (FM_W / 4);
+				DWORD *o = (DWORD *)((BYTE *)m.pData + (size_t)y * m.RowPitch);
+				for (int x = 0; x < FM_W; x++) o[x] = (p[x] & 0xffffff) | (k[x / 4] ? 0xff000000 : 0);
+			}
+			ID3D11DeviceContext_Unmap(g_gpu.ctx, (ID3D11Resource *)g_fmG.t, 0);
+			g_fmG.made = g_fm.made; g_fmG.mask = mask; g_fmG.full = TRUE;
+		}
+	}
+	LeaveCriticalSection(&g_lock);
+	return ok;
+}
+static void fm_gpu(ID3D11RenderTargetView *bv, const RECT *v, int vw, int vh, int sw, int sh, BOOL fresh)
+{
+	if (!g_fm.show) return;
+	if (!g_fmG.bs) {
+		D3D11_BLEND_DESC bl;
+		memset(&bl, 0, sizeof bl);
+		bl.RenderTarget[0].BlendEnable = TRUE;
+		bl.RenderTarget[0].SrcBlend = bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		bl.RenderTarget[0].DestBlend = bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+		bl.RenderTarget[0].BlendOp = bl.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		if (FAILED(ID3D11Device_CreateBlendState(g_gpu.dev, &bl, &g_fmG.bs))) { g_fmG.bs = NULL; return; }
+	}
+	if (!g_fmG.v && !gpu_tex(&g_fmG.t, &g_fmG.v, NULL, FM_W, FM_H, TRUE)) return;
+	if ((fresh || !g_fmG.full) && !fm_gpu_upload()) return;
+	int X0 = MulDiv(2 * g_fm.sx, vw, sw), Y0 = MulDiv(2 * g_fm.y, vh, sh), X1 = MulDiv(2 * g_fm.sx + FM_W / 2, vw, sw), Y1 = MulDiv(2 * g_fm.y + FM_H / 2, vh, sh);
+	ID3D11DeviceContext_OMSetBlendState(g_gpu.ctx, g_fmG.bs, NULL, 0xffffffff);
+	gpu_pass(GP_FILM, g_fmG.v, FM_W, FM_H, bv, v->left + X0, v->top + Y0, X1 - X0, Y1 - Y0, 0);
+	ID3D11DeviceContext_OMSetBlendState(g_gpu.ctx, NULL, NULL, 0xffffffff);
+}
 static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 {
 	RECT c;
@@ -8388,6 +8461,8 @@ static BOOL gpu_present(const RECT *v, const DWORD *src, int sw, int sh)
 	}
 	else gpu_pass(mode ? GP_CR : GP_BIL, sv, sw, sh, bv, v->left, v->top, vw, vh, 0);
 	tSub2 = perf_now();
+	if (src) { g_fm.show = g_fm.forSrc == src; g_fm.forSrc = NULL; }   // (a repeat: as the picture it repeats)
+	fm_gpu(bv, v, vw, vh, sw, sh, src != NULL);
 	tc_gpu(bv, v, vw, vh);   // the troop cards, under the notes and banners
 	BOOL note = bspeed_note_on();
 	int al = alerts_overlay();   // campaign alerts: 1 the banner at the top, 2 the message history (the whole picture)
@@ -14075,6 +14150,24 @@ static BOOL load_hold(int screen, int mode, BOOL canWide, BOOL mapOn, LONG copie
 
 // Returns FALSE when nothing changed since the last present: the game copies its whole frame to
 // the screen on every pass of its loop, paused or not.
+// A film's first frame, on its way to the screen: the still the window opens on is much the same picture, so a refresh
+// that caught the game copying the frame over it showed a patchwork of the two, or the old small frame. The picture on
+// screen stays from before the game draws it until all of it is there and its film picture is ready (150 ms at most);
+// hv_overlay leaves the still alone as long. Under g_lock.
+#define FILM_HOLD_MS 150
+static BOOL film_hold(double now)
+{
+	if (g_hv.first != 1) return FALSE;
+	int s = g_hv.newest;
+	if (!g_showScreens || !g_hv.smk || g_fm.pic < 0 || now - g_hv.firstAt > FILM_HOLD_MS || !g_primary || !g_primary->bits) { g_hv.first = 2; return FALSE; }
+	if (!g_hv.valid[s]) return TRUE;
+	if (g_hv.fx < 0 || g_hv.fy < 0 || g_hv.fx + g_hv.w > (int)g_primary->w || g_hv.fy + g_hv.h > GAME_H) { g_hv.first = 2; return FALSE; }
+	for (int y = 0; y < g_hv.h; y++)
+		if (memcmp(g_primary->bits + (g_hv.fy + y) * g_primary->pitch + g_hv.fx, g_hv.shadow[s] + y * g_hv.w, g_hv.w)) return TRUE;
+	g_hv.first = 2;   // (all there: from here on as ever)
+	return FALSE;
+}
+
 static BOOL present(void)
 {
 	if (!g_hwnd || !g_primary) return FALSE;
@@ -14109,6 +14202,7 @@ static BOOL present(void)
 	if (load_hold(screen, mode, g_off && !IN_BATTLE_NOW() && (g_wideOverview || *(int *)0x0057cb18 != 2), g_wideScreen, g_copySeq, GetTickCount())) return FALSE;
 
 	EnterCriticalSection(&g_lock);
+	if (film_hold(perf_now())) { LeaveCriticalSection(&g_lock); return FALSE; }
 	g_showX = g_wideScreen ? g_off - g_extra : g_off;
 	g_showW = g_wideScreen ? GAME_W + g_extra : GAME_W;
 	int sx = g_showX, sw = g_showW;
@@ -14256,6 +14350,7 @@ static BOOL present(void)
 		cycle_buttons_draw(sx, sw); ct_add(4, &ct);
 		EnterCriticalSection(&g_lock);
 		SetRectEmpty(&g_filmOver);
+		g_fm.drawn = FALSE;
 		video_overlay(pal, sx, sw);
 		hv_overlay(pal, sx, sw);
 		// (Zoomed out with the window closed, the map covers what the frame still holds of it: nothing to move.)
@@ -14277,6 +14372,9 @@ static BOOL present(void)
 		if (entry_dark(room ? g_room.out : g_frame2x, dw, GAME_H * 2, dw * 3 / 4)) { ReleaseDC(g_hwnd, dc); InterlockedExchange(&g_forcePresent, 1); mark_dirty(); return FALSE; } // retried until drawn or shown
 		if (!room && IN_BATTLE_NOW()) ab_draw(g_frame2x, dw, GAME_H * 2, 1, FALSE);   // the army bar and gauge
 		shot_save(room ? g_room.out : g_frame2x, dw, GAME_H * 2);
+		// a film at its full size, where the doubled picture has it (fm_gpu): in a wider room the game's columns start
+		// extra / 2 to the right above its bar (room_col); not in a window that was moved
+		if (g_fm.drawn && (room ? g_fm.y + FM_H / 4 <= g_room.barY : !g_winShift)) fm_place(room ? g_room.out : g_frame2x, g_fm.x + (room ? g_room.extra / 2 : 0));
 		put_picture(dc, &v, room ? g_room.out : g_frame2x, dw, GAME_H * 2, gdiMode);
 	}
 	else {
