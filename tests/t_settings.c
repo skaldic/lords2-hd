@@ -1,5 +1,5 @@
-/* t_settings.c - the settings: lords2hd.ini, the code's defaults, the F10 panel and the README's table of it. Our own
- * code. Included by tests.c (after t_battle.c, whose kFixSites it uses). The shipped ini, the README and the patch's
+/* t_settings.c - the settings: lords2hd.ini, the code's defaults, the F10 panel and the table of it in GUIDE.md. Our own
+ * code. Included by tests.c (after t_battle.c, whose kFixSites it uses). The shipped ini, GUIDE.md and the patch's
  * source are read from the repository the tests were built from. */
 
 static void t_repo(char *out, size_t n, const char *rel) { snprintf(out, n, "%s\\..\\..\\%s", t_exeDir, rel); }
@@ -151,7 +151,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 	BOOL jen = g_jenMods; g_jenMods = TRUE;      // (off, their pages keep only the switch)
 	for (int t = 0; t < MENU_TABS; t++) {
 		int n = menu_tab_count(t);
-		CHECK(n >= (t != TAB_CONTROLS && t != TAB_PROFILES) && n <= MENU_ROWS);   // (Controls: text only; Profiles: its list)
+		CHECK(n >= (t != TAB_PROFILES) && n <= MENU_ROWS);   // (Profiles: its list)
 		CHECK_EQ(kMenuTabItems[t][n], -1);      // ends the tab
 		for (int r = 0; r < n; r++) {
 			int it = kMenuTabItems[t][r];
@@ -175,7 +175,7 @@ TEST(f10_every_item_on_one_tab_with_a_label)
 	static const char *const k18[] = {           // the 1.8.0 battle switches: read at start-up as t_ini18 reads them
 		"GetPrivateProfileIntA(\"Display\", \"ArmyBar\", 1,", "GetPrivateProfileIntA(\"Display\", \"StrengthGauge\", 1,",
 		"GetPrivateProfileIntA(\"Display\", \"BattleReport\", 1,", "GetPrivateProfileIntA(\"Game\", \"BattleSpeedKeys\", 1,",
-		"GetPrivateProfileStringA(\"Game\", \"BattleControls\", \"Classic\",", "GetPrivateProfileIntA(\"Game\", \"PathAStar\", 1,",
+		"GetPrivateProfileIntA(\"Game\", \"PathAStar\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupSpeed\", 1,", "GetPrivateProfileIntA(\"Game\", \"ChokeWait\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"GroupLanes\", 1,",
 		"GetPrivateProfileIntA(\"Game\", \"CatapultStop\", 1,", "GetPrivateProfileIntA(\"Game\", \"EngineWait\", 1,", "GetPrivateProfileIntA(\"Game\", \"MoatMud\", 1,", "GetPrivateProfileIntA(\"Game\", \"MopUpArchers\", 0," };
@@ -193,8 +193,6 @@ static void t_ini18(void)
 {
 	char s[32];
 	g_bsKeys = GetPrivateProfileIntA("Game", "BattleSpeedKeys", 1, g_iniPath) != 0;
-	GetPrivateProfileStringA("Game", "BattleControls", "Classic", s, sizeof s, g_iniPath);
-	g_bcSet = bc_ini_modern(s); g_battleControls = bc_parse(s);
 	g_fixAStar = GetPrivateProfileIntA("Game", "PathAStar", 1, g_iniPath) != 0;
 	g_fixGroupSpeed = GetPrivateProfileIntA("Game", "GroupSpeed", 1, g_iniPath) != 0;
 	g_fixChokeWait = GetPrivateProfileIntA("Game", "ChokeWait", 1, g_iniPath) != 0;
@@ -302,7 +300,7 @@ static int t_panel(int i)
 	case M_WHEEL: return g_wheelZoom;     case M_AI: return g_aiLevelSet;       case M_COUNTY: return g_countyZoom;
 	case M_SEASONS: return g_seasons;     case M_DARKTOWN: return g_darkTown; case M_TOWNART: return g_town190; case M_NEWART: return g_newArt;
 	case M_ABAR: return g_abBar;          case M_AGAUGE: return g_abGauge;      case M_AREPORT: return g_abReport;
-	case M_BSKEYS: return g_bsKeys;       case M_BCTRL: return g_bcSet;         case M_ASTAR: return g_fixAStar;
+	case M_BSKEYS: return g_bsKeys;       case M_ASTAR: return g_fixAStar;
 	case M_GSPEED: return g_fixGroupSpeed; case M_CHOKE: return g_fixChokeWait; case M_CATSTOP: return g_fixCatStop; case M_ENGWAIT: return g_fixEngineWait; case M_MOATMUD: return g_moatMud;
 	case M_MUARCH: return g_fixMopUpArchers; case M_LANES: return g_fixGroupLanes; case M_LSIEGE: return g_lsiegeSet;
 	case M_MOREFIG: return g_moreFigures;
@@ -347,7 +345,7 @@ static void t_saved_and_read_back(int from)
 	for (int i = from; i < M_COUNT; i += 6) {
 		if (i == M_MODS) continue;   // (it only lists the mods: [Mods] is edited by hand)
 		if (i == M_CREST_PICK || i == M_CREST_DIR) continue;   // (a file's name, and a folder to open: t_crest.c)
-		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST || i == M_JEN_PILLAGE ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
+		int states = menu_design(i) ? cd_count(i - M_JEN_DESIGN) + 1 : i == M_UPSCALE || i == M_FPS || i == M_ABAR || i == M_AI || i == M_WHEEL || i == M_LSIEGE || i == M_CLOOKS || i == M_CREST || i == M_JEN_PILLAGE ? 3 : i == M_CO_VIEW ? CO_VIEWS : i == M_JEN_DOOR_IN ? (int)ARRAYSIZE(kDoorInSteps) :
 			i == M_JEN_DOOR_OUT ? (int)ARRAYSIZE(kDoorOutSteps) : i == M_JEN_ICONS ? 4 : i == M_JEN_WORK ? 5 : i == M_JEN_MEN ? 4 : i == M_JEN_PLAGUE ? 3 : i == M_JEN_POP ? 9 :
 			i == M_JEN_RESMUL ? RESMUL_MAX : i == M_JEN_ARMY ? 7 : i == M_JEN_UNIT || i == M_JEN_UNIT_C ? UNITS : i == M_JEN_GARRISON ? 2 :
 			i == M_GKIND ? 5 : i == M_GMEN ? GAR_STEPS : 2;
@@ -381,11 +379,11 @@ TEST(f10_changes_are_saved_and_read_back_4) { t_saved_and_read_back(3); }
 TEST(f10_changes_are_saved_and_read_back_5) { t_saved_and_read_back(4); }
 TEST(f10_changes_are_saved_and_read_back_6) { t_saved_and_read_back(5); }
 
-/* The README's table of the F10 settings: | Tab | Setting | Choices | Default | `key` | */
+/* The guide's table (GUIDE.md) of the F10 settings: | Tab | Setting | Choices | Default | `key` | */
 TEST(f10_readme_table_matches_the_panel)
 {
 	t_shipped_settings();
-	char *md = t_slurp("README.md");
+	char *md = t_slurp("GUIDE.md");
 	REQUIRE(md);
 	int rows = 0, tab = 0, row = 0;
 	for (char *line = strstr(md, "\n| "); line; line = strstr(line + 1, "\n| ")) {
@@ -404,18 +402,18 @@ TEST(f10_readme_table_matches_the_panel)
 		int t;
 		for (t = 0; t < MENU_TABS && strcmp(cell[0], kMenuTab[t]); t++) {}
 		if (t == MENU_TABS) continue;            // the header, or another table
-		if (t != tab) { CHECK_EQ(t, tab + 1 + (tab + 1 == TAB_CONTROLS)); CHECK_EQ(row, menu_tab_count(tab)); tab = t; row = 0; }   // (Controls has no rows)
+		if (t != tab) { CHECK_EQ(t, tab + 1); CHECK_EQ(row, menu_tab_count(tab)); tab = t; row = 0; }
 		REQUIRE(row < menu_tab_count(t));
 		int it = kMenuTabItems[t][row++];
 		rows++;
 		char lab[96]; snprintf(lab, sizeof lab, "%s *", kMenuLabel[it]);
 		BOOL labelOk = !strcmp(cell[1], kMenuLabel[it]) || !strcmp(cell[1], lab);
-		if (!labelOk) printf("    README row %d: \"%s\", the panel's \"%s\"\n", rows, cell[1], kMenuLabel[it]);
+		if (!labelOk) printf("    GUIDE row %d: \"%s\", the panel's \"%s\"\n", rows, cell[1], kMenuLabel[it]);
 		CHECK(labelOk);
 		char v[96]; BOOL rs;
 		menu_value(it, v, sizeof v, &rs);
 		BOOL defOk = !strncmp(v, cell[3], strlen(cell[3]));
-		if (!defOk) printf("    README: %s defaults to \"%s\", the panel shows \"%s\" after an install\n", cell[1], cell[3], v);
+		if (!defOk) printf("    GUIDE: %s defaults to \"%s\", the panel shows \"%s\" after an install\n", cell[1], cell[3], v);
 		CHECK(defOk);
 		// the key: changing the setting in the panel writes it
 		char key[64] = { 0 };
@@ -429,7 +427,7 @@ TEST(f10_readme_table_matches_the_panel)
 		if (it == M_CREST_PICK) t_crest_file("one.png", 0);   // (an empty folder has nothing to choose)
 		if (it != M_TUTORIAL || *(int *)0x0053f24c) menu_change(it);
 		GetPrivateProfileStringA(sec, key, "?", after, sizeof after, g_iniPath);
-		if (!strcmp(before, after)) printf("    README: changing %s didn't write [%s] %s\n", cell[1], sec, key);
+		if (!strcmp(before, after)) printf("    GUIDE: changing %s didn't write [%s] %s\n", cell[1], sec, key);
 		CHECK(strcmp(before, after) != 0);
 		t_shipped_settings();
 	}
@@ -601,83 +599,6 @@ TEST(settings_window_keys_go_to_its_sections)
 	t_window_reset(); g_back = back;
 	t_shipped_settings();
 }
-TEST(f9_controls_tab_only_with_modern)
-{
-	t_shipped_settings();
-	Surface *back = g_back; g_back = NULL;      // (the panel isn't drawn: no game to draw it)
-	BOOL set = g_bcSet, ok = g_bcOk, modern = g_bcModern, in = g_bcInBattle;
-	int state = *(int *)0x0057c8fc, mp = *(int *)0x00553030;
-	g_bcOk = TRUE; g_bcSet = g_bcModern = g_bcInBattle = FALSE;
-	*(int *)0x0057c8fc = 0; *(int *)0x00553030 = 0;
-	t_window_reset();
-	CHECK(menu_key(VK_F9));
-	CHECK(!menu_tab_shown(TAB_CONTROLS));       // Classic: no tab
-	g_bcSet = TRUE;                             // Modern chosen: there at once
-	CHECK(menu_tab_shown(TAB_CONTROLS));
-	menu_set_tab(TAB_BSCREEN);
-	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
-	menu_step_tab(1); CHECK_EQ(g_menuTab, TAB_CASTLES);   // Tab goes through it
-	menu_step_tab(-1); CHECK_EQ(g_menuTab, TAB_CONTROLS);
-	CHECK_EQ(menu_tab_count(TAB_CONTROLS), 0);  // no rows: these keys turn its pages and change nothing
-	char *before = NULL, *after = NULL;
-	FILE *f = fopen(g_iniPath, "rb");
-	REQUIRE(f);
-	before = calloc(1, 65536); after = calloc(1, 65536);
-	REQUIRE(before && after);
-	fread(before, 1, 65535, f); fclose(f);
-	static const int keys[] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE };
-	static const int turn[] = { -1, 1, -1, 1, 1, 1 };
-	int page = g_helpPage = 0;
-	for (int i = 0; i < 6; i++) {
-		CHECK(menu_key(keys[i])); CHECK_EQ(g_menuSel, 0); CHECK_EQ(g_menuTab, TAB_CONTROLS);
-		page = (page + turn[i] + HELP_PAGES) % HELP_PAGES;
-		CHECK_EQ(g_helpPage, page);
-	}
-	g_helpPage = 0;
-	CHECK(menu_key(VK_UP)); CHECK_EQ(g_helpPage, HELP_PAGES - 1);   // round from the first to the last, and back
-	CHECK(menu_key(VK_DOWN)); CHECK_EQ(g_helpPage, 0);
-	menu_wheel(-WHEEL_DELTA); CHECK_EQ(g_helpPage, 1);        // the wheel: down is the next page
-	menu_wheel(WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);
-	menu_wheel(-WHEEL_DELTA / 2); CHECK_EQ(g_helpPage, 0);    // a fine wheel: a page a whole notch
-	menu_wheel(-WHEEL_DELTA / 2); CHECK_EQ(g_helpPage, 1);
-	menu_wheel(-WHEEL_DELTA / 2); menu_wheel(WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);   // turned back
-	RECT box = g_menuBox, b0 = g_helpBtn[0], b1 = g_helpBtn[1];   // Previous and Next clicked
-	SetRect(&g_menuBox, 0, 0, 500, 500); SetRect(&g_helpBtn[0], 10, 400, 90, 420); SetRect(&g_helpBtn[1], 400, 400, 490, 420);
-	menu_click(450, 410); CHECK_EQ(g_helpPage, 1);
-	menu_click(50, 410); CHECK_EQ(g_helpPage, 0);
-	menu_click(250, 410); CHECK_EQ(g_helpPage, 0); CHECK(g_menuOpen);   // (between them: nothing)
-	menu_set_tab(TAB_BATTLES); menu_wheel(-WHEEL_DELTA); CHECK_EQ(g_helpPage, 0);   // the other tabs have no pages
-	menu_set_tab(TAB_CONTROLS);
-	g_menuBox = box; g_helpBtn[0] = b0; g_helpBtn[1] = b1;
-	f = fopen(g_iniPath, "rb");
-	REQUIRE(f);
-	fread(after, 1, 65535, f); fclose(f);
-	CHECK(before[0] && !strcmp(before, after));
-	free(before); free(after);
-	g_bcSet = FALSE;                            // Classic again while it is open: hidden, the window at Battles' first page
-	CHECK(!menu_tab_shown(g_menuTab));
-	menu_set_tab(g_menuTab); CHECK_EQ(g_menuTab, TAB_BATTLES);    // (as the panel does when drawn)
-	*(int *)0x0057c8fc = 2; g_bcInBattle = TRUE;   // in a battle
-	g_bcModern = TRUE; CHECK(menu_tab_shown(TAB_CONTROLS));    // one on Modern, Classic chosen for the next
-	*(int *)0x00553030 = 1; CHECK(menu_tab_shown(TAB_CONTROLS));   // multiplayer, the host locked Modern
-	g_bcModern = FALSE; g_bcSet = TRUE;
-	CHECK(!menu_tab_shown(TAB_CONTROLS));       // multiplayer on Classic: the host locked it
-	*(int *)0x00553030 = 0; CHECK(menu_tab_shown(TAB_CONTROLS));   // single player: chosen for the next battle
-	g_bcOk = FALSE; CHECK(!menu_tab_shown(TAB_CONTROLS));      // Modern's hooks failed at start-up
-	for (int p = 0; p < HELP_PAGES; p++) {      // every page: a heading and lines without a gap
-		CHECK(kHelp[p].head && kHelp[p].head[0]);
-		CHECK(help_rows(p) > 0 && kHelp[p].row[0][0][0]);
-		for (int i = 0; i < HELP_ROWS; i++) {
-			CHECK_EQ(kHelp[p].row[i][0] != NULL, i < help_rows(p));
-			if (i < help_rows(p)) CHECK(kHelp[p].row[i][1][0] != 0);
-		}
-	}
-	g_helpPage = 0;
-	g_bcSet = set; g_bcOk = ok; g_bcModern = modern; g_bcInBattle = in;
-	*(int *)0x0057c8fc = state; *(int *)0x00553030 = mp;
-	t_window_reset(); g_back = back;
-	t_shipped_settings();
-}
 TEST(f11_jen_pages_only_with_their_switch)
 {
 	t_shipped_settings();
@@ -699,7 +620,7 @@ TEST(f11_jen_pages_only_with_their_switch)
 	CHECK(!g_jenMods);
 	CHECK_EQ(*(BYTE *)0x00472f20, 0x0F);
 	CHECK(!menu_key(VK_F11)); CHECK(!g_menuOpen);
-	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k != TAB_CONTROLS && (k <= TAB_GAME || k >= TAB_DEBUG));
+	for (int k = 0; k < MENU_TABS; k++) CHECK_EQ(menu_tab_shown(k), k <= TAB_GAME || k >= TAB_DEBUG);
 	CHECK_EQ(menu_tab_count(TAB_GAME), 1);
 	menu_set_section(SEC_UNITS); CHECK_EQ(menu_section(), SEC_SYSTEM);   // (no page: not gone to)
 	menu_set_tab(TAB_BUILDINGS); CHECK_EQ(g_menuTab, TAB_CASTLES);
@@ -1080,8 +1001,8 @@ TEST(f10_restart_marks)
 	char v[96]; BOOL rs;
 	// (the 1.8.0 battle switches' hooks, as an install puts them in: stand-ins, never called here)
 	void *was[4] = { (void *)o_route_search, (void *)o_mover, (void *)o_mopup, (void *)o_logic_steps };
-	BOOL bcOk = g_bcOk, lsOk = g_lsiegeOk, ewOk = g_ewOk;
-	o_route_search = (route_search_t)1; o_mover = (mover_t)1; o_mopup = (mopup_t)1; o_logic_steps = (logic_steps_t)1; g_bcOk = TRUE;
+	BOOL lsOk = g_lsiegeOk, ewOk = g_ewOk;
+	o_route_search = (route_search_t)1; o_mover = (mover_t)1; o_mopup = (mopup_t)1; o_logic_steps = (logic_steps_t)1;
 	g_lsiegeOk = g_ewOk = TRUE;
 	moat_filled_t mudWas = o_moat_filled; o_moat_filled = (moat_filled_t)1;
 	for (int i = 0; i < M_COUNT; i++) { menu_value(i, v, sizeof v, &rs); CHECK(v[0]); CHECK(!rs); }   // nothing pending after an install
@@ -1106,11 +1027,7 @@ TEST(f10_restart_marks)
 	menu_value(M_MOATMUD, v, sizeof v, &rs); CHECK(rs); o_moat_filled = mudWas;
 	menu_value(M_ENGWAIT, v, sizeof v, &rs); CHECK(!strcmp(v, "On")); CHECK(!rs);
 	g_ewOk = FALSE; menu_value(M_ENGWAIT, v, sizeof v, &rs); CHECK(rs); g_ewOk = ewOk;
-	g_bcOk = FALSE; menu_change(M_BCTRL); menu_value(M_BCTRL, v, sizeof v, &rs); CHECK(!strcmp(v, "Modern")); CHECK(rs);
-	CHECK_EQ(g_battleControls, BC_MODERN);      // (the scheme it asks for in multiplayer too)
-	menu_change(M_BCTRL); CHECK(!g_bcSet); CHECK_EQ(g_battleControls, BC_CLASSIC);
 	o_route_search = (route_search_t)was[0]; o_mover = (mover_t)was[1]; o_mopup = (mopup_t)was[2]; o_logic_steps = (logic_steps_t)was[3];
-	g_bcOk = bcOk;
 	t_shipped_settings();
 	menu_change(M_WIDE); menu_value(M_WIDE, v, sizeof v, &rs); CHECK(rs);       // widescreen: after a restart
 	char shown[96];

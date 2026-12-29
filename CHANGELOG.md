@@ -3,6 +3,19 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.6
+
+- **Unit cards in battles** (F9 → Battle screen → Army bar → Portraits): each of your units, siege engines too, has a card at the
+  bottom of the battlefield: its soldier, its number, its men and a health bar. The number, in Roman numerals, is the 1-9 key
+  that selects it. Click selects, Shift or Ctrl + click adds, a double-click moves the view there.
+- **Four orders above the cards** for the selected units: Hold, Mop up (only those units), line or column, and
+  Split: units you made one by selecting them together become separate again, and a single unit splits into two halves.
+- **New castle films:** the five short films that play when you start building a castle are painted anew, at four times the detail
+  and 30 pictures a second instead of 12. The game's own sound and length stay. The castle builder's window opens on each film's first
+  picture. They are H.264 films, played by Windows' own decoder; where that is missing, a smaller version plays at the old rate.
+- **An army standing where a castle was begun can be clicked again.** The click went to the castle and switched its building on or
+  off (a fault of the original game). Part of `MarchFix`; it only selects, so in multiplayer it is each player's own.
+
 ## New in 1.10.5
 
 - **New paintings** (F10 → Display → Painted screens: Late 2026 (new), the default, or Original look): the main menu, the merchant,
@@ -150,7 +163,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Enemy sieges need:** a too-weak computer army now gathers with others instead of standing still.
 - **Mods:** a `mods\` folder overrides the game's files and the HD art, in a load order; campaign maps
   from `.l2map` files fill the empty map slots. **Jen With a B's Mod Manager** is rewritten into the
-  patch. See [Mods](README.md#mods).
+  patch. See [Mods](GUIDE.md#mods).
 - **Look:** the county map's tiles rebuilt with their real neighbours (no more seam lines on the coast);
   the side panel in HD with new art; new Town Center art for every season, with the peasants in front of
   the buildings; **County looks** (F10 → Experimental, off by default): ruined counties look it, happy
@@ -161,7 +174,7 @@ every release, with its installer and notes, is on the [releases page](https://g
   Escape before the main menu skips the videos instead of quitting; the Town Center's selection box no
   longer leaves lines on the map; with Mandatory ASLR forced on, the game starts unpatched instead of
   crashing; and more screen and sound fixes.
-- **1.9.0 and 1.10.0 players can play together**, with the original rules; see [Multiplayer](README.md#multiplayer).
+- **1.9.0 and 1.10.0 players can play together**, with the original rules; see [Multiplayer](GUIDE.md#multiplayer).
 
 ### Known issues in 1.10.0
 
@@ -193,7 +206,7 @@ every release, with its installer and notes, is on the [releases page](https://g
   click; Modern right clicks count even when the game runs slowly; the moat on a winter siege's minimap
   stays wintry; the zoomed-out county map stays zoomed out under menus, windows, Game Help and between
   turns; with an army selected, a click on File, HD or the side panel no longer sends the army off.
-- **1.8.0 and 1.9.0 players can play together**; see [Multiplayer](README.md#multiplayer).
+- **1.8.0 and 1.9.0 players can play together**; see [Multiplayer](GUIDE.md#multiplayer).
 
 ### Known issues in 1.9.0
 
@@ -207,8 +220,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Modern battle controls** (off by default: F9 → Battle screen → Battle controls → Modern): the left
   button selects whole groups and the right button orders them, with attack-move, stop, hold, hold
   fire, skirmish, waypoints, line-ups and control groups on Ctrl+1-9. Classic, the game's own controls,
-  stays the default. See [Modern battle controls](README.md#modern-battle-controls) for every button and key,
-  and [Multiplayer](README.md#multiplayer) for how it works there.
+  stays the default.
 - **The battle screen**: the army bar (a card for each of your groups), a gauge of both armies' men
   left, a report of each side's losses after the battle, and keys for the battle's speed (Numpad + and
   -, 0.5x to 3x; single player).
@@ -242,7 +254,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Updates add new settings to your `lords2hd.ini`** and change nothing else in it, and the zip no
   longer has an ini that would replace yours.
 - **1.7.0 and 1.8.0 players can play together**, in Classic with the original rules; see
-  [Multiplayer](README.md#multiplayer).
+  [Multiplayer](GUIDE.md#multiplayer).
 
 ## New in 1.7.0
 
@@ -253,9 +265,9 @@ every release, with its installer and notes, is on the [releases page](https://g
   food ration exploit, multiplayer messages that closed by themselves, Esc twice in 4:3) and mods for
   fields, pillaging, castle doors and garrisons, siege maps, game speed, the Black Death, population,
   resources, army size and each unit's stats and costs. Every mod starts at the original game's value;
-  see [Settings](README.md#settings).
+  see [Settings](GUIDE.md#settings).
 - **Internet games**: host or join a game listed on the mod's lobby server, with no address and no
-  port forward. The host decides the campaign fixes; see [Multiplayer](README.md#multiplayer). 1.6.0 and
+  port forward. The host decides the campaign fixes; see [Multiplayer](GUIDE.md#multiplayer). 1.6.0 and
   1.7.0 players can't play together.
 - **Enemy tactics**: on Hard and Legendary every computer lord's army fights (in a campaign, lords 3
   to 5 used to stand still), and a lord that marched on you on the campaign map attacks in the battle.
@@ -270,7 +282,7 @@ every release, with its installer and notes, is on the [releases page](https://g
   and defence every few seconds, keeps its archers behind its soldiers, charges together and storms a
   bridge you hold instead of pouring onto it. Legendary adds picked targets, regrouping and unit
   counters (pikemen against knights, swordsmen against pikemen). Normal, the game's own, stays the
-  default; see [Game fixes](README.md#game-fixes).
+  default; see [Game fixes](GUIDE.md#game-fixes).
 - **The Town Center follows the season**: spring green, autumn gold and winter snow, with new idle
   peasants, community art by AllYourBases and CaptainRoberts. F10 → Display → Seasonal Town
   Center; Off shows the original.
