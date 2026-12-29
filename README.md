@@ -71,7 +71,7 @@ over the whole field, give orders from the unit cards, and read the losses after
 
 <p align="center">
   <img src="https://github.com/skaldic/lords2-hd/releases/latest/download/units.jpg" width="100%" alt="Peasants, archers, crossbowmen, macemen, pikemen, swordsmen and knights, painted for the unit cards"><br>
-  <sub>The seven soldiers of the unit cards. Turn them on with F9 → Battle screen → Army bar → Portraits.</sub>
+  <sub>The seven soldiers of the unit cards. Prefer plain text, or nothing? F9 → Battle screen → Army bar.</sub>
 </p>
 
 - **Four orders, one click each.** Hold, Mop up, line or column, and Split.
