@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/skaldic/lords2-hd/releases/latest"><b>⬇ Download 1.10.6</b></a> ·
   <a href="https://github.com/skaldic/lords2-hd/releases/download/v1.10.6/lords2hd-1.10.6.mp4">Watch the video</a> ·
-  <a href="https://discord.gg/uBzaMGjUR">Discord</a> ·
+  <a href="https://discord.gg/RrNTvkjb3">Discord</a> ·
   <a href="GUIDE.md">The guide</a> ·
   <a href="CHANGELOG.md">Version history</a>
 </p>
@@ -167,7 +167,7 @@ them). For the defaults again, delete `lords2hd.ini` with the game closed; the g
 
 ## Bugs
 
-Report bugs in an issue or on the [community Discord](https://discord.gg/uBzaMGjUR). For a multiplayer
+Report bugs in an issue or on the [community Discord](https://discord.gg/RrNTvkjb3). For a multiplayer
 problem, every player sends their `lords2hd-mp` folder of that game ([more](GUIDE.md#multiplayer)). After a crash,
 keep `lords2hd.log` from the game's folder straight away: it is rewritten at each start. Say which
 monitor you use and whether another `ddraw.dll` wrapper or an overlay is running.
