@@ -52,6 +52,22 @@ TEST(orders_never_reach_the_game_as_a_formation)
 	CHECK_EQ(t_ordCalls, 0); CHECK(!g_ordAny);
 }
 
+TEST(orders_split_takes_only_its_own_two_flags)   // a byte from the network with others set is ignored whole
+{
+	t_orders_setup();
+	t_ogroup(3, 1, 1, 3, 1, 20, 20); t_unit(1, 1, 20, 20, 3);
+	GROUP_HUNTING(3) = 0;
+	static const int kBad[] = { ORD_SPLIT | 4, ORD_SPLIT | 7, ORD_SPLIT | 8, ORD_SPLIT | 15, 0x100 | ORD_SPLIT | 3 };
+	for (int k = 0; k < (int)(sizeof kBad / sizeof *kBad); k++) {
+		ord_verb(3, 20, 20, kBad[k]);
+		CHECK(!g_ord[3].hold); CHECK(!g_ord[3].mop); CHECK_EQ(GROUP_HUNTING(3), 0); CHECK(!g_ordAny);
+	}
+	ord_verb(3, 20, 20, ORD_SPLIT | 1); CHECK(g_ord[3].hold); CHECK(!g_ord[3].mop);       // the group it came from held
+	ord_verb(3, 20, 20, ORD_SPLIT); CHECK(!g_ord[3].hold);
+	ord_verb(3, 20, 20, ORD_SPLIT | 2); CHECK(g_ord[3].mop); CHECK_EQ(GROUP_HUNTING(3), 1);   // ... or hunted
+	CHECK_EQ(t_ordCalls, 0);                                                             // nobody is sent anywhere
+}
+
 TEST(orders_stop_stands_at_the_centre)   // FUN_0048b386: +0x10 cleared, an order to the group's centre
 {
 	t_orders_setup();

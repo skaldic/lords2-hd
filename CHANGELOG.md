@@ -220,8 +220,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 - **Modern battle controls** (off by default: F9 → Battle screen → Battle controls → Modern): the left
   button selects whole groups and the right button orders them, with attack-move, stop, hold, hold
   fire, skirmish, waypoints, line-ups and control groups on Ctrl+1-9. Classic, the game's own controls,
-  stays the default. See Modern battle controls for every button and key,
-  and [Multiplayer](GUIDE.md#multiplayer) for how it works there.
+  stays the default.
 - **The battle screen**: the army bar (a card for each of your groups), a gauge of both armies' men
   left, a report of each side's losses after the battle, and keys for the battle's speed (Numpad + and
   -, 0.5x to 3x; single player).
