@@ -246,7 +246,7 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   game's folder from the moment a second player joins the lobby, with what's needed to debug the
   session: the logs (stamped with one session clock, so all players' logs line up) and a summary of the
   session. If a game desyncs or crashes, **every player** zips their folder for that game and posts it
-  on the [community Discord](https://discord.gg/RrNTvkjb3) or in an issue. The ten newest games are kept.
+  on the [community Discord](https://discord.gg/EFrGMFjWHS) or in an issue. The ten newest games are kept.
 - **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
   whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
   original rules, as with players on different versions; F10, System, Mods then says why. Maps from
