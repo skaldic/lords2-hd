@@ -85,7 +85,7 @@ for both sides). See the README on GitHub for the full rules.
 NEW IN 1.10.6
 - New castle films: the five films that play when you start a castle are painted anew, sharper and smooth at
   30 pictures a second (Windows' own video decoder plays them)
-- Unit cards in battles (F9, Battle screen, Army bar: Portraits; off by default): a portrait card for every
+- Unit cards in battles (on by default; F9, Battle screen, Army bar: Text or Off): a portrait card for every
   unit with its men, its health and the key that selects it, and four orders: Hold, Mop up, line or column, Split
 - An army standing where a castle was begun can be clicked again (the click used to go to the castle)
 
@@ -334,7 +334,7 @@ TutorialOnce=0  show the tutorial scrolls every time, as the original (default: 
 WASD=0          W, A, S, D do not scroll the map
 ArrowKeys=0     the arrow keys do not scroll the map
 BattleAI=1      Hard enemy tactics in field battles; 2 = Legendary; 0 = Normal, the game's own (default)
-ArmyBar=2       unit cards with portraits and order buttons in battles; 1 = the text bar (default)
+UnitCards=0     the army bar as text instead of the unit cards with portraits and order buttons
 ArmyBar=0, StrengthGauge=0, BattleReport=0    no army bar, strength gauge or battle report
 PathAStar=0     blocked units find their way with the game's own search instead of A* (single player)
 PathCountersFix=0  with PathAStar=0: the game's own search as it was (slow ground free in places; single player)

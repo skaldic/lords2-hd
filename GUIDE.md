@@ -72,7 +72,7 @@ Everything the patch does and every setting, for [Lords of the Realm II HD](READ
 
 ## Unit cards
 
-Turn them on with F9 → Battle screen → Army bar → Portraits. Each of your units, siege engines too, gets a card at the
+On by default; F9 → Battle screen → Army bar changes them to text or turns them off. Each of your units, siege engines too, gets a card at the
 bottom of the battlefield: its soldier, its number in Roman numerals (the 1-9 key that selects it), its men and a health bar.
 
 | Click | What it does |
@@ -471,7 +471,7 @@ A profile keeps a whole set of rules under a name, to switch between them in one
 | Battles | Mop-Up fix | On, Off | On | `MopUpFix` |
 | Battles | Battle zoom-out * | On, Off | On | `BattleZoom` |
 | Battles | Wheel zoom | Up to 2x (normal size), Up to 4x, Off | Up to 2x | `WheelZoom` |
-| Battle screen | Army bar | Off, Text, Portraits | Text | `ArmyBar` |
+| Battle screen | Army bar | Off, Text, Portraits | Portraits | `ArmyBar` |
 | Battle screen | Strength gauge | On, Off | On | `StrengthGauge` |
 | Battle screen | Battle report | On, Off | On | `BattleReport` |
 | (ini only) | Result scroll stays after its video (seconds, a click closes it) | 0 (the game's own: it goes with the video) to 60 | 6 | `BattleResultHold` |

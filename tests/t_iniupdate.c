@@ -190,6 +190,29 @@ TEST(ini_update_the_mercenary_fix_starts_off)
 	t_shipped_settings();
 }
 
+/* The unit cards are on for players who update as well: their ini has ArmyBar=1 from before them. Off stays off, and what
+ * the window's row is turned to is kept by the next start. */
+TEST(ini_update_turns_the_unit_cards_on_but_not_a_bar_that_is_off)
+{
+	static const struct { const char *ini; int bar; } k[] = { { "1", 2 }, { "0", 0 }, { "2", 2 } };
+	for (int i = 0; i < 3; i++) {
+		char s[64]; snprintf(s, sizeof s, "[Display]\r\nWide=1\r\nArmyBar=%s\r\n", k[i].ini);
+		iu_put_ini(s);
+		CHECK(ini_add_missing() > 0);
+		CHECK(iu_get("Display", "ArmyBar", k[i].ini)); CHECK(iu_get("Display", "UnitCards", "1"));
+		read_settings();
+		CHECK_EQ(g_abBar, k[i].bar);
+	}
+	for (int n = 0; n < 4; n++) {        // each choice of the row
+		menu_change(M_ABAR);
+		int was = g_abBar;
+		CHECK_EQ(ini_add_missing(), 0);
+		read_settings();
+		CHECK_EQ(g_abBar, was);
+	}
+	t_shipped_settings();
+}
+
 TEST(ini_update_reads_the_ini_as_windows_does)
 {
 	// other letter case, spaces, a key twice (the first one counts), no line end after the last line

@@ -5,7 +5,7 @@ every release, with its installer and notes, is on the [releases page](https://g
 
 ## New in 1.10.6
 
-- **Unit cards in battles** (F9 → Battle screen → Army bar → Portraits): each of your units, siege engines too, has a card at the
+- **Unit cards in battles** (on by default; F9 → Battle screen → Army bar: Text or Off): each of your units, siege engines too, has a card at the
   bottom of the battlefield: its soldier, its number, its men and a health bar. The number, in Roman numerals, is the 1-9 key
   that selects it. Click selects, Shift or Ctrl + click adds, a double-click moves the view there.
 - **Four orders above the cards** for the selected units: Hold, Mop up (only those units), line or column, and

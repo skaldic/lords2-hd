@@ -381,7 +381,9 @@ static void read_settings(void)
 	g_blueShield = GetPrivateProfileIntA("Display", "BlueShield", 1, g_iniPath) != 0;
 	g_crests = max(0, min(2, (int)GetPrivateProfileIntA("Display", "Crests", 1, g_iniPath)));
 	crest_settings();
-	g_abBar = max(0, min(2, (int)GetPrivateProfileIntA("Display", "ArmyBar", 1, g_iniPath)));
+	// 0 off, 1 text, 2 portraits. UnitCards is a key of its own so that players who update get the portraits too (their ini
+	// has ArmyBar=1 from before them, and an update changes nothing that is there); ArmyBar=0 stays off
+	g_abBar = !GetPrivateProfileIntA("Display", "ArmyBar", 1, g_iniPath) ? 0 : GetPrivateProfileIntA("Display", "UnitCards", 1, g_iniPath) ? 2 : 1;
 	g_abGauge = GetPrivateProfileIntA("Display", "StrengthGauge", 1, g_iniPath) != 0;
 	g_abReport = GetPrivateProfileIntA("Display", "BattleReport", 1, g_iniPath) != 0;
 	if (g_abBar || g_abGauge || g_abReport) logf_("battle display: army bar %d, strength gauge %d, battle report %d", g_abBar, g_abGauge, g_abReport);
@@ -27399,7 +27401,7 @@ static void menu18_value(int i, char *v, int n, BOOL *restart)
 static void menu18_change(int i)
 {
 	switch (i) {
-	case M_ABAR: g_abBar = menu_turn(g_abBar, 3); ini_set("Display", "ArmyBar", g_abBar); break;
+	case M_ABAR: g_abBar = menu_turn(g_abBar, 3); ini_set("Display", "ArmyBar", g_abBar != 0); if (g_abBar) ini_set("Display", "UnitCards", g_abBar == 2); break;
 	case M_AGAUGE: g_abGauge = !g_abGauge; ini_set("Display", "StrengthGauge", g_abGauge); break;
 	case M_AREPORT: g_abReport = !g_abReport; ini_set("Display", "BattleReport", g_abReport); break;
 	case M_BSKEYS: g_bsKeys = !g_bsKeys; ini_set("Game", "BattleSpeedKeys", g_bsKeys); break;
