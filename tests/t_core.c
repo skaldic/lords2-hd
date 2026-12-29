@@ -1045,3 +1045,37 @@ TEST(film_first_frame_shows_whole)
 	g_primary = was; g_hv.smk = smk; g_hv.shadow[1] = sh; g_fm.pic = pic; g_showScreens = show; g_hv.valid[1] = 0; g_hv.on = 0;
 	g_hv.w = w; g_hv.h = h; g_hv.fx = fx; g_hv.fy = fy;
 }
+
+// The film's pictures: the decoder's NV12 into ours, and the half-size copy
+TEST(film_nv12_grey_colour_and_the_rows_padding)
+{
+	enum { W = 6, H = 4, ST = 8 };
+	BYTE in[ST * H * 3 / 2];
+	DWORD out[W * H + 1];
+	static const struct { int y, u, v; DWORD px; } kC[] = {
+		{ 16, 128, 128, 0x000000 }, { 235, 128, 128, 0xffffff }, { 0, 128, 128, 0x000000 }, { 255, 128, 128, 0xffffff },   // (outside 16-235: clamped)
+		{ 63, 102, 240, 0xff0000 }, { 173, 42, 26, 0x00ff00 }, { 32, 240, 118, 0x0000ff } };                               // BT.709's red, green, blue
+	for (int k = 0; k < (int)(sizeof kC / sizeof *kC); k++) {
+		for (int r = 0; r < H * 3 / 2; r++) for (int x = 0; x < ST; x++)   // (what pads a row is another colour: never read)
+			in[r * ST + x] = (BYTE)(x >= W ? 77 : r < H ? kC[k].y : x & 1 ? kC[k].v : kC[k].u);
+		out[W * H] = 0x12345678;
+		fm_nv12(in, ST, out, W, H);
+		for (int i = 0; i < W * H; i++) for (int s = 0; s < 24; s += 8) {
+			int d = (int)(out[i] >> s & 255) - (int)(kC[k].px >> s & 255);
+			CHECK(d >= -3 && d <= 3);
+		}
+		CHECK_EQ(out[W * H], 0x12345678);
+	}
+}
+TEST(film_half_size_averages_each_four)
+{
+	DWORD *in = calloc((size_t)FM_W * FM_H, 4), *out = malloc(((size_t)FM_W / 2 * (FM_H / 2) + 1) * 4);
+	REQUIRE(in && out);
+	int n = FM_W / 2 * (FM_H / 2);
+	in[0] = 0xff0000; in[1] = 0x00ff00; in[FM_W] = 0x0000ff;                      // the first four: a colour each, and black
+	for (int y = FM_H - 2; y < FM_H; y++) for (int x = FM_W - 2; x < FM_W; x++) in[(size_t)y * FM_W + x] = 0xffffff;   // the last four: white
+	out[n] = 0x12345678;
+	fm_half(in, out);
+	CHECK_EQ(out[0], 0x404040); CHECK_EQ(out[1], 0); CHECK_EQ(out[n - 1], 0xffffff); CHECK_EQ(out[n - 2], 0); CHECK_EQ(out[n], 0x12345678);
+	free(in); free(out);
+}

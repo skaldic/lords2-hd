@@ -36,7 +36,8 @@ TEST(controls_double_click_on_an_army_bar_card_is_the_bars)
 {
 	WNDPROC proc = g_gameProc;
 	HWND keepHwnd = g_hwnd; int keepShow = g_showW, keepExtra = g_extra, keepScale = g_scale; BOOL keepInt = g_integerScale;
-	int keepBar = g_abBar; BOOL keepReport = g_abReport;
+	int keepBar = g_abBar; BOOL keepReport = g_abReport, keepRemote = g_remote;
+	g_remote = FALSE;                              // (an earlier test may leave it on: the window then drops the mouse)
 	BYTE keys[256];
 	GetKeyboardState(keys);
 	g_gameProc = t_gm_proc;
@@ -73,7 +74,7 @@ TEST(controls_double_click_on_an_army_bar_card_is_the_bars)
 		}
 	}
 	memset(&v, 0, sizeof v); ab_publish(&v);
-	g_abBar = keepBar; g_abReport = keepReport;
+	g_abBar = keepBar; g_abReport = keepReport; g_remote = keepRemote;
 	g_hwnd = keepHwnd; g_showW = keepShow; g_extra = keepExtra; g_scale = keepScale; g_integerScale = keepInt;
 	SetKeyboardState(keys);
 	g_gameProc = proc;
