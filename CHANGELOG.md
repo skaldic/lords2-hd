@@ -3,7 +3,7 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
-## Next version (not released yet)
+## New in 1.10.6
 
 - **Unit cards in battles** (F9 → Battle screen → Army bar → Portraits): each of your units, siege engines too, has a card at the
   bottom of the battlefield: its soldier, its number, its men and a health bar. The number, in Roman numerals, is the 1-9 key
@@ -12,6 +12,11 @@ every release, with its installer and notes, is on the [releases page](https://g
   Split: units you made one by selecting them together become separate again, and a single unit splits into two halves.
 - **The Modern battle controls are gone**, with their right-click orders, waypoints, attack-move and the Controls page. Battles
   play with the game's own controls; the settings `BattleControls` and `HostBattleControls` do nothing now.
+- **New castle films:** the five short films that play when you start building a castle are painted anew, at four times the detail
+  and 30 pictures a second instead of 12. The game's own sound and length stay. The castle builder's window opens on each film's first
+  picture. They are H.264 films, played by Windows' own decoder; where that is missing, a smaller version plays at the old rate.
+- **An army standing where a castle was begun can be clicked again.** The click went to the castle and switched its building on or
+  off (a fault of the original game). Part of `MarchFix`; it only selects, so in multiplayer it is each player's own.
 
 ## New in 1.10.5
 

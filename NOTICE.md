@@ -35,11 +35,16 @@ it. It will be taken down on request from the rights holders.
 - The late 2026 paintings (files ending in `_2026`, since 1.10.5: the main menu, merchant, armoury, castle builder,
   nobles, custom game, skirmish and score screens) are the game's own scenes painted anew with an AI image model
   (Google's Nano Banana, on fal.ai) and fitted back onto them; the original look stays a choice in the menu.
+- The unit cards' portraits (`sprites/troopcards.bin`, since 1.10.6) are new pictures made with the same AI image model,
+  in the manner of the game's own noble portraits.
+- The five castle films (`videohd/castle1` to `castle5`, since 1.10.6) are the game's own films, painted anew picture by
+  picture with an AI image model (Black Forest Labs' FLUX.2 [klein] 4B, run on the maker's own PC), then steadied and
+  brought to 30 pictures a second with this project's own scripts. Their light and shadows follow the original films.
 - The seasonal battlefield tiles (the `t32_` files ending in `_spring`, `_autumn` and `_winter`) are not
   community art: they are the game's own tiles, upscaled like the rest and recoloured by
   `tools/season_battle.py`. No AI image model was used for the recolouring.
 - The videos' upscaled frames (`lords2hd.pak`, `videohd/`) are the game's own frames enlarged with
-  Real-ESRGAN, blended half and half with the original frame and gently de-dithered.
+  Real-ESRGAN, blended half and half with the original frame and gently de-dithered (the castle films: see above).
 
 ## How the voices were made
 

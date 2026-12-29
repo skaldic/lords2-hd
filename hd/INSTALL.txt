@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.5: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.6: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.5-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.6-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -36,11 +36,8 @@ MULTIPLAYER
   otherwise everyone plays the original rules (HostOffersFixes=0 in the host's lords2hd.ini: always
   the original rules; 1.6.0's MultiplayerFixes line is ignored now). The battle fixes, the new
   battle movement and Enemy tactics stay off in multiplayer. The game keeps running when you switch windows, so nobody waits for you.
-- BATTLE CONTROLS: each player plays their own, Classic or Modern, unless the host's lords2hd.ini
-  [Game] has HostBattleControls=Classic or Modern (Any, the default: each their own). If any
-  player doesn't have this same version of the patch, everyone plays Classic. A Modern order given
-  while the battle is paused goes out when it runs again. In Classic, clicks give no orders
-  while it's paused, as in the original game.
+- 1.10.5 and 1.10.6 players can play together, but then everyone plays the original rules, with no mods.
+  For the fixes and mods, every player needs 1.10.6.
 - 1.10.4 and 1.10.5 players can play together, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - 1.10.3 and 1.10.4 players can play together, but then everyone plays the original rules with
@@ -84,6 +81,14 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together; soldiers under fire react), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.6
+- New castle films: the five films that play when you start a castle are painted anew, sharper and smooth at
+  30 pictures a second (Windows' own video decoder plays them)
+- Unit cards in battles (F9, Battle screen, Army bar: Portraits; off by default): a portrait card for every
+  unit with its men, its health and the key that selects it, and four orders: Hold, Mop up, line or column, Split
+- The Modern battle controls are gone: battles play with the game's own controls
+- An army standing where a castle was begun can be clicked again (the click used to go to the castle)
 
 NEW IN 1.10.5
 - New paintings for the main menu, merchant, armoury, castle builder, nobles, custom game, skirmish and score
@@ -330,8 +335,7 @@ TutorialOnce=0  show the tutorial scrolls every time, as the original (default: 
 WASD=0          W, A, S, D do not scroll the map
 ArrowKeys=0     the arrow keys do not scroll the map
 BattleAI=1      Hard enemy tactics in field battles; 2 = Legendary; 0 = Normal, the game's own (default)
-BattleControls=Modern  the Modern battle controls (default: Classic, the game's own)
-HostBattleControls=Classic  in multiplayer games you host everyone plays Classic; or Modern (default: Any, each their own)
+ArmyBar=2       unit cards with portraits and order buttons in battles; 1 = the text bar (default)
 ArmyBar=0, StrengthGauge=0, BattleReport=0    no army bar, strength gauge or battle report
 PathAStar=0     blocked units find their way with the game's own search instead of A* (single player)
 PathCountersFix=0  with PathAStar=0: the game's own search as it was (slow ground free in places; single player)

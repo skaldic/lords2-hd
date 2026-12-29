@@ -4,8 +4,8 @@ An unofficial fan patch for the GOG and Steam versions of **Lords of the Realm I
 modern widescreen monitor, shows the game's art and videos at double detail, and fixes how battles
 play. You need your own copy of the game; the patch changes none of its files.
 
-Current version: **1.10.5** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
-[Watch what's new in 1.10.5](https://github.com/skaldic/lords2-hd/releases/download/v1.10.5/lords2hd-1.10.5.mp4) ·
+Current version: **1.10.6** · [Download](https://github.com/skaldic/lords2-hd/releases/latest) ·
+[Watch what's new in 1.10.6](https://github.com/skaldic/lords2-hd/releases/download/v1.10.6/lords2hd-1.10.6.mp4) ·
 [Version history](CHANGELOG.md) ·
 [Community Discord](https://discord.gg/uBzaMGjUR)
 
@@ -36,7 +36,7 @@ The screenshots are hosted on the release: this repository holds no game art.
 
 ## Install
 
-Download `Lords2-HD-1.10.5-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
+Download `Lords2-HD-1.10.6-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases)
 and run it with the game closed. It finds the GOG or Steam game by itself (or asks for the folder
 holding `Lords2.exe`), adds the patch, and leaves the game's own files alone. Uninstall it from
 Windows' Apps list. Windows may warn that the publisher is unknown: the installer is not code-signed.
@@ -50,7 +50,7 @@ these replace them.
 starts it adds the new version's settings to your `lords2hd.ini` (`lords2hd.log` lists them). For the
 defaults again, delete `lords2hd.ini` with the game closed; the game writes a new one at the next start.
 
-Rather unzip by hand? `Lords2-HD-1.10.5.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.6.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 ### Requirements
@@ -62,17 +62,13 @@ game's folder, replacing the old files, and your settings stay.
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-## New in 1.10.5
+## New in 1.10.6
 
-- **New paintings:** the main menu, merchant, armoury, castle builder, greatest nobles, custom game, skirmish and score screens
-  are painted anew. Prefer the originals? F10 → Display → Painted screens → Original look.
-- **Smarter lords:** computer lords weigh the defenders before they attack, join weak armies into one, bring fewer peasants, guard
-  their borders and relieve their castles (F9 → County map; on by default, single player).
-- **Livelier Hard and Legendary battles:** soldiers react when they are shot at, and a stuck group no longer holds up the army.
-- **Neutral spearmen are a militia now**, between peasants and pikemen, with a Spearmen entry of their own in Unit stats.
-- **Long lists scroll** with the mouse wheel and Page Up / Page Down.
-- **Smaller fixes:** saved games open straight on the wide map, cleaner castle clips, better fields at the county borders, and
-  red county arrows that no longer flicker.
+- **New castle films:** the five films that play when you start a castle are painted anew, sharper and smooth at 30 pictures a second.
+- **Unit cards in battles:** a portrait card for every unit, with its men, its health and the key that selects it, and four orders:
+  Hold, Mop up, line or column, and Split. Off until you choose them: F9 → Battle screen → Army bar → Portraits ([how they work](#unit-cards)).
+- **The Modern battle controls are gone.** Battles play with the game's own controls.
+- **Fixed:** an army standing where you began a castle can be clicked again; the click used to go to the castle.
 
 Every version's changes, with more detail: [CHANGELOG.md](CHANGELOG.md).
 
@@ -280,6 +276,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
   version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
+- **1.10.5 and 1.10.6 players can play together**, but then everyone plays the original rules, with no mods.
+  For the fixes and mods, every player needs 1.10.6.
 - **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
   Classic battle controls and no mods. For the fixes, Modern and mods, every player needs 1.10.5.
 - **1.10.3 and 1.10.4 players can play together**, but then everyone plays the original rules with
