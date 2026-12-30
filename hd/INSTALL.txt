@@ -1,8 +1,8 @@
-Lords of the Realm II HD 1.10.6: an unofficial fan patch for the GOG and Steam versions of the game.
+Lords of the Realm II HD 1.10.7: an unofficial fan patch for the GOG and Steam versions of the game.
 You need your own copy of the game.
 
 INSTALL
-Run Lords2-HD-1.10.6-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
+Run Lords2-HD-1.10.7-setup.exe with the game closed: it finds the GOG or Steam game (or asks for the
 folder holding Lords2.exe). From the zip instead: unzip everything into the game's folder, so that
 ddraw.dll, dplayx.dll and lords2hd.pak sit next to Lords2.exe. Then start the game as usual.
 
@@ -36,6 +36,8 @@ MULTIPLAYER
   otherwise everyone plays the original rules (HostOffersFixes=0 in the host's lords2hd.ini: always
   the original rules; 1.6.0's MultiplayerFixes line is ignored now). The battle fixes, the new
   battle movement and Enemy tactics stay off in multiplayer. The game keeps running when you switch windows, so nobody waits for you.
+- 1.10.6 and 1.10.7 players can play together, but then everyone plays the original rules, with no mods.
+  For the fixes and mods, every player needs 1.10.7.
 - 1.10.5 and 1.10.6 players can play together, but then everyone plays the original rules, with no mods.
   For the fixes and mods, every player needs 1.10.6.
 - 1.10.4 and 1.10.5 players can play together, but then everyone plays the original rules with
@@ -81,6 +83,12 @@ ENEMY TACTICS (BattleAI, F9 Battles; not a fix but a choice): Normal (the game's
 (the computer keeps to attack or defence, keeps its archers behind its soldiers, charges together and
 storms a bridge you hold together; soldiers under fire react), Legendary (Hard plus picked targets, regrouping and unit counters
 for both sides). See the README on GitHub for the full rules.
+
+NEW IN 1.10.7
+- Painted screens (merchant, main menu, armoury and the others) are one whole picture on 16:10 monitors, such as
+  2560x1600; on the greatest nobles screen the text no longer lies over the buttons
+- Custom maps in multiplayer are compared by what is in them, not by the file's name: Alaska.l2map and
+  Alaska (1).l2map are the same map. When the players' mods differ, the lobby says "other mods"
 
 NEW IN 1.10.6
 - New castle films: the five films that play when you start a castle are painted anew, sharper and smooth at

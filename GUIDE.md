@@ -1,6 +1,6 @@
 # The guide
 
-Everything the patch does and every setting, for [Lords of the Realm II HD](README.md) 1.10.6.
+Everything the patch does and every setting, for [Lords of the Realm II HD](README.md) 1.10.7.
 
 [What it does](#what-it-does) · [Unit cards](#unit-cards) · [Game fixes](#game-fixes) · [Multiplayer](#multiplayer) ·
 [Mods](#mods) · [Maps from a link](#maps-from-a-link) · [Your own coat of arms](#your-own-coat-of-arms) ·
@@ -212,6 +212,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
   version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
+- **1.10.6 and 1.10.7 players can play together**, but then everyone plays the original rules, with no mods.
+  For the fixes and mods, every player needs 1.10.7.
 - **1.10.5 and 1.10.6 players can play together**, but then everyone plays the original rules, with no mods.
   For the fixes and mods, every player needs 1.10.6.
 - **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
