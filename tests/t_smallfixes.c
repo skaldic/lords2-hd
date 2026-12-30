@@ -213,3 +213,25 @@ TEST(music_feed_counts_the_eighths_played)
 	CHECK_EQ(stream_behind(7684, 645120, 737280, 92160), 1);   // round the end
 	CHECK_EQ(stream_behind(5, 0, 0, 0), 0);                    // no buffer yet
 }
+
+/* A widened painting on every screen shape: one unbroken picture, the game's columns over their own part of it, nothing
+ * outside the art. The greatest nobles' painted frame (cutL, cutR) stays whole at the edges, and only it breaks off. */
+TEST(room_art_stays_one_picture_on_every_screen_shape)
+{
+	static const int extras[] = { 208, 214, 128, 112, 64 };   /* 16:9, the whole art, 16:10, 3:2 and narrower */
+	int bad = 0, frame = 0;
+	for (int framed = 0; framed < 2; framed++) for (int e = 0; e < 5; e++) {
+		int ex = g_room.extra = extras[e], w = 640 + ex, fl = framed ? 24 : 0, fr = framed ? 19 : 0;
+		g_room.w = 854; g_room.cutL = fl; g_room.cutR = 640 - fr; g_room.floorY = framed ? 428 : 480; g_room.barY = 480;
+		for (int y = 0; y < 480; y += 53)
+			for (int x = 0; x < w; x++) {
+				int art, g = room_col(x, y, &art), inFrame = y < 428 && (x < fl || x >= w - fr);
+				bad += g != (x >= ex / 2 && x < ex / 2 + 640 ? x - ex / 2 : -1);
+				if (inFrame) frame += art != (x < fl ? x : 854 - (w - x));
+				else bad += art != x - ex / 2 + 107 || art < 0 || art >= 854;
+			}
+	}
+	memset(&g_room, 0, sizeof g_room);
+	CHECK_EQ(bad, 0);
+	CHECK_EQ(frame, 0);
+}

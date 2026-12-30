@@ -1513,8 +1513,8 @@ static BYTE *g_gndShadow, *g_gndValid;
 static LONG g_layerGen;  // counts writes to the HD tile and sprite layers outside a map redraw (stamp_record)
 #define IN_BATTLE_NOW() (*(int *)0x0057c8fc == 2)
 
-// Wider rooms. A painting with a file in lords2hd\wide (four ints: width, the columns where the wide
-// art's left and right new sections start, floor row, bar row; then 2w x 960 BGRX) fills the frame
+// Wider rooms. A painting with a file in lords2hd\wide (five ints: width, the painted frame's two edges
+// (room_col), floor row, bar row; then 2w x 960 BGRX) fills the frame
 // instead of standing in black bars. In the art the side walls stand at the frame's edges with new
 // wall between them. What the game draws on the picture is never split: it shows as one centred
 // block over that art, and the bottom bar's as one block against the right edge.
@@ -1640,15 +1640,17 @@ static void keys_load(AFILE *f)
 	}
 }
 
-// The game column shown at frame column x (-1 for new art), and the art column.
+// The game column shown at frame column x (-1 for new art), and the art column. A frame narrower than the art
+// (16:10: 768 of 854) loses the art's outer edges, as much left as right, and the art stays one picture: its sides
+// used to be cut beside the middle instead, so a jug or a cow broke there (a player's 2560x1600 screen, 2026-12-30).
+// cutL and cutR: how wide a painted frame is at the edges (cutL columns, GAME_W - cutR; none: 0 and GAME_W), above floorY.
 static int room_col(int x, int y, int *art)
 {
 	int more = g_room.w - GAME_W, left = g_room.extra / 2, ex = g_room.extra;
 	if (y >= g_room.barY) *art = x + more - ex;
-	else if (y >= g_room.floorY || x < g_room.cutL + left) *art = x;
-	else if (x < g_room.cutR + left) *art = x - left + more / 2;
-	else if (x < g_room.cutR + ex) *art = g_room.cutR + more / 2 + x - g_room.cutR - left;
-	else *art = x - ex + more;
+	else if (y < g_room.floorY && x < g_room.cutL) *art = x;                                      // a frame round the
+	else if (y < g_room.floorY && x >= GAME_W + ex - (GAME_W - g_room.cutR)) *art = x + more - ex; // picture stays whole
+	else *art = x - left + more / 2;
 	int g = y >= g_room.barY ? x - ex : x - left;
 	return g >= 0 && g < GAME_W ? g : -1;
 }
