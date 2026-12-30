@@ -21,7 +21,7 @@
  * only from that mod or one above it (mods_hd_file), else the mod's own 1x picture shows.
  *
  * Multiplayer: every PC must read the same files. mods_hash() sums the files that win (their names and contents, not
- * the mods' names or order); our dplayx compares it between the players (rules.c). With the same hash the mods are on
+ * the mods' names or order; a map's contents only); our dplayx compares it between the players (rules.c). With the same hash the mods are on
  * in the game; otherwise, or without our dplayx, they are off for it (mods_on: the files read from then on are the
  * game's), and the host's rules fall back to the original game, as for players with different patches. */
 
@@ -247,13 +247,38 @@ static void mods_walk(int m, const char *folder, const char *rel, int depth)
 	FindClose(h);
 }
 
-// The hash the players compare: the winning files' names, sizes and CRCs, in name order. 0 = no files.
+static BOOL mods_is_map(const MOD_FILE *f)   // a campaign map from the map editor
+{
+	int n = lstrlenA(f->rel);
+	return n >= 7 && !strcmp(f->rel + n - 6, ".l2map");
+}
+static int mods_map_cmp(const void *a, const void *b)   // two maps by their contents
+{
+	const MOD_FILE *x = *(const MOD_FILE *const *)a, *y = *(const MOD_FILE *const *)b;
+	return x->crc != y->crc ? (x->crc < y->crc ? -1 : 1) : x->size != y->size ? (x->size < y->size ? -1 : 1) : 0;
+}
+
+// The hash the players compare: the winning files' names, sizes and CRCs, in name order. 0 = no files. Maps go by their
+// contents alone: a browser saves a second download as "Alaska (1).l2map", and that player's map was "other mods" for the
+// rest, so nobody could play it (2026-12-30). The same map twice counts once.
 static DWORD mods_hash(void)
 {
 	if (!g_modFileN) return 0;
 	DWORD h = ~0u;
+	const MOD_FILE **map = malloc(g_modFileN * sizeof *map);
+	int maps = 0;
+	for (int i = 0; map && i < g_modFileN; i++) if (mods_is_map(&g_modFiles[i])) map[maps++] = &g_modFiles[i];
+	if (maps) qsort(map, maps, sizeof *map, mods_map_cmp);
+	for (int i = 0; i < maps; i++) {
+		if (i && !mods_map_cmp(&map[i - 1], &map[i])) continue;
+		h = crc_block(h, (const BYTE *)"map", 4);
+		h = crc_block(h, (const BYTE *)&map[i]->size, 4);
+		h = crc_block(h, (const BYTE *)&map[i]->crc, 4);
+	}
+	free(map);
 	for (int i = 0; i < g_modFileN; i++) {
 		const MOD_FILE *f = &g_modFiles[i];
+		if (mods_is_map(f)) continue;
 		h = crc_block(h, (const BYTE *)f->rel, lstrlenA(f->rel) + 1);
 		h = crc_block(h, (const BYTE *)&f->size, 4);
 		h = crc_block(h, (const BYTE *)&f->crc, 4);
@@ -272,7 +297,7 @@ static void mods_list_text(char *out, int cap)
 
 // ---------------------------------------------------------------------------------------------
 // Campaign maps from the community map editor (L2EditII, 2018): a mod's *.l2map files go into the game's empty map
-// slots 24-39, in the order of their names in the mods (a/b.l2map before b.l2map), the way a "map pack" installs
+// slots 24-39, in the order of the maps' own names (not the files'), the way a "map pack" installs
 // them, without changing a file. Format (facts from open-lords2's docs/formats/l2map.md, MIT):
 //   0x00000  32961 bytes  one L2_maps.dat record (six 64x64 planes, then a 65x129 layer)
 //   0x080C1  49345 bytes  that map's quarter of a mapNN.pl8 (the map list's minimap: five frames' pixels)
@@ -377,37 +402,65 @@ static BOOL l2map_parse(const BYTE *b, DWORD n, const char *stem, L2MAP *m)
 	return TRUE;
 }
 
-// After the mods are read: their .l2map files into the slots, by name (the same files give the same slots on every
-// PC, whatever the mods' order: the multiplayer hash goes by the files alone).
+// A map file read into m, its size checked; stem: its file name, for a map without a name.
+static BOOL maps_load(const MOD_FILE *f, const char *stem, L2MAP *m)
+{
+	char path[MAX_PATH];
+	mods_path(f, path, sizeof path);
+	BYTE *b = malloc(f->size);
+	DWORD got = 0;
+	HANDLE h = b ? CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+	if (h != INVALID_HANDLE_VALUE) { ReadFile(h, b, f->size, &got, NULL); CloseHandle(h); }
+	BOOL ok = b && got == f->size && l2map_parse(b, got, stem, m);
+	free(b);
+	return ok;
+}
+typedef struct { char name[L2MAP_NAME]; const MOD_FILE *f; } MAP_ORDER;
+static int maps_order_cmp(const void *a, const void *b)
+{
+	const MAP_ORDER *x = a, *y = b;
+	int c = strcmp(x->name, y->name);
+	return c ? c : mods_map_cmp(&x->f, &y->f);
+}
+
+// After the mods are read: their .l2map files into the slots, by the name inside the map (none: before the others), then
+// by contents. So the same maps get the same slots on every PC, whatever their files are called there (mods_hash).
 static void maps_init(void)
 {
 	maps_free();
-	for (int i = 0; i < g_modFileN; i++) {
+	MAP_ORDER *order = g_modFileN ? calloc(g_modFileN, sizeof *order) : NULL;
+	int n = 0;
+	for (int i = 0; order && i < g_modFileN; i++) {
 		const MOD_FILE *f = &g_modFiles[i];
-		int len = lstrlenA(f->rel);
-		if (len < 7 || strcmp(f->rel + len - 6, ".l2map")) continue;
-		char path[MAX_PATH], stem[MOD_REL];
+		if (!mods_is_map(f)) continue;
+		char path[MAX_PATH];
 		mods_path(f, path, sizeof path);
-		if (g_mapN >= L2MAP_SLOTS) { logf_("maps: mods\\%s\\%s - the 16 free map slots are full, skipped", g_mods[f->mod].dir, f->rel); continue; }
 		if (f->size < L2MAP_BIN || f->size > L2MAP_BIN + 4096) { logf_("maps: %s is %lu bytes, not a map from the map editor, skipped", path, (unsigned long)f->size); continue; }
-		BYTE *b = malloc(f->size);
-		DWORD got = 0;
-		HANDLE h = b ? CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
-		if (h != INVALID_HANDLE_VALUE) { ReadFile(h, b, f->size, &got, NULL); CloseHandle(h); }
+		L2MAP m;
+		if (!maps_load(f, "", &m)) { logf_("maps: %s is not a map from the map editor (its counties don't read), skipped", path); continue; }
+		free(m.data);
+		memcpy(order[n].name, m.name, sizeof m.name);
+		order[n++].f = f;
+	}
+	if (n) qsort(order, n, sizeof *order, maps_order_cmp);
+	for (int i = 0; i < n; i++) {
+		const MOD_FILE *f = order[i].f;
+		if (i && !maps_order_cmp(&order[i - 1], &order[i])) { logf_("maps: mods\\%s\\%s is the same map as %s, skipped", g_mods[f->mod].dir, f->rel, order[i - 1].f->rel); continue; }
+		if (g_mapN >= L2MAP_SLOTS) { logf_("maps: mods\\%s\\%s - the 16 free map slots are full, skipped", g_mods[f->mod].dir, f->rel); continue; }
+		char stem[MOD_REL];
 		const char *slash = strrchr(f->rel, '/');
 		lstrcpynA(stem, slash ? slash + 1 : f->rel, sizeof stem);
 		stem[lstrlenA(stem) - 6] = 0;
 		L2MAP *m = &g_maps[g_mapN];
-		if (got == f->size && l2map_parse(b, got, stem, m)) {
+		if (maps_load(f, stem, m)) {
 			lstrcpynA(m->rel, f->rel, sizeof m->rel);
 			int counties = 0;
 			for (int c = 1; c <= 16; c++) for (int t = 0; t < 4096; t++) if (m->data[0x5000 + t] == c) { counties++; break; }
 			logf_("maps: slot %d (of 0-59): %s (%d counties) from mods\\%s\\%s", L2MAP_FIRST + g_mapN, m->name, counties, g_mods[f->mod].dir, f->rel);
 			g_mapN++;
 		}
-		else logf_("maps: %s is not a map from the map editor (its counties don't read), skipped", path);
-		free(b);
 	}
+	free(order);
 }
 
 static BOOL maps_on(void) { return g_mapN > 0 && mods_on(); }
@@ -590,13 +643,13 @@ static BOOL maps_save_find(void)
 	FindClose(h);
 	return found;
 }
-// While a save is read: its cells are in, its minimap comes next (h_mini_load). (Not in a multiplayer game: every player must have the
-// same map there, and the players' mods are compared.)
+// While a save is read: its cells are in, its minimap comes next (h_mini_load). (In a multiplayer game only among the maps that are
+// on: those are the same for every player, the ones from web links that are off needn't be.)
 static void maps_for_save(void)
 {
 	maps_save_clear();
 	int slot = *(int *)0x0053f034 - L2MAP_FIRST;
-	if (slot < 0 || slot >= L2MAP_SLOTS || *(int *)0x00553030 || !maps_on() || save_is_on(&g_maps[slot])) return;
+	if (slot < 0 || slot >= L2MAP_SLOTS || !maps_on() || save_is_on(&g_maps[slot])) return;
 	BOOL found = FALSE;
 	for (int i = 0; i < L2MAP_SLOTS && !found; i++) {
 		if (!save_is_on(&g_maps[i])) continue;
@@ -606,7 +659,7 @@ static void maps_for_save(void)
 		memcpy(g_saveMap.data, g_maps[i].data, L2MAP_BIN);
 		found = TRUE;
 	}
-	if (!found && !maps_save_find()) {
+	if (!found && (*(int *)0x00553030 || !maps_save_find())) {
 		if (g_maps[slot].data) logf_("maps: this save is not on %s, the map in its slot %d now, and its own isn't in mods", g_maps[slot].name, L2MAP_FIRST + slot);
 		return;
 	}

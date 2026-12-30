@@ -377,7 +377,51 @@ TEST(maps_eng_set_replaces_one_string_and_moves_the_groups_after_it)
 	CHECK_EQ(eng_set(buf, m, sizeof buf, 400, 0, "x"), m);                             // no such group
 }
 
-TEST(maps_from_mods_take_the_empty_slots_by_file_name)
+// Two players with the same maps under other file names (a second download is "Alaska (1).l2map") and in other folders:
+// the same hash, the same slots. The same map twice is one map. Another map, or the same with one byte changed: another hash.
+TEST(maps_go_by_whats_in_them_not_by_the_file_names)
+{
+	static const char kA[] = "Alaska\0Sea\0Nome\0", kB[] = "Zeeland\0Sea\0", kC[] = "Alaska\0Sea\0Nome\0";
+	t_mods_off();
+	t_mods_ini("One=1\n");
+	t_l2map_write("mods\\One\\z.l2map", 0x41, kA, sizeof kA);
+	t_l2map_write("mods\\One\\a.l2map", 0x42, kB, sizeof kB);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);
+	DWORD h1 = g_modHash;
+	CHECK_EQ(g_maps[0].data[0], 0x41);               // Alaska, then Zeeland
+	CHECK_EQ(g_maps[1].data[0], 0x42);
+	t_mods_ini("Two=1\nThree=1\n");
+	t_l2map_write("mods\\Two\\maps\\Alaska (1) (1).l2map", 0x41, kA, sizeof kA);
+	t_l2map_write("mods\\Two\\maps\\Alaska.l2map", 0x41, kA, sizeof kA);
+	t_l2map_write("mods\\Three\\zeeland.l2map", 0x42, kB, sizeof kB);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);
+	CHECK_EQ(g_modHash, h1);
+	CHECK_EQ(g_maps[0].data[0], 0x41);
+	CHECK_EQ(g_maps[1].data[0], 0x42);
+	t_l2map_write("mods\\Three\\zeeland.l2map", 0x43, kB, sizeof kB);
+	mods_init(g_iniPath);
+	CHECK(g_modHash != h1);
+	// two different maps of one name: their contents decide, whatever the files are called
+	t_mods_ini("Four=1\n");
+	t_l2map_write("mods\\Four\\1.l2map", 0x51, kA, sizeof kA);
+	t_l2map_write("mods\\Four\\2.l2map", 0x52, kC, sizeof kC);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);
+	BYTE first = g_maps[0].data[0];
+	DWORD h4 = g_modHash;
+	t_mods_ini("Five=1\n");
+	t_l2map_write("mods\\Five\\1.l2map", 0x52, kC, sizeof kC);
+	t_l2map_write("mods\\Five\\2.l2map", 0x51, kA, sizeof kA);
+	mods_init(g_iniPath);
+	REQUIRE(g_mapN == 2);
+	CHECK_EQ(g_maps[0].data[0], first);
+	CHECK_EQ(g_modHash, h4);
+	t_mods_off();
+}
+
+TEST(maps_from_mods_take_the_empty_slots_by_their_names)
 {
 	t_mods_off();
 	t_mods_ini("Pack=1\n");
@@ -418,9 +462,9 @@ TEST(maps_from_mods_make_up_their_minimap_file_and_show_in_the_list)
 {
 	t_mods_off();
 	t_mods_ini("Pack=1\n");
-	static const char kA[] = "One\0";
+	static const char kA[] = "One\0", kB[] = "Two\0";
 	t_l2map_write("mods\\Pack\\one.l2map", 0x11, kA, sizeof kA);
-	t_l2map_write("mods\\Pack\\two.l2map", 0x22, kA, sizeof kA);
+	t_l2map_write("mods\\Pack\\two.l2map", 0x22, kB, sizeof kB);
 	mods_init(g_iniPath);
 	REQUIRE(g_mapN == 2);                             // slots 24 and 25: both in map07.pl8
 	CHECK_EQ(maps_pl8_file("map07.pl8"), 0);

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/skaldic/lords2-hd/releases/latest"><b>⬇ Download 1.10.6</b></a> ·
+  <a href="https://github.com/skaldic/lords2-hd/releases/latest"><b>⬇ Download 1.10.7</b></a> ·
   <a href="https://github.com/skaldic/lords2-hd/releases/download/v1.10.6/lords2hd-1.10.6.mp4">Watch the video</a> ·
   <a href="https://discord.gg/EFrGMFjWHS">Discord</a> ·
   <a href="GUIDE.md">The guide</a> ·
@@ -110,7 +110,12 @@ every turn is checked so all games agree, and the host decides which fixes and m
 - **Jen With a B's mods are built in.** Press **F11** for army sizes, unit stats, the Black Death and much more.
 - **Voices restored**, and room for the [hi-fi music](GUIDE.md#adding-the-hi-fi-music).
 
-## New in 1.10.6
+## New in 1.10.7
+
+- **Fixed:** the painted screens are whole on 16:10 monitors, such as 2560x1600.
+- **Fixed:** custom maps work in multiplayer when the players' map files have different names.
+
+**From 1.10.6:**
 
 - **New castle films**, sharper and smooth.
 - **Unit cards in battles**, with four orders ([how they work](GUIDE.md#unit-cards)).
@@ -122,7 +127,7 @@ Everything else is in the [version history](CHANGELOG.md).
 
 ## Install
 
-1. Download `Lords2-HD-1.10.6-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases/latest).
+1. Download `Lords2-HD-1.10.7-setup.exe` from the [releases page](https://github.com/skaldic/lords2-hd/releases/latest).
 2. Run it with the game closed. It finds the GOG or Steam game by itself, or asks for the folder with `Lords2.exe`.
 3. Play.
 
@@ -140,7 +145,7 @@ Windows may warn that the publisher is unknown: the installer is not code-signed
   AMD FSR 1 is not limited to AMD cards. On older graphics (Intel HD 2000/3000, for example) the patch
   draws on the processor by itself, and FSR still works there, on the processor
 
-Rather unzip by hand? `Lords2-HD-1.10.6.zip` holds the same files without an ini: unzip it into the
+Rather unzip by hand? `Lords2-HD-1.10.7.zip` holds the same files without an ini: unzip it into the
 game's folder, replacing the old files, and your settings stay.
 
 The patch is a `ddraw.dll` the game loads by itself, the multiplayer layer `dplayx.dll`, an ini with

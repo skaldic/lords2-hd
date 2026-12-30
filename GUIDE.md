@@ -1,6 +1,6 @@
 # The guide
 
-Everything the patch does and every setting, for [Lords of the Realm II HD](README.md) 1.10.6.
+Everything the patch does and every setting, for [Lords of the Realm II HD](README.md) 1.10.7.
 
 [What it does](#what-it-does) · [Unit cards](#unit-cards) · [Game fixes](#game-fixes) · [Multiplayer](#multiplayer) ·
 [Mods](#mods) · [Maps from a link](#maps-from-a-link) · [Your own coat of arms](#your-own-coat-of-arms) ·
@@ -212,6 +212,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
   and since 1.10.0 stuck armies and the fix after loading a save) run when every player has the same
   version of the patch; otherwise everyone plays the original rules.
   The battle fixes, the new battle movement and Enemy tactics stay off in multiplayer.
+- **1.10.6 and 1.10.7 players can play together**, but then everyone plays the original rules, with no mods.
+  For the fixes and mods, every player needs 1.10.7.
 - **1.10.5 and 1.10.6 players can play together**, but then everyone plays the original rules, with no mods.
   For the fixes and mods, every player needs 1.10.6.
 - **1.10.4 and 1.10.5 players can play together**, but then everyone plays the original rules with
@@ -250,7 +252,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
 - **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
   whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
   original rules, as with players on different versions; F10, System, Mods then says why. Maps from
-  `.l2map` files are mod files too: every player needs the same ones.
+  `.l2map` files are mod files too: every player needs the same ones, but what the files are called
+  doesn't matter (a second download named `Alaska (1).l2map` is still Alaska).
 
 ## Mods
 
@@ -283,8 +286,8 @@ A folder that isn't in the list stays off. **F10, System, Mods** lists the mods 
 - **Maps and battlefields:** the files the game reads them from (`L2_maps.dat`, `mapNN.pl8`, the
   battlefield pictures).
 - **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
-  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
-  names, after YinYang in the new game's map list, with their own names and county names. No game file
+  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of the
+  maps' own names, after YinYang in the new game's map list, with their own names and county names. No game file
   changes. Seventeen or more: the rest are left out, and the log says so. They take the place of a map
   pack already installed in those slots while the mod is on. A save remembers the slot, not the map:
   adding a map whose name sorts before another's moves that one, so keep the set the same while a

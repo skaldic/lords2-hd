@@ -3,6 +3,15 @@
 What each version added, newest first. The [README](README.md) describes the patch as it is now;
 every release, with its installer and notes, is on the [releases page](https://github.com/skaldic/lords2-hd/releases).
 
+## New in 1.10.7
+
+- **Painted screens on 16:10 monitors** (2560x1600, 1920x1200) are one whole picture again. The merchant, the main menu, the armoury and
+  the others broke near the left and right (the merchant's cow and jug were cut), and on the greatest nobles screen the text lay over the
+  row of buttons. Now only the outer edges are left off. 16:9 screens had a much smaller step in the same places, gone too.
+- **Custom maps in multiplayer** are compared by what is in them, not by what the file is called. A map saved by one player as
+  `Alaska.l2map` and by another as `Alaska (1).l2map` counted as different mods, so it left the map list for everybody. When mods
+  really differ, the lobby now says so: the host's box reads "other mods" instead of "original".
+
 ## New in 1.10.6
 
 - **Unit cards in battles** (on by default; F9 → Battle screen → Army bar: Text or Off): each of your units, siege engines too, has a card at the
