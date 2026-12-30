@@ -97,6 +97,31 @@ TEST(ml_box_other_build_is_red)
 	CHECK(!ln[2][0] && !bad[2]);
 }
 
+static DWORD WINAPI t_ml_why_mods(void) { return RU_WHY_MODS; }
+TEST(ml_says_when_the_mods_differ)   // (another map, or a mod only one player has on: the original rules for all)
+{
+	RulesWhyFn keep = g_rulesWhy;
+	BOOL looked = g_rulesWhyLooked;
+	MlLobby L = t_ml_lobby(0, ML_SAME, RU_FIX_MASK, "1.9.1");
+	char ln[3][24], s[240]; int bad[3];
+	g_rulesWhyLooked = TRUE; g_rulesWhy = t_ml_why_mods;
+	ml_box_lines(&L, &L.pl[0], ln, bad);
+	CHECK(!strcmp(ln[2], "other mods"));
+	CHECK(bad[2]);
+	ml_box_lines(&L, &L.pl[1], ln, bad);
+	CHECK(!strcmp(ln[2], "same build"));
+	CHECK_EQ(ml_fallback_text(&L, s, sizeof s), 1);
+	CHECK(strstr(s, "mods or maps are not the same") != NULL);
+	L = t_ml_lobby(T_FIX3, ML_SAME, RU_FIX_MASK, "1.9.1");   // the fixes run: nothing about mods
+	ml_box_lines(&L, &L.pl[0], ln, bad);
+	CHECK(!strcmp(ln[2], "fixes on"));
+	g_rulesWhy = NULL;                                        // another reason, or none known: as before
+	L = t_ml_lobby(0, ML_SAME, RU_FIX_MASK, "1.9.1");
+	ml_box_lines(&L, &L.pl[0], ln, bad);
+	CHECK(!strcmp(ln[2], "original"));
+	g_rulesWhy = keep; g_rulesWhyLooked = looked;
+}
+
 TEST(ml_fallback_none_when_rules_as_offered)
 {
 	char s[240];

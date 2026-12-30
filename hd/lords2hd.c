@@ -21701,13 +21701,17 @@ enum { RU_MODS = 20 };
 static BOOL g_modsToDplay;   // our dplayx took this player's mods hash
 static BOOL mods_mp_ok(void) { DWORD v = 0; return g_rulesGet && g_rulesGet(&v) && (v >> RU_MODS & 1); }
 // Why the host's rules are the original game's (dplayx's LF_NetRulesWhy; RU_WHY_*, mods.h). 0: none known.
+typedef DWORD (WINAPI *RulesWhyFn)(void);
+static RulesWhyFn g_rulesWhy;
+static BOOL g_rulesWhyLooked;
 static DWORD mp_rules_why(void)
 {
-	typedef DWORD (WINAPI *WhyFn)(void);
-	static WhyFn why;
-	static BOOL looked;
-	if (!looked) { looked = TRUE; HMODULE dp = GetModuleHandleA("dplayx.dll"); why = dp ? (WhyFn)GetProcAddress(dp, "LF_NetRulesWhy") : NULL; }
-	return why ? why() : 0;
+	if (!g_rulesWhyLooked) {
+		g_rulesWhyLooked = TRUE;
+		HMODULE dp = GetModuleHandleA("dplayx.dll");
+		g_rulesWhy = dp ? (RulesWhyFn)GetProcAddress(dp, "LF_NetRulesWhy") : NULL;
+	}
+	return g_rulesWhy ? g_rulesWhy() : 0;
 }
 // Multiplayer order pacer, for the unit cards' orders (troop_cards.h). In multiplayer the game's order (network command 0x43,
 // FUN_0043c634) goes out three times with Sleep(30) between, so the game thread stalls about 60 ms an order; the cards
@@ -29904,6 +29908,11 @@ static void ml_name(const MlLobby *L, const MlPlayer *p, char *s, size_t n)
 	else if (twin && p->lord) snprintf(s, n, "%.31s (lord %lu)", p->name, (unsigned long)p->lord);
 	else snprintf(s, n, "%.31s", p->name);
 }
+// The game fell back to the original rules because the players' mods (maps from mods too) differ.
+static BOOL ml_mods_differ(const MlLobby *L)
+{
+	return L->rules_known && !(L->rules & L->fixmask) && (mp_rules_why() & RU_WHY_MODS);
+}
 static const char *ml_rule_name(int bit) { return bit < RU_COUNT ? kRuleName[bit] : "a rule"; }
 
 // The words in a player's portrait box: version, ping (or "you" / "host"), and how it stands with the rules. bad[i]:
@@ -29920,7 +29929,8 @@ static void ml_box_lines(const MlLobby *L, const MlPlayer *p, char ln[3][24], in
 	else if (p->rtt_ms) snprintf(ln[1], 24, p->host ? "host, %lu ms" : "%lu ms", (unsigned long)p->rtt_ms);
 	else if (p->host) snprintf(ln[1], 24, "host");
 	DWORD fixes = L->want & L->fixmask;
-	if (p->host) { if (L->rules_known) snprintf(ln[2], 24, L->rules & L->fixmask ? "fixes on" : "original"); }
+	if (p->host && ml_mods_differ(L)) snprintf(ln[2], 24, "other mods"), bad[2] = 1;
+	else if (p->host) { if (L->rules_known) snprintf(ln[2], 24, L->rules & L->fixmask ? "fixes on" : "original"); }
 	else if (p->kind == ML_OTHER || p->kind == ML_NOINFO) { if (fixes) snprintf(ln[2], 24, "other build"), bad[2] = 1; }
 	else if (p->kind == ML_SAME) {
 		if (fixes & ~p->can) snprintf(ln[2], 24, "lacks a fix"), bad[2] = 1;
@@ -29978,7 +29988,8 @@ static int ml_fallback_text(const MlLobby *L, char *out, size_t cap)
 		snprintf(why, sizeof why, "%s's game can't run the %s", nm, ml_rule_name(bit));
 		k++;
 	}
-	if (!k) snprintf(why, sizeof why, "not every player can run them");
+	if (!k && ml_mods_differ(L)) snprintf(why, sizeof why, "the players' mods or maps are not the same (every player needs the same ones on)");
+	else if (!k) snprintf(why, sizeof why, "not every player can run them");
 	snprintf(out, cap, "This game plays %s: %s.", what, why);
 	return 1;
 }

@@ -250,7 +250,8 @@ game's own multiplayer desyncs. Every player needs the same `dplayx.dll`.
 - **Mods:** they load in a multiplayer game only when every player has the same mods (the same files,
   whatever the folders are called). Otherwise nobody's mods load in that game and everyone plays the
   original rules, as with players on different versions; F10, System, Mods then says why. Maps from
-  `.l2map` files are mod files too: every player needs the same ones.
+  `.l2map` files are mod files too: every player needs the same ones, but what the files are called
+  doesn't matter (a second download named `Alaska (1).l2map` is still Alaska).
 
 ## Mods
 
@@ -283,8 +284,8 @@ A folder that isn't in the list stays off. **F10, System, Mods** lists the mods 
 - **Maps and battlefields:** the files the game reads them from (`L2_maps.dat`, `mapNN.pl8`, the
   battlefield pictures).
 - **New campaign maps:** `.l2map` files from the community map editor (L2EditII), anywhere in a mod
-  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of their
-  names, after YinYang in the new game's map list, with their own names and county names. No game file
+  (`mods\MapPack\maps\austria.l2map`). They take the game's 16 empty map slots in the order of the
+  maps' own names, after YinYang in the new game's map list, with their own names and county names. No game file
   changes. Seventeen or more: the rest are left out, and the log says so. They take the place of a map
   pack already installed in those slots while the mod is on. A save remembers the slot, not the map:
   adding a map whose name sorts before another's moves that one, so keep the set the same while a
